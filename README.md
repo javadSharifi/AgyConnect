@@ -93,8 +93,10 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
   [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
-  [5] Join Telegram Group
-  [6] Star on GitHub
+  ----------------------------------------------------------------
+  [5] Check & Auto-Update AgyConnect
+  [6] Join Telegram Group
+  [7] Star on GitHub
   [0] Exit
 ```
 
@@ -102,8 +104,9 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
 * **`[2]` Enable / Disable Proxy & Attach** — Turns the local proxy + OS auto-start service on/off and attaches Antigravity.
 * **`[3]` Check Current IP & Antigravity** — Verifies your outbound IP, country, ISP, **Gemini API**, and all **Antigravity** endpoints.
 * **`[4]` V2Ray / Config List Checker** — Batch-tests configs from `configs.txt`, pasted links/subscriptions, or built-in free public lists, and saves working configs to `healthy_configs.txt`.
-* **`[5]` Join Telegram Group** — Opens the [AgyConnect Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0) in your browser for support, updates, and community configs.
-* **`[6]` Star on GitHub** — Opens the [AgyConnect GitHub Repository](https://github.com/javadSharifi/AgyConnect) so you can support the project with a ⭐ Star.
+* **`[5]` Check & Auto-Update AgyConnect** — Checks GitHub for the latest release and automatically downloads and applies the update (preserving your `configs.txt` and `healthy_configs.txt`).
+* **`[6]` Join Telegram Group** — Opens the [AgyConnect Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0) in your browser for support, updates, and community configs.
+* **`[7]` Star on GitHub** — Opens the [AgyConnect GitHub Repository](https://github.com/javadSharifi/AgyConnect) so you can support the project with a ⭐ Star.
 
 ---
 

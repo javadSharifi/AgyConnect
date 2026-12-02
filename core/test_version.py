@@ -70,6 +70,40 @@ class TestAgyVersion(unittest.TestCase):
                     rc = agy_panel.main(["update", "--repo", "acme/AgyConnect"])
                     self.assertEqual(rc, 0)
 
+    def test_apply_update_zip_preserves_user_configs_and_syncs_pdir(self):
+        import io
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("AgyConnect-1.0.2/core/agy_version.py", 'VERSION = "1.0.2"\n')
+            zf.writestr("AgyConnect-1.0.2/core/agy_panel.py", "# updated panel\n")
+            zf.writestr("AgyConnect-1.0.2/configs.txt", "# default configs\n")
+        zip_data = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as kit_dir, tempfile.TemporaryDirectory() as pdir:
+            os.makedirs(os.path.join(kit_dir, "core"), exist_ok=True)
+            with open(os.path.join(kit_dir, "configs.txt"), "w", encoding="utf-8") as fh:
+                fh.write("vless://user-kept\n")
+            with open(os.path.join(pdir, "update_check.json"), "w", encoding="utf-8") as fh:
+                fh.write("{}")
+
+            with mock.patch.object(agy_version, "_download_bytes", return_value=zip_data):
+                res = agy_version.apply_update(
+                    pdir=pdir,
+                    repo="acme/AgyConnect",
+                    kit_dir=kit_dir,
+                    tag="1.0.2",
+                )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["method"], "zip")
+            self.assertEqual(res["new_version"], "1.0.2")
+            with open(os.path.join(kit_dir, "configs.txt"), "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "vless://user-kept\n")
+            with open(os.path.join(pdir, "agy_panel.py"), "r", encoding="utf-8") as fh:
+                self.assertEqual(fh.read(), "# updated panel\n")
+            self.assertFalse(os.path.exists(os.path.join(pdir, "update_check.json")))
+
 
 if __name__ == "__main__":
     unittest.main()

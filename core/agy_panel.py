@@ -1399,6 +1399,46 @@ def _open_community_link(url, label):
     return _cyan(f"{label}: {url}")
 
 
+def _interactive_auto_update(pdir):
+    """Check GitHub for updates and automatically download/apply them if confirmed."""
+    up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+    info = _run_with_spinner(
+        "Checking GitHub for the latest AgyConnect release...",
+        lambda: agy_version.check_for_updates(pdir=pdir, proxy_url=up, timeout=5.0, force=True),
+    )
+    if info.get("status") == "error":
+        print("  " + _red(f"Update check failed: {info.get('error') or 'network error'}"))
+        ans = _prompt("  Try downloading latest from main branch anyway? [y/N]: ").lower()
+        if ans not in ("y", "yes"):
+            return _yellow("Update cancelled.")
+        tag = ""
+    elif info.get("update_available"):
+        latest = info.get("latest") or "?"
+        print("  " + _green(f"New version available: v{latest} (current: v{agy_version.VERSION})"))
+        ans = _prompt("  Download and install update now? [Y/n]: ").lower()
+        if ans in ("n", "no"):
+            return _yellow("Update cancelled.")
+        tag = latest
+    else:
+        print("  " + _green(f"AgyConnect is already up to date (v{agy_version.VERSION})."))
+        ans = _prompt("  Re-download / force sync latest files from GitHub? [y/N]: ").lower()
+        if ans not in ("y", "yes"):
+            return _dim(f"Already on latest version (v{agy_version.VERSION}).")
+        tag = info.get("latest") or ""
+
+    res = _run_with_spinner(
+        "Downloading and applying AgyConnect update...",
+        lambda: agy_version.apply_update(pdir=pdir, proxy_url=up, tag=tag),
+    )
+    if not res.get("ok"):
+        return _red(res.get("message") or "Update failed.")
+
+    print("  " + _green(res.get("message") or "Update complete!"))
+    _prompt(_dim("  Press Enter to reload Control Center with the new version..."))
+    os.execv(sys.executable, [sys.executable] + sys.argv)
+    return _green(res.get("message") or "Update complete!")
+
+
 def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
     pdir = pdir or _proxy_dir()
     update_box = [None]
@@ -1430,8 +1470,10 @@ def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
             print("  [2] Enable Proxy & Attach")
         print("  [3] Check Current IP & Antigravity")
         print("  [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)")
-        print("  [5] Join Telegram Group")
-        print("  [6] Star on GitHub")
+        print("  " + "-" * 60)
+        print("  [5] Check & Auto-Update AgyConnect")
+        print("  [6] Join Telegram Group")
+        print("  [7] Star on GitHub")
         print("  [0] Exit")
         print()
 
@@ -1477,8 +1519,11 @@ def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
         elif choice == "4":
             config_scanner_menu(preferred_port, pdir=pdir, ip_rep=ip_rep)
         elif choice == "5":
-            notice = _open_community_link(TELEGRAM_GROUP_URL, "Telegram Group")
+            notice = _interactive_auto_update(pdir)
+            update_box[0] = None
         elif choice == "6":
+            notice = _open_community_link(TELEGRAM_GROUP_URL, "Telegram Group")
+        elif choice == "7":
             notice = _open_community_link(_github_repo_url(), "GitHub Repo (please give a Star!)")
         else:
             notice = _yellow("Unknown option.")

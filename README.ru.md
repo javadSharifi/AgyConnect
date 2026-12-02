@@ -93,8 +93,10 @@
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
   [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
-  [5] Join Telegram Group
-  [6] Star on GitHub
+  ----------------------------------------------------------------
+  [5] Check & Auto-Update AgyConnect
+  [6] Join Telegram Group
+  [7] Star on GitHub
   [0] Exit
 ```
 
@@ -102,8 +104,9 @@
 * **`[2]` Enable / Disable Proxy & Attach** — Включение/выключение локального прокси, автозапуска и привязки к Antigravity.
 * **`[3]` Check Current IP & Antigravity** — Проверка внешнего IP, страны, **Gemini API** и эндпоинтов **Antigravity**.
 * **`[4]` V2Ray / Config List Checker** — Массовая проверка конфигов из `configs.txt`, вставленных ссылок/подписок или публичных списков с сохранением рабочих серверов в `healthy_configs.txt`.
-* **`[5]` Join Telegram Group** — Открывает [группу AgyConnect в Telegram](https://t.me/+oaiLS5lL1bk3OTk0) для поддержки, обновлений и общения.
-* **`[6]` Star on GitHub** — Открывает [репозиторий AgyConnect на GitHub](https://github.com/javadSharifi/AgyConnect), чтобы вы могли поставить ⭐ Star.
+* **`[5]` Check & Auto-Update AgyConnect** — Проверка обновлений на GitHub и автоматическая установка новой версии (с сохранением `configs.txt` и `healthy_configs.txt`).
+* **`[6]` Join Telegram Group** — Открывает [группу AgyConnect в Telegram](https://t.me/+oaiLS5lL1bk3OTk0) для поддержки, обновлений и общения.
+* **`[7]` Star on GitHub** — Открывает [репозиторий AgyConnect на GitHub](https://github.com/javadSharifi/AgyConnect), чтобы вы могли поставить ⭐ Star.
 
 ---
 

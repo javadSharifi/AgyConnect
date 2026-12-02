@@ -385,7 +385,7 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td, \
              mock.patch.object(agy_panel, "startup_with_checklist", return_value=(True, "ok", None)), \
              mock.patch.object(agy_panel, "collect_system_status", return_value=fake_st), \
-             mock.patch.object(agy_panel, "_prompt", side_effect=["5", "6", "0"]), \
+             mock.patch.object(agy_panel, "_prompt", side_effect=["6", "7", "0"]), \
              mock.patch("webbrowser.open", return_value=True) as mock_open, \
              mock.patch("agy_version.check_for_updates", return_value=None):
             rc = agy_panel.run_interactive_panel(pdir=td)

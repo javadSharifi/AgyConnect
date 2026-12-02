@@ -5,11 +5,14 @@ Version metadata and GitHub release/tag update checker for AgyConnect.
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
+import zipfile
 
 VERSION = "1.0.1"
 
@@ -191,3 +194,153 @@ def check_for_updates(pdir=None, repo=None, proxy_url=None, timeout=2.5, force=F
         base["status"] = "error"
         base["error"] = str(exc)
         return base
+
+
+_PRESERVE_ON_UPDATE = {"configs.txt", "healthy_configs.txt"}
+
+
+def _download_bytes(url, timeout=25.0, proxy_url=None):
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": f"AgyConnect/{VERSION}"},
+    )
+    if proxy_url:
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+        )
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read()
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+def _read_version_from_file(version_py_path):
+    try:
+        with open(version_py_path, "r", encoding="utf-8") as fh:
+            m = re.search(r'^VERSION\s*=\s*["\']([^"\']+)["\']', fh.read(), re.MULTILINE)
+            if m:
+                return m.group(1).strip()
+    except Exception:
+        pass
+    return VERSION
+
+
+def _sync_core_to_pdir(kit_core_dir, pdir):
+    if not pdir or not os.path.isdir(pdir):
+        return
+    if os.path.abspath(kit_core_dir) == os.path.abspath(pdir):
+        return
+    for name in os.listdir(kit_core_dir):
+        src = os.path.join(kit_core_dir, name)
+        if not os.path.isfile(src):
+            continue
+        if name.endswith(".py") or name in ("agy", "agy.cmd"):
+            dst = os.path.join(pdir, name)
+            shutil.copy2(src, dst)
+
+
+def apply_update(pdir=None, repo=None, proxy_url=None, kit_dir=None, tag="", timeout=25.0):
+    """Download and apply the latest AgyConnect update via git pull or GitHub ZIP archive."""
+    target = kit_dir or _default_kit_dir()
+    resolved_repo = (repo or detect_github_repo(kit_dir=target)).strip("/")
+    if not resolved_repo:
+        return {
+            "ok": False,
+            "method": "none",
+            "new_version": VERSION,
+            "message": "GitHub repository is not configured.",
+        }
+
+    method = ""
+    git_err = ""
+    if os.path.isdir(os.path.join(target, ".git")):
+        cmd = ["git", "-C", target]
+        if proxy_url:
+            cmd.extend(["-c", f"http.proxy={proxy_url}", "-c", f"https.proxy={proxy_url}"])
+        cmd.extend(["pull", "--ff-only"])
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            if res.returncode == 0:
+                method = "git"
+            else:
+                git_err = (res.stderr or res.stdout or "").strip()
+        except Exception as exc:
+            git_err = str(exc)
+
+    if not method:
+        urls = []
+        clean_tag = (tag or "").strip()
+        if clean_tag:
+            t_v = clean_tag if clean_tag.startswith(("v", "V")) else f"v{clean_tag}"
+            urls.append(f"https://github.com/{resolved_repo}/archive/refs/tags/{t_v}.zip")
+            if t_v != clean_tag:
+                urls.append(f"https://github.com/{resolved_repo}/archive/refs/tags/{clean_tag}.zip")
+        urls.append(f"https://github.com/{resolved_repo}/archive/refs/heads/main.zip")
+
+        zip_bytes = None
+        last_exc = None
+        for u in urls:
+            try:
+                zip_bytes = _download_bytes(u, timeout=timeout, proxy_url=proxy_url)
+                if zip_bytes:
+                    break
+            except Exception as exc:
+                last_exc = exc
+        if not zip_bytes:
+            detail = str(last_exc or git_err or "download failed")
+            return {
+                "ok": False,
+                "method": "zip",
+                "new_version": VERSION,
+                "message": f"Update download failed: {detail}",
+            }
+
+        with tempfile.TemporaryDirectory() as td:
+            zip_path = os.path.join(td, "update.zip")
+            with open(zip_path, "wb") as fh:
+                fh.write(zip_bytes)
+            extract_dir = os.path.join(td, "ext")
+            with zipfile.ZipFile(zip_path, "r") as zf:
+                zf.extractall(extract_dir)
+            entries = [os.path.join(extract_dir, e) for e in os.listdir(extract_dir)]
+            roots = [e for e in entries if os.path.isdir(e)]
+            src_root = roots[0] if len(roots) == 1 else extract_dir
+
+            for root, dirs, files in os.walk(src_root):
+                dirs[:] = [d for d in dirs if d != ".git"]
+                rel = os.path.relpath(root, src_root)
+                dst_dir = target if rel == "." else os.path.join(target, rel)
+                os.makedirs(dst_dir, exist_ok=True)
+                for fname in files:
+                    if rel == "." and fname in _PRESERVE_ON_UPDATE and os.path.exists(os.path.join(dst_dir, fname)):
+                        continue
+                    src_file = os.path.join(root, fname)
+                    dst_file = os.path.join(dst_dir, fname)
+                    shutil.copy2(src_file, dst_file)
+                    if os.name != "nt" and (
+                        fname.endswith((".sh", ".command"))
+                        or (rel == "core" and (fname.endswith(".py") or fname == "agy"))
+                    ):
+                        try:
+                            os.chmod(dst_file, os.stat(dst_file).st_mode | 0o111)
+                        except Exception:
+                            pass
+        method = "zip"
+
+    _sync_core_to_pdir(os.path.join(target, "core"), pdir)
+
+    if pdir:
+        cache_path = os.path.join(pdir, "update_check.json")
+        try:
+            if os.path.isfile(cache_path):
+                os.remove(cache_path)
+        except Exception:
+            pass
+
+    new_ver = _read_version_from_file(os.path.join(target, "core", "agy_version.py"))
+    return {
+        "ok": True,
+        "method": method,
+        "new_version": new_ver,
+        "message": f"Updated AgyConnect to v{new_ver} via {method}.",
+    }
