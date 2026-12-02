@@ -92,8 +92,7 @@
   [1] Account Switcher
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
-  [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
-  [v] Built-in VPN (1-Click Auto-Scan & Speed-Test Top 5)
+  [4] Built-in VPN & V2Ray Scanner (configs.txt / Paste / Free List / Speed-Test)
   ----------------------------------------------------------------
   [5] Check & Auto-Update AgyConnect
   [6] Join Telegram Group
@@ -104,8 +103,7 @@
 * **`[1]` Account Switcher** — Сохранение текущего аккаунта Google, переключение между сохранёнными аккаунтами и их удаление.
 * **`[2]` Enable / Disable Proxy & Attach** — Включение/выключение локального прокси, автозапуска и привязки к Antigravity.
 * **`[3]` Check Current IP & Antigravity** — Проверка внешнего IP, страны, **Gemini API** и эндпоинтов **Antigravity**.
-* **`[4]` V2Ray / Config List Checker** — Массовая проверка конфигов из `configs.txt`, вставленных ссылок/подписок или публичных списков с сохранением рабочих серверов в `healthy_configs.txt`.
-* **`[v]` Built-in VPN** — Замер скорости топ-5 рабочих серверов, подключение самого быстрого напрямую к Antigravity (без внешнего VPN-клиента) и автоматическое переключение на резервный сервер при сбое.
+* **`[4]` Built-in VPN & V2Ray Scanner** — Проверка конфигов из `configs.txt`, вставленных ссылок/подписок или публичного списка (`[3] top100, top 40`), замер скорости топ-5 серверов, подключение самого быстрого напрямую к Antigravity (без внешнего VPN-клиента) и автоматическое переключение на резервный сервер при сбое.
 * **`[5]` Check & Auto-Update AgyConnect** — Проверка обновлений на GitHub и автоматическая установка новой версии (с сохранением `configs.txt` и `healthy_configs.txt`).
 * **`[6]` Join Telegram Group** — Открывает [группу AgyConnect в Telegram](https://t.me/+oaiLS5lL1bk3OTk0) для поддержки, обновлений и общения.
 * **`[7]` Star on GitHub** — Открывает [репозиторий AgyConnect на GitHub](https://github.com/javadSharifi/AgyConnect), чтобы вы могли поставить ⭐ Star.

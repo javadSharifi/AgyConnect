@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 
 # Set this to "owner/repo" once published on GitHub (or set AGY_GITHUB_REPO,
 # or clone via git so `origin` remote is detected automatically).

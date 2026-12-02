@@ -116,8 +116,7 @@
   [1] Account Switcher
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
-  [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
-  [v] Built-in VPN (1-Click Auto-Scan & Speed-Test Top 5)
+  [4] Built-in VPN & V2Ray Scanner (configs.txt / Paste / Free List / Speed-Test)
   ----------------------------------------------------------------
   [5] Check & Auto-Update AgyConnect
   [6] Join Telegram Group
@@ -130,8 +129,7 @@
 * **`[1]` Account Switcher** — ذخیره اکانت فعلی، جابه‌جایی بین اکانت‌های ذخیره‌شده یا حذف اکانت.
 * **`[2]` Enable / Disable Proxy & Attach** — روشن/خاموش کردن پروکسی محلی و سرویس استارت خودکار + اتصال به Antigravity.
 * **`[3]` Check Current IP & Antigravity** — بررسی IP خروجی، کشور، وضعیت **Gemini API** و سرورهای **Antigravity**.
-* **`[4]` V2Ray / Config List Checker** — تست گروهی کانفیگ‌های داخل `configs.txt`، لینک‌های پیست‌شده یا لیست‌های رایگان عمومی و ذخیره سرورهای سالم در `healthy_configs.txt`.
-* **`[v]` Built-in VPN (VPN سرخود)** — تست سرعت ۵ سرور برتر، اتصال سریع‌ترین سرور مستقیم روی پورت Antigravity (بدون نیاز به VPN بیرونی)، پیشنهاد اسکن خودکار در صورت 403 یا IP نامناسب، و سوییچ خودکار به سرورهای جایگزین هنگام قطعی.
+* **`[4]` Built-in VPN & V2Ray Scanner (VPN سرخود + اسکنر)** — اسکن کانفیگ‌های `configs.txt`، لینک‌های پیست‌شده یا لیست رایگان (`[3] top100, top 40`)، تست سرعت ۵ سرور برتر، اتصال سریع‌ترین سرور مستقیم روی پورت Antigravity (بدون نیاز به VPN بیرونی)، پیشنهاد اسکن خودکار در صورت 403 یا IP نامناسب، و سوییچ خودکار به سرورهای جایگزین هنگام قطعی.
 * **`[5]` Check & Auto-Update AgyConnect** — بررسی خودکار آخرین نسخه در گیت‌هاب و دانلود و نصب آپدیت با حفظ فایل‌های `configs.txt` و `healthy_configs.txt`.
 * **`[6]` Join Telegram Group** — باز کردن [گروه تلگرام AgyConnect](https://t.me/+oaiLS5lL1bk3OTk0) در مرورگر برای پشتیبانی، آپدیت‌ها و کانفیگ‌ها.
 * **`[7]` Star on GitHub** — باز کردن [صفحه گیت‌هاب AgyConnect](https://github.com/javadSharifi/AgyConnect) در مرورگر برای حمایت با یک ستاره (⭐ Star).

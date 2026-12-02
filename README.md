@@ -93,8 +93,7 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
   [1] Account Switcher
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
-  [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
-  [v] Built-in VPN (1-Click Auto-Scan & Speed-Test Top 5)
+  [4] Built-in VPN & V2Ray Scanner (configs.txt / Paste / Free List / Speed-Test)
   ----------------------------------------------------------------
   [5] Check & Auto-Update AgyConnect
   [6] Join Telegram Group
@@ -105,8 +104,7 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
 * **`[1]` Account Switcher** — Save your current Google account, switch between saved accounts, or delete old ones.
 * **`[2]` Enable / Disable Proxy & Attach** — Turns the local proxy + OS auto-start service on/off and attaches Antigravity.
 * **`[3]` Check Current IP & Antigravity** — Verifies your outbound IP, country, ISP, **Gemini API**, and all **Antigravity** endpoints.
-* **`[4]` V2Ray / Config List Checker** — Batch-tests configs from `configs.txt`, pasted links/subscriptions, or built-in free public lists, saves working configs to `healthy_configs.txt`, and lets you activate Built-in VPN right away.
-* **`[v]` Built-in VPN** — Speed-tests the top 5 healthy servers, connects the fastest one directly to Antigravity (no external VPN needed), and keeps backup servers ready for automatic failover.
+* **`[4]` Built-in VPN & V2Ray Scanner** — Batch-tests configs from `configs.txt`, pasted links/subscriptions, or the free public list (`[3] top100, top 40`), speed-tests the top 5 fastest servers, connects Built-in VPN directly to Antigravity (no external VPN needed), and manages backup servers with automatic failover.
 * **`[5]` Check & Auto-Update AgyConnect** — Checks GitHub for the latest release and automatically downloads and applies the update (preserving your `configs.txt` and `healthy_configs.txt`).
 * **`[6]` Join Telegram Group** — Opens the [AgyConnect Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0) in your browser for support, updates, and community configs.
 * **`[7]` Star on GitHub** — Opens the [AgyConnect GitHub Repository](https://github.com/javadSharifi/AgyConnect) so you can support the project with a ⭐ Star.

@@ -514,16 +514,24 @@ class TestPanelUXAndCLIFlows(unittest.TestCase):
         m_bench.assert_called_once()
         m_act.assert_called_once()
 
-        # Interactive menu [v] switch server -> toggle anti-dpi -> off -> back
+        # Unified menu [4] / builtin_vpn_menu: switch server ([w], [2]) -> settings toggle anti-dpi ([s],[1],[0]) -> free list scan & connect ([3], Enter, Enter) -> off ([x]) -> back ([0])
         test_port = _free_port()
         with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": "", "HTTPS_PROXY": "", "https_proxy": "", "AGY_PROXY_DIR": self.tmpdir}, clear=False), \
              mock.patch.object(agy_panel, "_service_status", return_value=("LaunchAgent", False, False)), \
+             mock.patch.object(agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+             mock.patch.object(agy_checker, "load_input_text", return_value="socks5://127.0.0.1:1080#FREE-DE\n") as m_load_free, \
+             mock.patch.object(agy_checker, "scan_configs", return_value=fake_res), \
+             mock.patch.object(agy_vpn, "benchmark_top_servers", return_value=servers[:1]) as m_free_bench, \
+             mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "active", {})) as m_free_act, \
              mock.patch.object(agy_vpn, "sync_proxy_daemon", return_value=(True, "synced", {})) as m_sync, \
              mock.patch.object(agy_vpn, "switch_vpn_server", return_value=(True, "switched to NL-2", {})) as m_sw, \
              mock.patch.object(agy_vpn, "disable_builtin_vpn", return_value=(True, "off")) as m_dis, \
              mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.1.1.1", "country_code": "NL"}}), \
-             mock.patch.object(agy_panel, "_prompt", side_effect=["2", "d", "x", "0"]):
-            agy_panel.builtin_vpn_menu(preferred_port=test_port, pdir=self.tmpdir)
+             mock.patch.object(agy_panel, "_prompt", side_effect=["w", "2", "s", "1", "0", "3", "", "", "x", "0"]):
+            agy_panel.config_scanner_menu(preferred_port=test_port, pdir=self.tmpdir)
+        m_load_free.assert_called_once()
+        m_free_bench.assert_called_once()
+        m_free_act.assert_called_once()
         m_sync.assert_called_once()
         m_sw.assert_called_once()
         m_dis.assert_called_once()
