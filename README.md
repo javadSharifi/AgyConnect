@@ -12,6 +12,8 @@
 [![Platform: Windows](https://img.shields.io/badge/Windows-Supported-0078D6?style=flat-square&logo=windows&logoColor=white)](#-start-here--1-click-setup)
 [![Platform: Linux](https://img.shields.io/badge/Linux-Supported-FCC624?style=flat-square&logo=linux&logoColor=black)](#-start-here--1-click-setup)
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-cli-reference-power-users)
+[![Telegram Group](https://img.shields.io/badge/Telegram-Join%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
+[![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Star%20on%20GitHub)](https://github.com/javadSharifi/AgyConnect)
 
 *Fix Antigravity `UNSUPPORTED_LOCATION` errors, test V2Ray & Cloudflare Clean-IP configs against Gemini & Antigravity, and switch Google accounts in one click — on macOS, Windows, and Linux.*
 
@@ -91,6 +93,8 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
   [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
+  [5] Join Telegram Group
+  [6] Star on GitHub
   [0] Exit
 ```
 
@@ -98,6 +102,8 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
 * **`[2]` Enable / Disable Proxy & Attach** — Turns the local proxy + OS auto-start service on/off and attaches Antigravity.
 * **`[3]` Check Current IP & Antigravity** — Verifies your outbound IP, country, ISP, **Gemini API**, and all **Antigravity** endpoints.
 * **`[4]` V2Ray / Config List Checker** — Batch-tests configs from `configs.txt`, pasted links/subscriptions, or built-in free public lists, and saves working configs to `healthy_configs.txt`.
+* **`[5]` Join Telegram Group** — Opens the [AgyConnect Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0) in your browser for support, updates, and community configs.
+* **`[6]` Star on GitHub** — Opens the [AgyConnect GitHub Repository](https://github.com/javadSharifi/AgyConnect) so you can support the project with a ⭐ Star.
 
 ---
 

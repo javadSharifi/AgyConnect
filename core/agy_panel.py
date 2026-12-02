@@ -22,6 +22,7 @@ import time
 import types
 import urllib.error
 import urllib.request
+import webbrowser
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 if _HERE not in sys.path:
@@ -1378,6 +1379,26 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             )
 
 
+TELEGRAM_GROUP_URL = "https://t.me/+oaiLS5lL1bk3OTk0"
+
+
+def _github_repo_url():
+    repo = agy_version.detect_github_repo() or agy_version.DEFAULT_GITHUB_REPO
+    return f"https://github.com/{repo}"
+
+
+def _open_community_link(url, label):
+    """Open a community/repo URL in the default browser and return a status notice."""
+    opened = False
+    try:
+        opened = bool(webbrowser.open(url))
+    except Exception:
+        opened = False
+    if opened:
+        return _green(f"Opened {label} in your browser: {url}")
+    return _cyan(f"{label}: {url}")
+
+
 def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
     pdir = pdir or _proxy_dir()
     update_box = [None]
@@ -1409,6 +1430,8 @@ def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
             print("  [2] Enable Proxy & Attach")
         print("  [3] Check Current IP & Antigravity")
         print("  [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)")
+        print("  [5] Join Telegram Group")
+        print("  [6] Star on GitHub")
         print("  [0] Exit")
         print()
 
@@ -1453,6 +1476,10 @@ def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
             _prompt(_dim("  Press Enter to continue..."))
         elif choice == "4":
             config_scanner_menu(preferred_port, pdir=pdir, ip_rep=ip_rep)
+        elif choice == "5":
+            notice = _open_community_link(TELEGRAM_GROUP_URL, "Telegram Group")
+        elif choice == "6":
+            notice = _open_community_link(_github_repo_url(), "GitHub Repo (please give a Star!)")
         else:
             notice = _yellow("Unknown option.")
 

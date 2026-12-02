@@ -359,6 +359,41 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
             self.assertFalse(rep["google_ok"])
             self.assertEqual(len(rep["warnings"]), 2)
 
+    def test_community_links_telegram_and_github_star(self):
+        with mock.patch("webbrowser.open", return_value=True) as mock_open:
+            msg_tg = agy_panel._open_community_link(agy_panel.TELEGRAM_GROUP_URL, "Telegram Group")
+            msg_gh = agy_panel._open_community_link(agy_panel._github_repo_url(), "GitHub Repo")
+        self.assertEqual(mock_open.call_args_list[0][0][0], "https://t.me/+oaiLS5lL1bk3OTk0")
+        self.assertIn("github.com/", mock_open.call_args_list[1][0][0])
+        self.assertIn("https://t.me/+oaiLS5lL1bk3OTk0", msg_tg)
+        self.assertIn("github.com/", msg_gh)
+
+        fake_st = {
+            "proxy_running": False,
+            "proxy_port": 8899,
+            "service_enabled": False,
+            "service_installed": False,
+            "service_kind": "launchd",
+            "ca_ready": True,
+            "upstream_ok": True,
+            "upstream_summary": "direct",
+            "app_running": False,
+            "app_attached": False,
+            "active_account": {"signed_in": False, "email": "", "fingerprint": "", "profile_name": ""},
+            "saved_accounts": [],
+        }
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(agy_panel, "startup_with_checklist", return_value=(True, "ok", None)), \
+             mock.patch.object(agy_panel, "collect_system_status", return_value=fake_st), \
+             mock.patch.object(agy_panel, "_prompt", side_effect=["5", "6", "0"]), \
+             mock.patch("webbrowser.open", return_value=True) as mock_open, \
+             mock.patch("agy_version.check_for_updates", return_value=None):
+            rc = agy_panel.run_interactive_panel(pdir=td)
+        self.assertEqual(rc, 0)
+        opened_urls = [c[0][0] for c in mock_open.call_args_list]
+        self.assertEqual(opened_urls[0], "https://t.me/+oaiLS5lL1bk3OTk0")
+        self.assertTrue(opened_urls[1].startswith("https://github.com/"))
+
 
 if __name__ == "__main__":
     unittest.main()

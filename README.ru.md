@@ -12,6 +12,8 @@
 [![Platform: Windows](https://img.shields.io/badge/Windows-Supported-0078D6?style=flat-square&logo=windows&logoColor=white)](#-быстрый-старт--установка-в-1-клик)
 [![Platform: Linux](https://img.shields.io/badge/Linux-Supported-FCC624?style=flat-square&logo=linux&logoColor=black)](#-быстрый-старт--установка-в-1-клик)
 [![Python 3.8+](https://img.shields.io/badge/Python-3.8%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#-справочник-cli-для-продвинутых-пользователей)
+[![Telegram Group](https://img.shields.io/badge/Telegram-Группа%20Telegram-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
+[![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Star%20on%20GitHub)](https://github.com/javadSharifi/AgyConnect)
 
 *Исправляет ошибку `UNSUPPORTED_LOCATION` в Antigravity, проверяет конфиги V2Ray и Cloudflare Clean IP на доступность Gemini и Antigravity, и позволяет переключаться между аккаунтами Google в один клик — на macOS, Windows и Linux.*
 
@@ -91,6 +93,8 @@
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
   [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
+  [5] Join Telegram Group
+  [6] Star on GitHub
   [0] Exit
 ```
 
@@ -98,6 +102,8 @@
 * **`[2]` Enable / Disable Proxy & Attach** — Включение/выключение локального прокси, автозапуска и привязки к Antigravity.
 * **`[3]` Check Current IP & Antigravity** — Проверка внешнего IP, страны, **Gemini API** и эндпоинтов **Antigravity**.
 * **`[4]` V2Ray / Config List Checker** — Массовая проверка конфигов из `configs.txt`, вставленных ссылок/подписок или публичных списков с сохранением рабочих серверов в `healthy_configs.txt`.
+* **`[5]` Join Telegram Group** — Открывает [группу AgyConnect в Telegram](https://t.me/+oaiLS5lL1bk3OTk0) для поддержки, обновлений и общения.
+* **`[6]` Star on GitHub** — Открывает [репозиторий AgyConnect на GitHub](https://github.com/javadSharifi/AgyConnect), чтобы вы могли поставить ⭐ Star.
 
 ---
 
