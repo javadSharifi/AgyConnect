@@ -352,6 +352,20 @@ WATCHPLIST
   launchctl bootout "gui/$(id -u)/com.agy-proxy.watchdog" >/dev/null 2>&1 || true
   launchctl bootstrap "gui/$(id -u)" "$WATCH_PLIST" >/dev/null 2>&1 || true
 
+  if [ -d "$HOME/Desktop" ]; then
+    if [ ! -e "$HOME/Desktop/AgyConnect.app" ] || [ -L "$HOME/Desktop/AgyConnect.app" ]; then
+      ln -sfn "$APP_DEST" "$HOME/Desktop/AgyConnect.app"
+    fi
+    PANEL_CMD="$HOME/Desktop/AgyConnect Control Center.command"
+    cat > "$PANEL_CMD" <<PANELCMD
+#!/usr/bin/env bash
+cd "$ROOT_DIR" 2>/dev/null || cd "$PROXY_DIR"
+exec "$PYTHON_BIN" "$PROXY_DIR/agy_panel.py"
+PANELCMD
+    chmod +x "$PANEL_CMD"
+    xattr -d com.apple.quarantine "$PANEL_CMD" >/dev/null 2>&1 || true
+  fi
+
 elif [ "$OS_NAME" = "Linux" ]; then
   APPS_DIR="$HOME/.local/share/applications"
   mkdir -p "$APPS_DIR"
@@ -388,6 +402,26 @@ DESKTOP
     chmod +x "$HOME/Desktop/antigravity-proxy.desktop"
     if command -v gio >/dev/null 2>&1; then
       gio set "$HOME/Desktop/antigravity-proxy.desktop" metadata::trusted true >/dev/null 2>&1 || true
+    fi
+
+    PANEL_DESKTOP="$APPS_DIR/agyconnect-panel.desktop"
+    cat > "$PANEL_DESKTOP" <<PANELDESKTOP
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=AgyConnect Control Center
+Comment=Manage AgyConnect proxy, accounts, and V2Ray checker
+Exec=$PYTHON_BIN $PROXY_DIR/agy_panel.py
+Icon=${ICON_PATH:-utilities-terminal}
+Terminal=true
+Categories=Development;Network;
+StartupNotify=true
+PANELDESKTOP
+    chmod +x "$PANEL_DESKTOP"
+    cp "$PANEL_DESKTOP" "$HOME/Desktop/AgyConnect Control Center.desktop"
+    chmod +x "$HOME/Desktop/AgyConnect Control Center.desktop"
+    if command -v gio >/dev/null 2>&1; then
+      gio set "$HOME/Desktop/AgyConnect Control Center.desktop" metadata::trusted true >/dev/null 2>&1 || true
     fi
   fi
 
