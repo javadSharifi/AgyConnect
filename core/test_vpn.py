@@ -1,0 +1,581 @@
+#!/usr/bin/env python3
+"""Tests for Built-in V2Ray VPN, top-5 speed benchmark, auto-failover, and UX flows."""
+import http.server
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from unittest import mock
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+_TEST_HOME = tempfile.mkdtemp(prefix="agy_vpn_home_")
+os.environ["HOME"] = _TEST_HOME
+os.environ["AGY_HOME"] = _TEST_HOME
+os.environ["AGY_PROXY_DIR"] = os.path.join(_TEST_HOME, ".config", "agy-proxy")
+
+import agy_checker  # noqa: E402
+import agy_launcher  # noqa: E402
+import agy_panel  # noqa: E402
+import agy_proxy  # noqa: E402
+import agy_vpn  # noqa: E402
+
+
+def tearDownModule():
+    shutil.rmtree(_TEST_HOME, ignore_errors=True)
+
+
+def _free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _start_target_http_server(payload_bytes=32768):
+    """Local HTTP server serving /speed, /generativelanguage, and /echo."""
+    hits = {"count": 0}
+
+    class _Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits["count"] += 1
+            if "generativelanguage" in self.path:
+                self.send_response(400)
+                self.end_headers()
+                return
+            if "speed" in self.path:
+                self.send_response(200)
+                self.send_header("Content-Length", str(payload_bytes))
+                self.end_headers()
+                self.wfile.write(b"x" * payload_bytes)
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *args):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, hits
+
+
+def _start_mini_proxy(mode="http", delay_sec=0.0, tag="p"):
+    """
+    Start a tiny local HTTP-CONNECT or SOCKS5 proxy server that tracks handled connections
+    and optionally sleeps `delay_sec` while transferring payload (to simulate a slow server).
+    """
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(32)
+    port = srv.getsockname()[1]
+    stop_ev = threading.Event()
+    stats = {"conns": 0, "tag": tag}
+
+    def _pipe(a, b, slow=0.0):
+        try:
+            first = True
+            while True:
+                d = a.recv(8192)
+                if not d:
+                    break
+                if slow > 0 and first:
+                    time.sleep(slow)
+                    first = False
+                b.sendall(d)
+        except OSError:
+            pass
+        finally:
+            try:
+                b.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+
+    def _handle(cli):
+        up = None
+        try:
+            if mode == "socks5":
+                hdr = cli.recv(2)
+                if len(hdr) < 2:
+                    return
+                cli.recv(hdr[1])
+                cli.sendall(b"\x05\x00")
+                req = cli.recv(4)
+                atyp = req[3]
+                if atyp == 1:
+                    host = socket.inet_ntoa(cli.recv(4))
+                elif atyp == 3:
+                    ln = cli.recv(1)[0]
+                    host = cli.recv(ln).decode("ascii")
+                elif atyp == 4:
+                    host = socket.inet_ntop(socket.AF_INET6, cli.recv(16))
+                else:
+                    return
+                tport = int.from_bytes(cli.recv(2), "big")
+                up = socket.create_connection((host, tport), timeout=2.0)
+                stats["conns"] += 1
+                cli.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+            else:
+                buf = b""
+                while b"\r\n\r\n" not in buf and len(buf) < 8192:
+                    c = cli.recv(4096)
+                    if not c:
+                        break
+                    buf += c
+                if b"\r\n\r\n" not in buf:
+                    return
+                head, extra = buf.split(b"\r\n\r\n", 1)
+                first = head.split(b"\r\n", 1)[0].decode("latin1")
+                parts = first.split(" ")
+                if len(parts) < 3 or parts[0] != "CONNECT":
+                    return
+                host, pstr = parts[1].rsplit(":", 1)
+                up = socket.create_connection((host.strip("[]"), int(pstr)), timeout=2.0)
+                stats["conns"] += 1
+                cli.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+                if extra:
+                    up.sendall(extra)
+
+            t1 = threading.Thread(target=_pipe, args=(cli, up, 0.0), daemon=True)
+            t2 = threading.Thread(target=_pipe, args=(up, cli, delay_sec), daemon=True)
+            t1.start()
+            t2.start()
+            t1.join(timeout=3.0)
+            t2.join(timeout=3.0)
+        except OSError:
+            pass
+        finally:
+            for s in (cli, up):
+                if s is not None:
+                    try:
+                        s.close()
+                    except OSError:
+                        pass
+
+    def _loop():
+        srv.settimeout(0.2)
+        while not stop_ev.is_set():
+            try:
+                c, _ = srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            threading.Thread(target=_handle, args=(c,), daemon=True).start()
+
+    threading.Thread(target=_loop, daemon=True).start()
+
+    def _stop():
+        stop_ev.set()
+        try:
+            srv.close()
+        except OSError:
+            pass
+
+    return port, stats, _stop
+
+
+class TestSocks5UpstreamAndBenchmark(unittest.TestCase):
+    def test_parse_upstream_socks5_and_forward_via_socks5(self):
+        u = agy_proxy.parse_upstream("socks5://user%40x:p%3Ass@127.0.0.1")
+        self.assertEqual((u.scheme, u.host, u.port, u.auth), ("socks5", "127.0.0.1", 1080, "user@x:p:ss"))
+        u2 = agy_proxy.parse_upstream("socks5h://127.0.0.1:10808")
+        self.assertEqual((u2.scheme, u2.host, u2.port), ("socks5h", "127.0.0.1", 10808))
+
+        target_srv, hits = _start_target_http_server()
+        socks_port, stats, stop_socks = _start_mini_proxy(mode="socks5")
+        try:
+            up = agy_proxy.parse_upstream(f"socks5h://127.0.0.1:{socks_port}")
+            sock, extra = agy_proxy._open_via_upstream_proxy(up, "127.0.0.1", target_srv.server_port, 3.0)
+            self.assertEqual(extra, b"")
+            sock.sendall(b"GET /hello HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            resp = sock.recv(4096)
+            sock.close()
+            self.assertIn(b"200 OK", resp)
+            self.assertEqual(stats["conns"], 1)
+            self.assertGreaterEqual(hits["count"], 1)
+        finally:
+            stop_socks()
+            target_srv.shutdown()
+            target_srv.server_close()
+
+    def test_benchmark_top_5_ranks_fastest_first(self):
+        target_srv, _ = _start_target_http_server(payload_bytes=65536)
+        slow_port, _, stop_slow = _start_mini_proxy(mode="socks5", delay_sec=0.22, tag="slow")
+        fast_port, _, stop_fast = _start_mini_proxy(mode="socks5", delay_sec=0.0, tag="fast")
+        try:
+            speed_url = f"http://127.0.0.1:{target_srv.server_port}/speed"
+            candidates = [
+                agy_checker.ConfigResult(
+                    0, "slow-srv", f"socks5://127.0.0.1:{slow_port}#slow-srv", "socks5", "ok", ms=50, country_code="DE"
+                ),
+                agy_checker.ConfigResult(
+                    1, "fast-srv", f"socks5://127.0.0.1:{fast_port}#fast-srv", "socks5", "ok", ms=80, country_code="NL"
+                ),
+                agy_checker.ConfigResult(
+                    2, "dead-srv", "socks5://127.0.0.1:1#dead-srv", "socks5", "ok", ms=10, country_code="US"
+                ),
+            ]
+            prog = []
+            with mock.patch.object(agy_checker, "SPEED_PROBE_URLS", (speed_url,)):
+                ranked = agy_vpn.benchmark_top_servers(
+                    candidates,
+                    top_n=5,
+                    timeout=3.0,
+                    progress_cb=lambda i, tot, e: prog.append((i, tot, e["name"], e["speed_kbps"])),
+                )
+            self.assertEqual(len(prog), 3)
+            self.assertEqual(ranked[0]["name"], "fast-srv")
+            self.assertEqual(ranked[1]["name"], "slow-srv")
+            self.assertGreater(ranked[0]["speed_kbps"], ranked[1]["speed_kbps"])
+        finally:
+            stop_slow()
+            stop_fast()
+            target_srv.shutdown()
+            target_srv.server_close()
+
+
+class TestManagedTunnelAndLiveFailover(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="agy_vpn_test_")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def test_managed_tunnel_runs_xray_with_clean_env_and_cleans_up(self):
+        if sys.platform == "win32":
+            self.skipTest("POSIX mock xray script test")
+        bin_dir = os.path.join(self.tmpdir, "bin")
+        os.makedirs(bin_dir, exist_ok=True)
+        fake_xray = os.path.join(bin_dir, "xray")
+        env_dump = os.path.join(self.tmpdir, "xray_env.json")
+        with open(fake_xray, "w", encoding="utf-8") as f:
+            f.write(
+                f"#!{sys.executable}\n"
+                "import json, os, signal, socket, sys, time\n"
+                "cfg_path = sys.argv[sys.argv.index('-c') + 1]\n"
+                "with open(cfg_path) as fh:\n"
+                "    cfg = json.load(fh)\n"
+                f"with open({env_dump!r}, 'w') as ef:\n"
+                "    json.dump({'HTTP_PROXY': os.environ.get('HTTP_PROXY'), 'port': cfg['inbounds'][0]['port']}, ef)\n"
+                "port = cfg['inbounds'][0]['port']\n"
+                "srv = socket.socket()\n"
+                "srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)\n"
+                "srv.bind(('127.0.0.1', port))\n"
+                "srv.listen(4)\n"
+                "srv.settimeout(0.2)\n"
+                "signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))\n"
+                "while True:\n"
+                "    try:\n"
+                "        c, _ = srv.accept()\n"
+                "        c.close()\n"
+                "    except socket.timeout:\n"
+                "        pass\n"
+            )
+        os.chmod(fake_xray, 0o755)
+
+        link = "vless://00000000-0000-4000-8000-000000000001@203.0.113.10:443?security=tls&sni=a.example&type=ws#v1"
+        with mock.patch.dict(os.environ, {"HTTP_PROXY": "http://127.0.0.1:8899", "AGY_PROXY_DIR": self.tmpdir}):
+            tun = agy_vpn.ManagedTunnel(link, pdir=self.tmpdir)
+            tun.start()
+            try:
+                self.assertTrue(tun.is_alive())
+                self.assertTrue(tun.proxy_url.startswith("http://127.0.0.1:"))
+                self.assertTrue(os.path.isfile(os.path.join(self.tmpdir, "vpn_xray.pid")))
+                with open(env_dump, encoding="utf-8") as ef:
+                    dumped = json.load(ef)
+                self.assertIsNone(dumped["HTTP_PROXY"])
+                self.assertEqual(dumped["port"], tun.port)
+            finally:
+                tun.stop()
+        self.assertFalse(tun.is_alive())
+        self.assertFalse(os.path.isfile(os.path.join(self.tmpdir, "vpn_xray.pid")))
+
+    def test_live_proxy_supervisor_auto_failover_and_reload(self):
+        target_srv, _ = _start_target_http_server()
+        p1, stats1, stop_p1 = _start_mini_proxy(mode="socks5", tag="srv1")
+        p2, stats2, stop_p2 = _start_mini_proxy(mode="http", tag="srv2")
+
+        agy_vpn.save_vpn_state(
+            {
+                "enabled": True,
+                "active_index": 0,
+                "servers": [
+                    {"link": f"socks5://127.0.0.1:{p1}#srv1", "name": "srv1", "country_code": "DE", "speed_kbps": 9000.0, "ping_ms": 90},
+                    {"link": f"http://127.0.0.1:{p2}#srv2", "name": "srv2", "country_code": "NL", "speed_kbps": 5000.0, "ping_ms": 120},
+                ],
+            },
+            pdir=self.tmpdir,
+        )
+
+        proxy_port = _free_port()
+        proxy_script = os.path.join(_HERE, "agy_proxy.py")
+        env = os.environ.copy()
+        env["AGY_PROXY_DIR"] = self.tmpdir
+        env.pop("AGY_UPSTREAM_PROXY", None)
+        proc = subprocess.Popen(
+            [sys.executable, proxy_script, "--port", str(proxy_port), "--strict-port"],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        try:
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline and not agy_launcher.is_proxy_healthy(proxy_port):
+                if proc.poll() is not None:
+                    out = proc.stdout.read().decode("utf-8", "replace")
+                    self.fail(f"agy_proxy exited early: {out}")
+                time.sleep(0.1)
+            self.assertTrue(agy_launcher.is_proxy_healthy(proxy_port))
+
+            # Verify initial status and traffic goes through srv1
+            st0 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+            self.assertEqual(st0["status"], "connected")
+            self.assertEqual(st0["active_name"], "srv1")
+
+            code, _, _, body, _ = agy_checker.proxy_http_request(
+                f"http://127.0.0.1:{proxy_port}",
+                "GET",
+                f"http://127.0.0.1:{target_srv.server_port}/check",
+                timeout=4.0,
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(body, b"ok")
+            self.assertGreaterEqual(stats1["conns"], 1)
+
+            # Kill srv1 to trigger reactive failure -> automatic failover to srv2
+            stop_p1()
+            try:
+                agy_checker.proxy_http_request(
+                    f"http://127.0.0.1:{proxy_port}",
+                    "GET",
+                    f"http://127.0.0.1:{target_srv.server_port}/fail1",
+                    timeout=4.0,
+                )
+            except Exception:
+                pass
+
+            # Wait briefly for supervisor to switch to srv2
+            sw_deadline = time.monotonic() + 6.0
+            switched = False
+            while time.monotonic() < sw_deadline:
+                st1 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+                if st1 and st1.get("active_name") == "srv2" and st1.get("status") == "connected":
+                    switched = True
+                    break
+                time.sleep(0.15)
+            self.assertTrue(switched, f"Did not fail over to srv2; status={st1}")
+
+            # New traffic now succeeds transparently through srv2 on the same proxy port!
+            code2, _, _, body2, _ = agy_checker.proxy_http_request(
+                f"http://127.0.0.1:{proxy_port}",
+                "GET",
+                f"http://127.0.0.1:{target_srv.server_port}/after",
+                timeout=4.0,
+            )
+            self.assertEqual(code2, 200)
+            self.assertEqual(body2, b"ok")
+            self.assertGreaterEqual(stats2["conns"], 1)
+
+            # Disable Built-in VPN live without stopping proxy port
+            ok_off, _ = agy_vpn.disable_builtin_vpn(pdir=self.tmpdir, preferred_port=proxy_port)
+            self.assertTrue(ok_off)
+            st2 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+            self.assertEqual(st2["status"], "off")
+            self.assertTrue(agy_launcher.is_proxy_healthy(proxy_port))
+        finally:
+            stop_p1()
+            stop_p2()
+            proc.terminate()
+            try:
+                proc.wait(timeout=3.0)
+            except Exception:
+                proc.kill()
+                proc.wait(timeout=1.0)
+            if proc.stdout is not None:
+                proc.stdout.close()
+            target_srv.shutdown()
+            target_srv.server_close()
+
+
+class TestPanelUXAndCLIFlows(unittest.TestCase):
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp(prefix="agy_vpn_ux_")
+
+    def tearDown(self):
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def test_startup_bad_ip_triggers_autofix_scan_and_connect(self):
+        bad_ip = {
+            "ok": False,
+            "geo": {"ip": "5.1.2.3", "country_code": "IR"},
+            "antigravity_status": "blocked",
+            "antigravity_error": "cloudcode-pa: HTTP 403",
+            "warnings": ["Exit IP country (IR) is restricted"],
+        }
+        good_ip = {
+            "ok": True,
+            "geo": {"ip": "185.1.2.3", "country_code": "DE"},
+            "antigravity_status": "ok",
+            "google_ms": 110,
+            "warnings": [],
+        }
+        cfg_file = os.path.join(self.tmpdir, "configs.txt")
+        with open(cfg_file, "w", encoding="utf-8") as f:
+            f.write("socks5://127.0.0.1:1080#s1\n")
+
+        fake_res = [
+            agy_checker.ConfigResult(0, "DE-1", "socks5://127.0.0.1:1080#DE-1", "socks5", "ok", ms=110, country_code="DE"),
+        ]
+        ranked = [
+            {"link": "socks5://127.0.0.1:1080#DE-1", "name": "DE-1", "protocol": "socks5", "country_code": "DE", "ping_ms": 110, "speed_kbps": 12000.0, "status": "ok"}
+        ]
+        fake_st = {
+            "proxy_running": True,
+            "proxy_port": 8899,
+            "service_enabled": False,
+            "service_installed": False,
+            "service_kind": "launchd",
+            "ca_ready": True,
+            "upstream_ok": True,
+            "upstream_summary": "Built-in VPN [connected]: DE-1 (DE)",
+            "vpn_state": {"enabled": True, "active_index": 0, "servers": ranked},
+            "vpn_runtime": {"enabled": True, "status": "connected", "active_name": "DE-1", "active_cc": "DE", "active_speed_kbps": 12000.0, "active_ping_ms": 110},
+            "app_running": False,
+            "app_attached": False,
+            "active_account": {"signed_in": False, "email": "", "fingerprint": "", "profile_name": ""},
+            "saved_accounts": [],
+        }
+
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": ""}, clear=False), \
+             mock.patch.object(agy_panel, "startup_with_checklist", return_value=(True, "ok", bad_ip)), \
+             mock.patch.object(agy_panel, "_resolve_configs_file", return_value=(cfg_file, 1, [cfg_file])), \
+             mock.patch.object(agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+             mock.patch.object(agy_checker, "scan_configs", return_value=fake_res) as m_scan, \
+             mock.patch.object(agy_vpn, "benchmark_top_servers", return_value=ranked) as m_bench, \
+             mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "Built-in VPN active", fake_st["vpn_runtime"])) as m_act, \
+             mock.patch.object(agy_panel, "check_ip_deep", return_value=good_ip), \
+             mock.patch.object(agy_panel, "collect_system_status", return_value=fake_st), \
+             mock.patch("agy_version.check_for_updates", return_value=None), \
+             mock.patch.object(agy_panel, "_prompt", side_effect=["1", "", "0"]):
+            rc = agy_panel.run_interactive_panel(pdir=self.tmpdir)
+
+        self.assertEqual(rc, 0)
+        m_scan.assert_called_once()
+        m_bench.assert_called_once()
+        m_act.assert_called_once()
+
+    def test_builtin_vpn_menu_switch_failover_off_and_launcher_check(self):
+        servers = [
+            {"link": "socks5://127.0.0.1:1080#s1", "name": "DE-1", "protocol": "socks5", "country_code": "DE", "ping_ms": 100, "speed_kbps": 10000.0},
+            {"link": "socks5://127.0.0.1:1081#s2", "name": "NL-2", "protocol": "socks5", "country_code": "NL", "ping_ms": 120, "speed_kbps": 8000.0},
+        ]
+        agy_vpn.save_vpn_state({"enabled": True, "active_index": 0, "servers": servers}, pdir=self.tmpdir)
+        agy_vpn.save_vpn_runtime({"enabled": True, "status": "connected", "proxy_url": "http://127.0.0.1:10818", "active_name": "DE-1"}, pdir=self.tmpdir)
+
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": "", "HTTPS_PROXY": "", "https_proxy": ""}, clear=False):
+            chk = agy_launcher.check_upstream_proxy(8899, proxy_dir=self.tmpdir)
+            self.assertTrue(chk.ok)
+            self.assertIn("Built-in VPN", chk.summary)
+            self.assertIn("DE-1", chk.summary)
+
+        # CLI vpn status, next, off
+        with mock.patch.object(agy_vpn, "failover_next_server", return_value=(True, "switched", {})) as m_next, \
+             mock.patch.object(agy_vpn, "disable_builtin_vpn", return_value=(True, "turned off")) as m_off:
+            with mock.patch.dict(os.environ, {"AGY_PROXY_DIR": self.tmpdir}):
+                self.assertEqual(agy_panel.main(["vpn", "status"]), 0)
+                self.assertEqual(agy_panel.main(["vpn", "next"]), 0)
+                self.assertEqual(agy_panel.main(["vpn", "off"]), 0)
+            m_next.assert_called_once()
+            m_off.assert_called_once()
+
+        # CLI scan --connect
+        cfg_file = os.path.join(self.tmpdir, "in.txt")
+        with open(cfg_file, "w", encoding="utf-8") as f:
+            f.write("socks5://127.0.0.1:1080#DE-1\n")
+        fake_res = [agy_checker.ConfigResult(0, "DE-1", "socks5://127.0.0.1:1080#DE-1", "socks5", "ok", ms=90, country_code="DE")]
+        with mock.patch.dict(os.environ, {"AGY_PROXY_DIR": self.tmpdir}), \
+             mock.patch.object(agy_checker, "scan_configs", return_value=fake_res), \
+             mock.patch.object(agy_vpn, "benchmark_top_servers", return_value=servers[:1]) as m_bench, \
+             mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "active", {})) as m_act, \
+             mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.1.1.1", "country_code": "DE"}}):
+            self.assertEqual(agy_panel.main(["scan", cfg_file, "--connect", "--top", "5"]), 0)
+        m_bench.assert_called_once()
+        m_act.assert_called_once()
+
+        # Interactive menu [v] switch server -> toggle anti-dpi -> off -> back
+        test_port = _free_port()
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": "", "HTTPS_PROXY": "", "https_proxy": "", "AGY_PROXY_DIR": self.tmpdir}, clear=False), \
+             mock.patch.object(agy_panel, "_service_status", return_value=("LaunchAgent", False, False)), \
+             mock.patch.object(agy_vpn, "sync_proxy_daemon", return_value=(True, "synced", {})) as m_sync, \
+             mock.patch.object(agy_vpn, "switch_vpn_server", return_value=(True, "switched to NL-2", {})) as m_sw, \
+             mock.patch.object(agy_vpn, "disable_builtin_vpn", return_value=(True, "off")) as m_dis, \
+             mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.1.1.1", "country_code": "NL"}}), \
+             mock.patch.object(agy_panel, "_prompt", side_effect=["2", "d", "x", "0"]):
+            agy_panel.builtin_vpn_menu(preferred_port=test_port, pdir=self.tmpdir)
+        m_sync.assert_called_once()
+        m_sw.assert_called_once()
+        m_dis.assert_called_once()
+        self.assertTrue(agy_vpn.load_vpn_state(self.tmpdir)["anti_dpi"])
+
+    def test_supervisor_failover_on_403_blocked(self):
+        p1, _, stop_p1 = _start_mini_proxy(mode="http", tag="blk")
+        p2, _, stop_p2 = _start_mini_proxy(mode="http", tag="clean")
+        try:
+            agy_vpn.save_vpn_state(
+                {
+                    "enabled": True,
+                    "active_index": 0,
+                    "servers": [
+                        {"link": f"http://127.0.0.1:{p1}#blk", "name": "blk", "country_code": "RU"},
+                        {"link": f"http://127.0.0.1:{p2}#clean", "name": "clean", "country_code": "DE"},
+                    ],
+                },
+                pdir=self.tmpdir,
+            )
+            upstream_urls = []
+
+            def _fake_probe(proxy_url, check_antigravity=False):
+                if f":{p1}" in proxy_url:
+                    return "blocked", 80, "cloudcode-pa: HTTP 403"
+                return "ok", 95, ""
+
+            sup = agy_vpn.VpnSupervisor(
+                pdir=self.tmpdir,
+                listen_port=8899,
+                set_upstream_cb=lambda u: upstream_urls.append(u),
+                watchdog_interval=60.0,
+                probe_fn=_fake_probe,
+            )
+            sup.start(initial_wait=2.0)
+            try:
+                self.assertEqual(sup.status()["active_name"], "blk")
+                sup.note_blocked("cloudcode-pa: HTTP 403")
+                deadline = time.monotonic() + 4.0
+                while time.monotonic() < deadline and sup.status()["active_name"] != "clean":
+                    time.sleep(0.05)
+                st = sup.status()
+                self.assertEqual(st["active_name"], "clean")
+                self.assertEqual(st["status"], "connected")
+                self.assertEqual(st["switch_count"], 1)
+                self.assertIn("403", st["last_switch_reason"])
+            finally:
+                sup.stop()
+        finally:
+            stop_p1()
+            stop_p2()
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

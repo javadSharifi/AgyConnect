@@ -226,7 +226,7 @@ mkdir -p "$PROXY_DIR"
 cp "$CORE_DIR/agy_proxy.py" "$PROXY_DIR/agy_proxy.py"
 cp "$CORE_DIR/agy_launcher.py" "$PROXY_DIR/agy_launcher.py"
 chmod +x "$PROXY_DIR/agy_proxy.py" "$PROXY_DIR/agy_launcher.py"
-for extra in agy_accounts.py agy_panel.py agy_checker.py agy_browser_region.py agy_version.py; do
+for extra in agy_accounts.py agy_panel.py agy_checker.py agy_browser_region.py agy_version.py agy_vpn.py; do
   if [ -f "$CORE_DIR/$extra" ]; then
     cp "$CORE_DIR/$extra" "$PROXY_DIR/$extra"
     chmod +x "$PROXY_DIR/$extra"

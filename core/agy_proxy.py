@@ -22,6 +22,7 @@ import shutil
 import signal
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import threading
@@ -74,6 +75,7 @@ REPEAT_RUN = 50
 LISTEN_PORT = 8899
 FALLBACK_PORTS = tuple(range(8900, 8910))
 UPSTREAM_PROXY = None
+VPN_SUPERVISOR = None
 
 ALLOWED_METHODS = {
     b"GET", b"POST", b"PUT", b"DELETE", b"PATCH", b"HEAD", b"OPTIONS",
@@ -97,7 +99,7 @@ _CHUNK_HEX_RE = re.compile(rb"^[0-9A-Fa-f]+$")
 
 
 class UpstreamProxy:
-    """Parsed upstream HTTP/HTTPS CONNECT proxy configuration."""
+    """Parsed upstream HTTP/HTTPS CONNECT or SOCKS5 proxy configuration."""
 
     def __init__(self, host, port, auth=None, scheme="http"):
         self.host = host
@@ -113,7 +115,7 @@ class UpstreamProxy:
 
 
 def parse_upstream(raw):
-    """Parse `[http[s]://][user:pass@]host[:port][/...]` into UpstreamProxy."""
+    """Parse `[http[s]|socks5[h]://][user:pass@]host[:port][/...]` into UpstreamProxy."""
     s = (raw or "").strip()
     if not s:
         raise ValueError("empty upstream proxy")
@@ -121,7 +123,7 @@ def parse_upstream(raw):
     target_url = s if has_scheme else f"http://{s}"
     parsed = urllib.parse.urlsplit(target_url)
     scheme = parsed.scheme.lower()
-    if scheme not in ("http", "https"):
+    if scheme not in ("http", "https", "socks5", "socks5h"):
         raise ValueError(f"unsupported upstream proxy scheme: {scheme}")
     if not parsed.hostname:
         raise ValueError(f"missing host in upstream proxy: {raw!r}")
@@ -130,7 +132,12 @@ def parse_upstream(raw):
         raise ValueError(f"invalid host in upstream proxy: {raw!r}")
     port = parsed.port
     if port is None:
-        port = 443 if scheme == "https" else 80
+        if scheme == "https":
+            port = 443
+        elif scheme in ("socks5", "socks5h"):
+            port = 1080
+        else:
+            port = 80
     if not (1 <= port <= 65535):
         raise ValueError(f"invalid port in upstream proxy: {port}")
     auth = None
@@ -857,10 +864,90 @@ def connect_addrs(host, port, budget=CONNECT_TIMEOUT):
     raise last_exc
 
 
+def _recv_exact_deadline(sock, n, deadline, err_msg):
+    buf = bytearray()
+    while len(buf) < n:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError(err_msg)
+        sock.settimeout(left)
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise OSError(err_msg)
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _socks5_connect_upstream(sock, up, host, port, deadline):
+    user = pw = None
+    if up.auth:
+        user, pw = up.auth.split(":", 1)
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("upstream SOCKS5 handshake timed out")
+    sock.settimeout(left)
+    if user is not None and pw is not None:
+        sock.sendall(b"\x05\x02\x00\x02")
+    else:
+        sock.sendall(b"\x05\x01\x00")
+    ver, method = _recv_exact_deadline(
+        sock, 2, deadline, "upstream SOCKS5 greeting failed")
+    if ver != 5:
+        raise OSError(f"invalid upstream SOCKS5 version: {ver}")
+    if method == 0x02:
+        if user is None or pw is None:
+            raise OSError("upstream SOCKS5 requires auth")
+        u_b = user.encode("utf-8")
+        p_b = pw.encode("utf-8")
+        if len(u_b) > 255 or len(p_b) > 255:
+            raise ValueError("upstream SOCKS5 credentials too long")
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("upstream SOCKS5 auth timed out")
+        sock.settimeout(left)
+        sock.sendall(bytes([1, len(u_b)]) + u_b + bytes([len(p_b)]) + p_b)
+        aver, status = _recv_exact_deadline(
+            sock, 2, deadline, "upstream SOCKS5 auth failed")
+        if aver != 1 or status != 0:
+            raise OSError("upstream SOCKS5 authentication rejected")
+    elif method != 0x00:
+        raise OSError(f"unsupported upstream SOCKS5 auth method: {method}")
+
+    clean_host = host.strip("[]")
+    try:
+        ip_obj = ipaddress.ip_address(clean_host)
+        addr_part = (b"\x01" if ip_obj.version == 4 else b"\x04") + ip_obj.packed
+    except ValueError:
+        h_b = clean_host.encode("idna")
+        if len(h_b) > 255:
+            raise ValueError("target hostname too long for SOCKS5")
+        addr_part = bytes([3, len(h_b)]) + h_b
+
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("upstream SOCKS5 connect timed out")
+    sock.settimeout(left)
+    sock.sendall(b"\x05\x01\x00" + addr_part + struct.pack("!H", int(port)))
+    resp = _recv_exact_deadline(sock, 4, deadline, "upstream SOCKS5 reply failed")
+    if resp[0] != 5 or resp[1] != 0:
+        raise OSError(f"upstream SOCKS5 rejected connect (code {resp[1]})")
+    atyp = resp[3]
+    if atyp == 1:
+        _recv_exact_deadline(sock, 6, deadline, "upstream SOCKS5 reply truncated")
+    elif atyp == 3:
+        ln = _recv_exact_deadline(sock, 1, deadline, "upstream SOCKS5 reply truncated")[0]
+        _recv_exact_deadline(sock, ln + 2, deadline, "upstream SOCKS5 reply truncated")
+    elif atyp == 4:
+        _recv_exact_deadline(sock, 18, deadline, "upstream SOCKS5 reply truncated")
+    return sock, b""
+
+
 def _open_via_upstream_proxy(up, host, port, budget):
     deadline = time.monotonic() + budget
     sock = connect_addrs(up.host, up.port, budget=budget)
     try:
+        if up.scheme in ("socks5", "socks5h"):
+            return _socks5_connect_upstream(sock, up, host, port, deadline)
         if up.scheme == "https":
             left = deadline - time.monotonic()
             if left <= 0:
@@ -919,18 +1006,24 @@ def _upstream_usable(up, hhost, hport):
 
 def open_upstream_tcp(hhost, hport, budget=CONNECT_TIMEOUT):
     """Open raw TCP tunnel to `hhost:hport` (direct or via UPSTREAM_PROXY)."""
-    up = UPSTREAM_PROXY
-    use_up = _upstream_usable(up, hhost, hport)
     last_exc = None
     for attempt in range(UPSTREAM_CONNECT_ATTEMPTS):
+        up = UPSTREAM_PROXY
+        use_up = _upstream_usable(up, hhost, hport)
+        sup = VPN_SUPERVISOR
         try:
             if use_up:
-                return _open_via_upstream_proxy(up, hhost, hport, budget)
+                res = _open_via_upstream_proxy(up, hhost, hport, budget)
+                if sup is not None:
+                    sup.note_success()
+                return res
             return connect_addrs(hhost, hport, budget=budget), b""
         except ssl.SSLCertVerificationError:
             raise
         except Exception as exc:
             last_exc = exc
+            if use_up and sup is not None:
+                sup.note_failure(str(exc))
             if attempt < UPSTREAM_CONNECT_ATTEMPTS - 1:
                 delay = UPSTREAM_CONNECT_BACKOFF[
                     min(attempt, len(UPSTREAM_CONNECT_BACKOFF) - 1)]
@@ -1002,10 +1095,11 @@ def _wrap_tls_over_tls(outer_ssl, hhost, handshake_timeout):
 
 def connect_upstream(hhost, hport=443):
     """Open + TLS-wrap the upstream connection with layered timeouts."""
-    up = UPSTREAM_PROXY
-    use_up = _upstream_usable(up, hhost, hport)
     last_exc = None
     for attempt in range(UPSTREAM_CONNECT_ATTEMPTS):
+        up = UPSTREAM_PROXY
+        use_up = _upstream_usable(up, hhost, hport)
+        sup = VPN_SUPERVISOR
         raw = None
         try:
             if use_up:
@@ -1023,6 +1117,8 @@ def connect_upstream(hhost, hport=443):
                 raw.settimeout(TLS_HANDSHAKE_TIMEOUT)
                 tls_u = UPSTREAM_CTX.wrap_socket(raw, server_hostname=hhost)
             tls_u.settimeout(UPSTREAM_IDLE_TIMEOUT)
+            if use_up and sup is not None:
+                sup.note_success()
             if attempt:
                 log(f"[{hhost}] upstream connected on retry "
                     f"{attempt + 1}/{UPSTREAM_CONNECT_ATTEMPTS}")
@@ -1041,6 +1137,8 @@ def connect_upstream(hhost, hport=443):
                 except Exception:
                     pass
             last_exc = exc
+            if use_up and sup is not None:
+                sup.note_failure(str(exc))
             if attempt < UPSTREAM_CONNECT_ATTEMPTS - 1:
                 delay = UPSTREAM_CONNECT_BACKOFF[
                     min(attempt, len(UPSTREAM_CONNECT_BACKOFF) - 1)]
@@ -1823,6 +1921,8 @@ def _handle_rewrite_request(tls_c, hhost, hport, head, rest, req_method,
             except Exception:
                 pass
             return
+        if _parse_status_code(rhead) == 403 and VPN_SUPERVISOR is not None:
+            VPN_SUPERVISOR.note_blocked(f"{hhost}: HTTP 403")
         rhead, rbody = rewrite_response(
             rhead, rbody, req_method=req_method, allow_gzip=client_accepts_gzip)
         try:
@@ -2241,6 +2341,9 @@ def handle(client, sem_acquired=False):
             except Exception:
                 pass
             return
+        if method_b in (b"GET", b"POST") and target_b in (b"/_agy_vpn_status", b"/_agy_vpn_reload"):
+            _handle_vpn_control(client, target_b)
+            return
 
         if method_b != b"CONNECT":
             if method_b in ALLOWED_METHODS and target_b.lower().startswith(b"http://"):
@@ -2440,8 +2543,47 @@ def serve_forever(srv, stop_event=None):
                 pass
 
 
+def _set_runtime_upstream(proxy_url):
+    """Atomically switch active UPSTREAM_PROXY (called by VPN supervisor)."""
+    global UPSTREAM_PROXY
+    if not proxy_url:
+        UPSTREAM_PROXY = None
+        return
+    up = parse_upstream(proxy_url)
+    validate_upstream_not_self(up, LISTEN_PORT)
+    UPSTREAM_PROXY = up
+
+
+def _handle_vpn_control(client, target_b):
+    """Respond to local loopback /_agy_vpn_status and /_agy_vpn_reload requests."""
+    sup = VPN_SUPERVISOR
+    if sup is None:
+        payload = {
+            "ok": True,
+            "supported": False,
+            "mode": "manual" if UPSTREAM_PROXY else "direct",
+            "upstream": UPSTREAM_PROXY.display() if UPSTREAM_PROXY else "",
+        }
+    elif target_b == b"/_agy_vpn_reload":
+        payload = sup.reload()
+    else:
+        payload = sup.status()
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    resp = (
+        f"HTTP/1.1 200 OK\r\n"
+        f"X-Agy-Proxy: 1\r\n"
+        f"Content-Type: application/json; charset=utf-8\r\n"
+        f"Content-Length: {len(body)}\r\n"
+        f"Connection: close\r\n\r\n"
+    ).encode("ascii") + body
+    try:
+        client.sendall(resp)
+    except Exception:
+        pass
+
+
 def main():
-    global LISTEN_PORT, UPSTREAM_PROXY
+    global LISTEN_PORT, UPSTREAM_PROXY, VPN_SUPERVISOR
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8899)
     ap.add_argument("--strict-port", action="store_true")
@@ -2466,7 +2608,31 @@ def main():
     _write_runtime_files(actual_port)
     atexit.register(_cleanup_runtime_files)
 
+    if not args.upstream:
+        try:
+            here = os.path.dirname(os.path.abspath(__file__))
+            if here not in sys.path:
+                sys.path.insert(0, here)
+            import agy_vpn
+            VPN_SUPERVISOR = agy_vpn.VpnSupervisor(
+                pdir=BASE,
+                listen_port=LISTEN_PORT,
+                set_upstream_cb=_set_runtime_upstream,
+                log_cb=log,
+            )
+            VPN_SUPERVISOR.start(initial_wait=3.0)
+            atexit.register(VPN_SUPERVISOR.stop)
+        except ImportError:
+            pass
+        except Exception as exc:
+            log(f"[vpn] failed to initialize built-in VPN supervisor: {exc}")
+
     def _handle_sig(_signum, _frame):
+        if VPN_SUPERVISOR is not None:
+            try:
+                VPN_SUPERVISOR.stop()
+            except Exception:
+                pass
         _cleanup_runtime_files()
         raise SystemExit(0)
 

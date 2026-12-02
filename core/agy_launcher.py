@@ -15,6 +15,7 @@ import dataclasses
 import datetime
 import html
 import ipaddress
+import json
 import os
 import shutil
 import signal
@@ -194,9 +195,14 @@ def _parse_upstream_url(raw):
     norm = s if "://" in s else f"http://{s}"
     u = urllib.parse.urlsplit(norm)
     scheme = (u.scheme or "").lower()
-    if scheme not in ("http", "https") or not u.hostname:
+    if scheme not in ("http", "https", "socks5", "socks5h") or not u.hostname:
         raise ValueError(f"Invalid upstream proxy URL: {raw!r}")
-    port = u.port or (443 if scheme == "https" else 80)
+    if scheme == "https":
+        port = u.port or 443
+    elif scheme in ("socks5", "socks5h"):
+        port = u.port or 1080
+    else:
+        port = u.port or 80
     return u.hostname, port, norm
 
 
@@ -210,9 +216,55 @@ def _is_loopback_host(host):
         return False
 
 
+def _builtin_vpn_upstream_check(proxy_dir):
+    """Return CheckResult if Built-in VPN is enabled in `proxy_dir`, else None."""
+    pdir = proxy_dir or _proxy_dir()
+    state_path = os.path.join(pdir, "vpn_state.json")
+    if not os.path.isfile(state_path):
+        return None
+    try:
+        with open(state_path, encoding="utf-8") as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(state, dict) or not state.get("enabled"):
+        return None
+    servers = state.get("servers") or []
+    if not servers:
+        return CheckResult("upstream", True, "Built-in VPN enabled (no servers saved yet)")
+    idx = int(state.get("active_index") or 0)
+    if not (0 <= idx < len(servers)):
+        idx = 0
+    srv = servers[idx]
+    name = srv.get("name") or f"Server #{idx + 1}"
+    cc = srv.get("country_code") or "?"
+    spd = srv.get("speed_kbps") or 0
+    spd_txt = f" ({spd / 1000.0:.1f} Mbps)" if spd >= 1000 else (f" ({int(spd)} kbps)" if spd > 0 else "")
+
+    runtime_path = os.path.join(pdir, "vpn_runtime.json")
+    rt_status = "ready"
+    if os.path.isfile(runtime_path):
+        try:
+            with open(runtime_path, encoding="utf-8") as f:
+                rt = json.load(f)
+            if isinstance(rt, dict) and rt.get("status"):
+                rt_status = rt["status"]
+        except (OSError, ValueError):
+            pass
+    return CheckResult(
+        "upstream",
+        True,
+        f"Built-in VPN [{rt_status}]: {name} ({cc}){spd_txt} — {len(servers)} in pool",
+    )
+
+
 def check_upstream_proxy(preferred_port=DEFAULT_PORT, proxy_dir=None):
-    """Validate AGY_UPSTREAM_PROXY or prior HTTPS_PROXY if configured."""
+    """Validate AGY_UPSTREAM_PROXY, Built-in VPN config, or prior HTTPS_PROXY."""
     explicit = os.environ.get("AGY_UPSTREAM_PROXY", "").strip()
+    if not explicit:
+        builtin = _builtin_vpn_upstream_check(proxy_dir)
+        if builtin is not None:
+            return builtin
     prior = os.environ.get("https_proxy") or os.environ.get("HTTPS_PROXY") or ""
     raw = explicit or prior.strip()
     if not raw:
@@ -250,6 +302,9 @@ def check_upstream_proxy(preferred_port=DEFAULT_PORT, proxy_dir=None):
     if _is_loopback_host(host) and port in blocked_ports:
         if not explicit:
             # Ignore self-referential inherited HTTPS_PROXY (same behavior as agy wrapper)
+            builtin = _builtin_vpn_upstream_check(proxy_dir)
+            if builtin is not None:
+                return builtin
             return CheckResult("upstream", True, "Direct connection (ignored self HTTPS_PROXY)")
         return CheckResult(
             "upstream",

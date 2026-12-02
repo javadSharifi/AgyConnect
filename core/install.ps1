@@ -194,7 +194,7 @@ if (-not (Test-Path $SrcProxy) -or -not (Test-Path $SrcLauncher)) {
 New-Item -ItemType Directory -Force -Path $ProxyDir | Out-Null
 Copy-Item -Force $SrcProxy (Join-Path $ProxyDir "agy_proxy.py")
 Copy-Item -Force $SrcLauncher (Join-Path $ProxyDir "agy_launcher.py")
-foreach ($extra in @("agy_accounts.py", "agy_panel.py", "agy_checker.py", "agy_browser_region.py", "agy_version.py")) {
+foreach ($extra in @("agy_accounts.py", "agy_panel.py", "agy_checker.py", "agy_browser_region.py", "agy_version.py", "agy_vpn.py")) {
     $srcExtra = Join-Path $ScriptDir $extra
     if (Test-Path $srcExtra) {
         Copy-Item -Force $srcExtra (Join-Path $ProxyDir $extra)

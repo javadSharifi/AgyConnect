@@ -31,6 +31,7 @@
 | :--- | :--- |
 | **`UNSUPPORTED_LOCATION` / Region Block** | Runs a lightweight local proxy (`127.0.0.1:8899`) with a trusted local CA that resolves free-tier eligibility & region rejections for Antigravity and the `agy` CLI. |
 | **Broken or Blocked V2Ray / Proxy Configs** | Built-in **Xray-core** batch scanner tests `vless://`, `vmess://`, `trojan://`, `ss://`, `socks5://`, `http://`, subscriptions, and **Cloudflare Clean IPs** directly against **Antigravity**, **Gemini API**, and **Google AI Studio**. |
+| **Built-in VPN (No External VPN App)** | Automatically scans configs when IP is blocked/403, speed-tests the top 5 servers, connects the fastest directly on Antigravity's proxy port (`127.0.0.1:8899`), and auto-switches to backup servers if one drops. |
 | **Anti-DPI / TLS Throttling** | Optional **Anti-DPI TLS Fragmenting** + custom cipher/ALPN/fingerprint profile and chained Clean-IP entry hopping. |
 | **Managing Multiple Google Accounts** | Safe **Account Switcher** saves signed-in Antigravity sessions and switches between them with automatic rollback if verification fails. |
 | **Manual Setup Hassle** | 1-click starters (`Start-Mac.command`, `Start-Windows.bat`, `Start-Linux.sh`) install missing dependencies, create desktop shortcuts, and configure background auto-attach. |
@@ -93,6 +94,7 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
   [2] Enable Proxy & Attach   (or: Disable Proxy)
   [3] Check Current IP & Antigravity
   [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)
+  [v] Built-in VPN (1-Click Auto-Scan & Speed-Test Top 5)
   ----------------------------------------------------------------
   [5] Check & Auto-Update AgyConnect
   [6] Join Telegram Group
@@ -103,7 +105,8 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
 * **`[1]` Account Switcher** — Save your current Google account, switch between saved accounts, or delete old ones.
 * **`[2]` Enable / Disable Proxy & Attach** — Turns the local proxy + OS auto-start service on/off and attaches Antigravity.
 * **`[3]` Check Current IP & Antigravity** — Verifies your outbound IP, country, ISP, **Gemini API**, and all **Antigravity** endpoints.
-* **`[4]` V2Ray / Config List Checker** — Batch-tests configs from `configs.txt`, pasted links/subscriptions, or built-in free public lists, and saves working configs to `healthy_configs.txt`.
+* **`[4]` V2Ray / Config List Checker** — Batch-tests configs from `configs.txt`, pasted links/subscriptions, or built-in free public lists, saves working configs to `healthy_configs.txt`, and lets you activate Built-in VPN right away.
+* **`[v]` Built-in VPN** — Speed-tests the top 5 healthy servers, connects the fastest one directly to Antigravity (no external VPN needed), and keeps backup servers ready for automatic failover.
 * **`[5]` Check & Auto-Update AgyConnect** — Checks GitHub for the latest release and automatically downloads and applies the update (preserving your `configs.txt` and `healthy_configs.txt`).
 * **`[6]` Join Telegram Group** — Opens the [AgyConnect Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0) in your browser for support, updates, and community configs.
 * **`[7]` Star on GitHub** — Opens the [AgyConnect GitHub Repository](https://github.com/javadSharifi/AgyConnect) so you can support the project with a ⭐ Star.

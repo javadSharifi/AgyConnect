@@ -495,6 +495,128 @@ def proxy_http_request(
     raise OSError(f"Too many redirects for {url}")
 
 
+SPEED_PROBE_URLS = (
+    "https://speed.cloudflare.com/__down?bytes=262144",
+    "https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js",
+)
+
+
+def clean_proxy_env(base_env=None):
+    """Return a subprocess env copy with proxy variables removed to avoid self-loops."""
+    env = dict(base_env if base_env is not None else os.environ)
+    for k in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"):
+        env.pop(k, None)
+    return env
+
+
+def measure_download_speed(proxy_url, urls=None, max_bytes=262144, timeout=8.0, ca_file=None):
+    """
+    Measure real download speed and TTFB through `proxy_url`.
+    Returns dict: {ok, speed_kbps, ttfb_ms, elapsed_ms, bytes, url, error}.
+    """
+    probe_urls = tuple(urls or SPEED_PROBE_URLS)
+    ctx = _build_tls_context(ca_file=ca_file)
+    last_err = "no probe URLs"
+    for url in probe_urls:
+        cur_url = url
+        t0 = time.monotonic()
+        try:
+            for _ in range(4):
+                u = urllib.parse.urlsplit(cur_url)
+                scheme = u.scheme.lower()
+                if scheme not in ("http", "https") or not u.hostname:
+                    raise ValueError(f"Invalid probe URL: {cur_url!r}")
+                host = u.hostname
+                port = u.port or (443 if scheme == "https" else 80)
+                path = u.path or "/"
+                if u.query:
+                    path = f"{path}?{u.query}"
+
+                remaining = max(0.5, timeout - (time.monotonic() - t0))
+                sock = open_proxy_tunnel(proxy_url, host, port, timeout=remaining, tls_ctx=ctx)
+                conn = None
+                try:
+                    if scheme == "https":
+                        sock = ctx.wrap_socket(sock, server_hostname=host)
+                        sock.settimeout(remaining)
+                        conn = http.client.HTTPSConnection(host, port, timeout=remaining, context=ctx)
+                    else:
+                        conn = http.client.HTTPConnection(host, port, timeout=remaining)
+                    conn.sock = sock
+                    t_req = time.monotonic()
+                    conn.request(
+                        "GET",
+                        path,
+                        headers={
+                            "User-Agent": "AgyConnect/1.0",
+                            "Accept-Encoding": "identity",
+                            "Connection": "close",
+                        },
+                    )
+                    resp = conn.getresponse()
+                    t_ttfb = time.monotonic()
+                    status = resp.status
+                    if status in (301, 302, 303, 307, 308):
+                        loc = resp.getheader("Location")
+                        if loc:
+                            cur_url = urllib.parse.urljoin(cur_url, loc)
+                            continue
+                    if status not in (200, 206):
+                        last_err = f"HTTP {status}"
+                        break
+
+                    total = 0
+                    while total < max_bytes:
+                        left = timeout - (time.monotonic() - t0)
+                        if left <= 0:
+                            break
+                        if conn.sock is not None:
+                            conn.sock.settimeout(max(0.25, left))
+                        chunk = resp.read(min(16384, max_bytes - total))
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                    t_end = time.monotonic()
+                    if total < 256:
+                        last_err = f"too few bytes ({total})"
+                        break
+                    ttfb_ms = max(1, int((t_ttfb - t_req) * 1000))
+                    total_s = max(0.02, t_end - t_req)
+                    elapsed_ms = max(1, int(total_s * 1000))
+                    speed_kbps = round((total * 8.0 / 1000.0) / total_s, 1)
+                    return {
+                        "ok": True,
+                        "speed_kbps": speed_kbps,
+                        "ttfb_ms": ttfb_ms,
+                        "elapsed_ms": elapsed_ms,
+                        "bytes": total,
+                        "url": cur_url,
+                        "error": "",
+                    }
+                finally:
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                    else:
+                        try:
+                            sock.close()
+                        except Exception:
+                            pass
+        except Exception as exc:
+            last_err = _shorten(str(exc))
+    return {
+        "ok": False,
+        "speed_kbps": 0.0,
+        "ttfb_ms": 0,
+        "elapsed_ms": 0,
+        "bytes": 0,
+        "url": "",
+        "error": last_err,
+    }
+
+
 # ---------------------------------------------------------------------------
 # V2Ray Share Link & Base Config Parsing
 # ---------------------------------------------------------------------------
@@ -1394,6 +1516,83 @@ def prepare_base(base, profile):
         raise
 
 
+def build_tunnel_outbounds(link, base_text="", anti_dpi=None):
+    """
+    Build runtime Xray outbounds (or extract direct proxy URL) for a single link/Clean IP.
+
+    Returns (name, protocol, direct_proxy_url_or_None, outbounds_or_None, stop_frag_fn).
+    Callers MUST invoke `stop_frag_fn()` when done with the tunnel.
+    """
+    tok = (link or "").strip()
+    if not tok:
+        raise CheckerError("Empty config link.")
+
+    has_base = bool((base_text or "").strip())
+    prof = anti_dpi if anti_dpi is not None else AntiDpiProfile(enabled=False)
+
+    clean_ip = parse_clean_ip_token(tok) if has_base else None
+    if clean_ip is not None:
+        ip_s, port_i = clean_ip
+        label = f"{ip_s}:{port_i}" if port_i else ip_s
+        base_obj = parse_base(base_text)
+        cand_base = BaseConfig(outs=[copy.deepcopy(o) for o in base_obj.outs], exit_tag=base_obj.exit_tag)
+        for hop in cand_base.entry_hops():
+            set_addr(hop, ip_s, port_i)
+        cand_prof = copy.deepcopy(prof)
+        cand_prof.clean_ip = ""
+        nb, stop_frag = prepare_base(cand_base, cand_prof)
+        return label, "clean-ip", None, chain_outbounds(nb, None), stop_frag
+
+    name, out = parse_link(tok)
+    label = name or tok[:32]
+    proto = out.get("protocol", "unknown")
+    if "_direct_proxy" in out:
+        return label, proto, out["_direct_proxy"], None, (lambda: None)
+
+    if not has_base:
+        own_base = BaseConfig(outs=[dict(out, tag="base")], exit_tag="base")
+        nb, stop_frag = prepare_base(own_base, prof)
+        return label, proto, None, chain_outbounds(nb, None), stop_frag
+
+    base_obj = parse_base(base_text)
+    nb, stop_frag = prepare_base(base_obj, prof)
+    return label, proto, None, chain_outbounds(nb, out), stop_frag
+
+
+def build_managed_xray_config(outbounds, port, log_file=None):
+    """Build an Xray JSON dict with a mixed (HTTP+SOCKS5) loopback inbound."""
+    outs = [copy.deepcopy(o) for o in outbounds]
+    if not any(o.get("tag") == "direct" for o in outs):
+        outs.append({"tag": "direct", "protocol": "freedom"})
+    if not any(o.get("tag") == "block" for o in outs):
+        outs.append({"tag": "block", "protocol": "blackhole"})
+    sniff = {"enabled": True, "destOverride": ["http", "tls"], "routeOnly": False}
+    log_cfg = {"loglevel": "warning"} if log_file else {"loglevel": "none"}
+    if log_file:
+        log_cfg["error"] = log_file
+    return {
+        "log": log_cfg,
+        "inbounds": [
+            {
+                "tag": "in",
+                "listen": "127.0.0.1",
+                "port": int(port),
+                "protocol": "mixed",
+                "sniffing": sniff,
+                "settings": {"auth": "noauth", "udp": True, "allowTransparent": False},
+            }
+        ],
+        "outbounds": outs,
+        "routing": {
+            "domainStrategy": "AsIs",
+            "rules": [
+                {"type": "field", "port": "443", "network": "udp", "outboundTag": "block"},
+                {"type": "field", "outboundTag": "direct", "ip": PRIVATE_CIDRS},
+            ],
+        },
+    }
+
+
 def export_xray_json(link, base_text="", profile=None, flavor="std"):
     """Build standalone Xray JSON config (mixed inbounds on 10808/10809)."""
     _, free = parse_link(link)
@@ -1610,6 +1809,7 @@ class XrayInstance:
 
         self.proc = subprocess.Popen(
             [self.xray_bin, "run", "-c", self._cfg_path],
+            env=clean_proxy_env(),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
