@@ -2,6 +2,8 @@
 
 <div align="center">
 
+<img src="assets/logo.jpg" alt="AgyConnect Logo" width="140" />
+
 # 🚀 AgyConnect
 
 🌐 **زبان / Language:** [English](README.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
