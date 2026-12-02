@@ -1040,28 +1040,70 @@ def _print_scan_results(results, only_ok=False):
         print(_yellow("  No matching results."))
         print()
         return
-    print(f"  {'#':<3} {'STATUS':<8} {'MS':<6} {'AGY':<7} {'GEM':<7} {'STU':<7} {'CC':<4} {'NAME / IP':<26} {'DETAIL'}")
-    print("  " + "-" * 94)
+    print(f"  {'#':<3} {'STATUS':<8} {'PING':<6} {'SPEED':<10} {'AGY':<6} {'GEM':<6} {'STU':<6} {'CC':<4} {'NAME / IP':<24} {'DETAIL'}")
+    print("  " + "-" * 102)
     for i, r in enumerate(rows, 1):
         ms_txt = f"{r.ms}ms" if r.ms > 0 else "-"
+        spd_val = float(getattr(r, "speed_kbps", 0.0) or 0.0)
+        spd_txt = agy_vpn.format_speed(spd_val) if spd_val > 0 else "-"
         agy_txt = r.antigravity or "-"
         gem_txt = r.gemini or "-"
         stu_txt = r.studio or "-"
         cc_txt = r.country_code or "-"
-        label = (r.name or r.ip or "-")[:25]
+        label = (r.name or r.ip or "-")[:23]
         detail = r.err if r.err else (f"{r.ip} ({r.isp[:22]})" if r.ip else "")
         if r.is_datacenter and not r.err:
             detail += " [DC]"
         print(
-            f"  {i:<3} {_format_status_badge(r.status, width=8)} {ms_txt:<6} "
-            f"{agy_txt:<7} {gem_txt:<7} {stu_txt:<7} {cc_txt:<4} {label:<26} {detail}"
+            f"  {i:<3} {_format_status_badge(r.status, width=8)} {ms_txt:<6} {spd_txt:<10} "
+            f"{agy_txt:<6} {gem_txt:<6} {stu_txt:<6} {cc_txt:<4} {label:<24} {detail}"
         )
     ok_n = sum(1 for r in results if r.status in ("ok", "reachable"))
     blk_n = sum(1 for r in results if r.status == "blocked")
     err_n = sum(1 for r in results if r.status == "error")
-    print("  " + "-" * 94)
+    print("  " + "-" * 102)
     print(f"  Summary: {_green(str(ok_n) + ' healthy')} | {_red(str(blk_n) + ' blocked')} | {_yellow(str(err_n) + ' error')} (total {len(results)})")
     print()
+
+
+def _benchmark_scan_results(
+    results,
+    *,
+    base_text="",
+    anti_dpi=False,
+    top_n=agy_vpn.DEFAULT_TOP_SPEED_COUNT,
+    pdir=None,
+):
+    """Automatically speed-test the top `top_n` lowest-ping healthy scan results and sort them."""
+    healthy = [r for r in (results or []) if r.status in ("ok", "reachable")]
+    if not healthy:
+        return list(results or [])
+    top_count = min(len(healthy), max(1, int(top_n)))
+    print()
+    print(_cyan(f"  Speed-testing top {top_count} lowest-ping healthy server(s)..."))
+
+    def _on_prog(done, tot, r, err_txt):
+        spd_val = float(getattr(r, "speed_kbps", 0.0) or 0.0)
+        spd_s = agy_vpn.format_speed(spd_val)
+        ms_s = f"{r.ms}ms" if r.ms > 0 else "-"
+        cc_s = r.country_code or "-"
+        name_s = (r.name or "-")[:26]
+        if spd_val > 0:
+            badge = _green("FAST" if spd_val >= 2000 else "OK  ")
+            extra = f" — {spd_s} ({ms_s})"
+        else:
+            badge = _yellow("SLOW")
+            extra = f" ({err_txt or 'speed unavailable'}, ping {ms_s})"
+        print(f"  [{done}/{tot}] {badge} {cc_s:<4} {name_s:<26}{extra}", flush=True)
+
+    return agy_vpn.apply_speed_test_to_results(
+        results,
+        top_n=top_n,
+        base_text=base_text,
+        anti_dpi=anti_dpi,
+        pdir=pdir,
+        progress_cb=_on_prog,
+    )
 
 
 def _report_error(context, en_msg, fa_msg, exc=None, pdir=None):
@@ -1218,39 +1260,61 @@ def _activate_builtin_vpn_from_candidates(
     anti_dpi=False,
     top_n=agy_vpn.DEFAULT_TOP_SPEED_COUNT,
     verify_antigravity=False,
+    force_benchmark=False,
     pause=True,
 ):
-    """Speed-test top candidates, display ranked table, and activate Built-in VPN."""
+    """Speed-test top candidates (if not already tested), display ranked table, and activate Built-in VPN."""
     if not candidates:
         return False, _yellow("No healthy servers available to activate."), None
 
-    top_count = min(len(candidates), max(1, int(top_n)))
-    print()
-    print(_cyan(f"  Speed-testing top {top_count} server(s) sequentially for best throughput..."))
-
-    def _on_speed(done, tot, entry):
-        spd_s = agy_vpn.format_speed(entry.get("speed_kbps"))
-        ms_val = int(entry.get("ping_ms") or 0)
-        ms_s = f"{ms_val}ms" if ms_val > 0 else "-"
-        cc_s = entry.get("country_code") or "-"
-        name_s = (entry.get("name") or "-")[:28]
-        if entry.get("status") in ("ok", "reachable"):
-            badge = _green("FAST" if float(entry.get("speed_kbps") or 0) >= 2000 else "OK  ")
-            extra = f" — {spd_s} ({ms_s})"
-        else:
-            badge = _red("FAIL")
-            extra = f" ({entry.get('last_error') or 'error'})"
-        print(f"  [{done}/{tot}] {badge} {cc_s:<4} {name_s:<28}{extra}")
-
-    ranked = agy_vpn.benchmark_top_servers(
-        candidates,
-        top_n=top_n,
-        base_text=base_text,
-        anti_dpi=anti_dpi,
-        verify_antigravity=verify_antigravity,
-        pdir=pdir,
-        progress_cb=_on_speed,
+    already_tested = (
+        not force_benchmark
+        and any(
+            float((c.get("speed_kbps") if isinstance(c, dict) else getattr(c, "speed_kbps", 0.0)) or 0.0) > 0
+            for c in candidates[:max(1, int(top_n))]
+        )
     )
+
+    if already_tested:
+        ranked = []
+        seen = set()
+        for c in candidates:
+            entry = dict(c) if isinstance(c, dict) else agy_vpn.result_to_server_entry(c)
+            lnk = entry.get("link") or ""
+            if not lnk or lnk in seen:
+                continue
+            seen.add(lnk)
+            ranked.append(entry)
+            if len(ranked) >= agy_vpn.DEFAULT_MAX_POOL:
+                break
+    else:
+        top_count = min(len(candidates), max(1, int(top_n)))
+        print()
+        print(_cyan(f"  Speed-testing top {top_count} server(s) sequentially for best throughput..."))
+
+        def _on_speed(done, tot, entry):
+            spd_s = agy_vpn.format_speed(entry.get("speed_kbps"))
+            ms_val = int(entry.get("ping_ms") or 0)
+            ms_s = f"{ms_val}ms" if ms_val > 0 else "-"
+            cc_s = entry.get("country_code") or "-"
+            name_s = (entry.get("name") or "-")[:28]
+            if entry.get("status") in ("ok", "reachable"):
+                badge = _green("FAST" if float(entry.get("speed_kbps") or 0) >= 2000 else "OK  ")
+                extra = f" — {spd_s} ({ms_s})"
+            else:
+                badge = _red("FAIL")
+                extra = f" ({entry.get('last_error') or 'error'})"
+            print(f"  [{done}/{tot}] {badge} {cc_s:<4} {name_s:<28}{extra}")
+
+        ranked = agy_vpn.benchmark_top_servers(
+            candidates,
+            top_n=top_n,
+            base_text=base_text,
+            anti_dpi=anti_dpi,
+            verify_antigravity=verify_antigravity,
+            pdir=pdir,
+            progress_cb=_on_speed,
+        )
     if not ranked:
         return False, _red("None of the candidate servers passed the speed/health check."), None
 
@@ -1444,6 +1508,14 @@ def _run_autofix_vpn_wizard(
         _prompt(_dim("  Press Enter to continue..."))
         return False, msg, None
 
+    results = _benchmark_scan_results(
+        results,
+        base_text=base_text,
+        anti_dpi=anti_dpi,
+        pdir=pdir,
+    )
+    _print_scan_results(results, only_ok=True)
+    healthy = [r for r in results if r.status in ("ok", "reachable")]
     _save_healthy_configs(results, active_cfg, pdir)
     return _activate_builtin_vpn_from_candidates(
         healthy,
@@ -1692,7 +1764,6 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             xray_path = agy_checker.find_xray_binary(pdir)
 
         active_cfg, cfg_count, _ = _resolve_configs_file(pdir)
-        healthy_path, healthy_count = _resolve_healthy_file(pdir)
         br_signed = agy_browser_region.has_browser_session(pdir) and not browser_disabled
         mode_lbl = "Full (API + Browser)" if br_signed else "Fast (Antigravity + Gemini API + GeoIP)"
         dpi_lbl = "ON" if cfg["anti_dpi"] else "OFF"
@@ -1722,8 +1793,6 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
         print(f"  [1] Scan configs.txt {cnt_label}")
         print("  [2] Paste configs / subscription URL / file path")
         print(f"  [3] Scan free public list ({cfg['source']}, top {cfg['free_limit']})")
-        if healthy_count > 0:
-            print(f"  [4] Speed-Test top 5 & Connect healthy_configs.txt ({healthy_count} ready)")
         if servers:
             print("  " + _dim("--- Built-in VPN Controls ---"))
             nxt_txt = "   [n] Next backup" if len(servers) > 1 else ""
@@ -1739,17 +1808,6 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
         choice = _prompt("  Select: ", normalize_digits=True).lower()
         if choice in ("0", "q", "back"):
             return ip_rep
-        if choice == "4" and healthy_count > 0:
-            _, notice, new_rep = _run_autofix_vpn_wizard(
-                preferred_port,
-                pdir,
-                source_mode="healthy",
-                anti_dpi=cfg["anti_dpi"],
-                base_text=cfg["base"],
-            )
-            if new_rep is not None:
-                ip_rep = new_rep
-            continue
         if choice == "w" and servers:
             pick = _prompt(f"  Server # to activate (1-{len(servers)}): ", normalize_digits=True).strip()
             if pick.isdigit() and 1 <= int(pick) <= len(servers):
@@ -1787,6 +1845,7 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
                 base_text=cfg["base"] or vpn_state.get("base_text", ""),
                 anti_dpi=cfg["anti_dpi"],
                 verify_antigravity=True,
+                force_benchmark=True,
             )
             if new_rep is not None:
                 ip_rep = new_rep
@@ -1913,21 +1972,27 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
                     results = _run_scan("fast", "antigravity")
                 else:
                     raise
+            results = _benchmark_scan_results(
+                results,
+                base_text=cfg["base"],
+                anti_dpi=cfg["anti_dpi"],
+                pdir=pdir,
+            )
             last_results = results
             _print_scan_results(results, only_ok=False)
             saved_paths = _save_healthy_configs(results, active_cfg, pdir)
             healthy = [r for r in results if r.status in ("ok", "reachable")]
             if saved_paths:
                 ok_count = len(healthy)
-                print(_green(f"  Saved {ok_count} healthy config(s) to: {saved_paths[0]} (replaced previous list)"))
+                print(_green(f"  Saved {ok_count} healthy config(s) to: {saved_paths[0]} (sorted best first)"))
                 print()
             if healthy:
                 if choice == "3":
-                    ans_v = _prompt("  Connect Built-in VPN with top 5 fastest servers? [Y/n]: ").lower()
+                    ans_v = _prompt("  Connect Built-in VPN with fastest server (#1)? [Y/n]: ").lower()
                     connect_now = ans_v not in ("n", "no")
                 else:
-                    print(_cyan("  [v] Speed-test top 5 & Activate Built-in VPN on Antigravity (Recommended)"))
-                    print(_dim("  [Enter] Return to scanner menu"))
+                    print(_cyan("  [v] Activate Built-in VPN with fastest server (#1) on Antigravity (Recommended)"))
+                    print(_dim("  [Enter] Return to menu"))
                     post = _prompt("  Select [Enter]: ").lower()
                     connect_now = post in ("v", "y", "yes")
                 if connect_now:
@@ -2295,6 +2360,13 @@ def _dispatch_cli(args, pdir):
                 pdir=pdir,
                 progress_cb=_cli_prog,
             )
+            results = _benchmark_scan_results(
+                results,
+                base_text=base_text,
+                anti_dpi=profile.enabled,
+                top_n=args.top,
+                pdir=pdir,
+            )
             _print_scan_results(results, only_ok=args.only_ok)
             if args.out:
                 exported = agy_checker.export_results(
@@ -2415,6 +2487,14 @@ def _dispatch_cli(args, pdir):
                 shuffle=shuf,
                 pdir=pdir,
             )
+            results = _benchmark_scan_results(
+                results,
+                base_text=base_text,
+                anti_dpi=args.anti_dpi,
+                top_n=args.top,
+                pdir=pdir,
+            )
+            _print_scan_results(results, only_ok=True)
             healthy = [r for r in results if r.status in ("ok", "reachable")]
             if healthy:
                 _save_healthy_configs(results, active_cfg, pdir)

@@ -238,6 +238,26 @@ class TestSocks5UpstreamAndBenchmark(unittest.TestCase):
             self.assertEqual(ranked[0]["name"], "fast-srv")
             self.assertEqual(ranked[1]["name"], "slow-srv")
             self.assertGreater(ranked[0]["speed_kbps"], ranked[1]["speed_kbps"])
+
+            # apply_speed_test_to_results tests top-5 lowest-ping healthy items, sorts those 5 by speed,
+            # and preserves remaining healthy items sorted by ping + failed items at the end.
+            scan_res = [
+                agy_checker.ConfigResult(0, "slow-ping10", f"socks5://127.0.0.1:{slow_port}#s0", "socks5", "ok", ms=10, country_code="DE"),
+                agy_checker.ConfigResult(1, "fast-ping80", f"socks5://127.0.0.1:{fast_port}#f1", "socks5", "ok", ms=80, country_code="NL"),
+                agy_checker.ConfigResult(2, "slow-ping20", f"socks5://127.0.0.1:{slow_port}#s2", "socks5", "ok", ms=20, country_code="FR"),
+                agy_checker.ConfigResult(3, "slow-ping30", f"socks5://127.0.0.1:{slow_port}#s3", "socks5", "ok", ms=30, country_code="FI"),
+                agy_checker.ConfigResult(4, "slow-ping40", f"socks5://127.0.0.1:{slow_port}#s4", "socks5", "ok", ms=40, country_code="US"),
+                agy_checker.ConfigResult(5, "extra-ping200", f"socks5://127.0.0.1:{fast_port}#e5", "socks5", "ok", ms=200, country_code="CA"),
+                agy_checker.ConfigResult(6, "bad-srv", "socks5://127.0.0.1:1#bad", "socks5", "error", ms=0, err="timeout"),
+            ]
+            with mock.patch.object(agy_checker, "SPEED_PROBE_URLS", (speed_url,)):
+                ordered = agy_vpn.apply_speed_test_to_results(scan_res, top_n=5, timeout=3.0)
+            self.assertEqual(ordered[0].name, "fast-ping80")
+            self.assertGreater(ordered[0].speed_kbps, ordered[1].speed_kbps)
+            self.assertEqual(ordered[5].name, "extra-ping200")
+            self.assertEqual(ordered[5].speed_kbps, 0.0)
+            self.assertEqual(ordered[5].ms, 200)
+            self.assertEqual(ordered[6].name, "bad-srv")
         finally:
             stop_slow()
             stop_fast()
@@ -463,7 +483,7 @@ class TestPanelUXAndCLIFlows(unittest.TestCase):
              mock.patch.object(agy_panel, "_resolve_configs_file", return_value=(cfg_file, 1, [cfg_file])), \
              mock.patch.object(agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
              mock.patch.object(agy_checker, "scan_configs", return_value=fake_res) as m_scan, \
-             mock.patch.object(agy_vpn, "benchmark_top_servers", return_value=ranked) as m_bench, \
+             mock.patch.object(agy_vpn, "apply_speed_test_to_results", side_effect=lambda res, **kw: [setattr(r, "speed_kbps", 12000.0) or r for r in res]) as m_bench, \
              mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "Built-in VPN active", fake_st["vpn_runtime"])) as m_act, \
              mock.patch.object(agy_panel, "check_ip_deep", return_value=good_ip), \
              mock.patch.object(agy_panel, "collect_system_status", return_value=fake_st), \
@@ -507,28 +527,34 @@ class TestPanelUXAndCLIFlows(unittest.TestCase):
         fake_res = [agy_checker.ConfigResult(0, "DE-1", "socks5://127.0.0.1:1080#DE-1", "socks5", "ok", ms=90, country_code="DE")]
         with mock.patch.dict(os.environ, {"AGY_PROXY_DIR": self.tmpdir}), \
              mock.patch.object(agy_checker, "scan_configs", return_value=fake_res), \
-             mock.patch.object(agy_vpn, "benchmark_top_servers", return_value=servers[:1]) as m_bench, \
+             mock.patch.object(agy_vpn, "apply_speed_test_to_results", side_effect=lambda res, **kw: [setattr(r, "speed_kbps", 10000.0) or r for r in res]) as m_bench, \
              mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "active", {})) as m_act, \
              mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.1.1.1", "country_code": "DE"}}):
             self.assertEqual(agy_panel.main(["scan", cfg_file, "--connect", "--top", "5"]), 0)
         m_bench.assert_called_once()
         m_act.assert_called_once()
 
-        # Unified menu [4] / builtin_vpn_menu: switch server ([w], [2]) -> settings toggle anti-dpi ([s],[1],[0]) -> free list scan & connect ([3], Enter, Enter) -> off ([x]) -> back ([0])
+        # Unified menu [4]: switch server ([w], [2]) -> settings toggle anti-dpi ([s],[1],[0]) -> free list scan & connect ([3], Enter, Enter) -> off ([x]) -> back ([0])
+        # Also verify option [4] Speed-Test healthy_configs.txt was removed from scanner menu.
         test_port = _free_port()
         with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": "", "HTTPS_PROXY": "", "https_proxy": "", "AGY_PROXY_DIR": self.tmpdir}, clear=False), \
              mock.patch.object(agy_panel, "_service_status", return_value=("LaunchAgent", False, False)), \
              mock.patch.object(agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
              mock.patch.object(agy_checker, "load_input_text", return_value="socks5://127.0.0.1:1080#FREE-DE\n") as m_load_free, \
              mock.patch.object(agy_checker, "scan_configs", return_value=fake_res), \
-             mock.patch.object(agy_vpn, "benchmark_top_servers", return_value=servers[:1]) as m_free_bench, \
+             mock.patch.object(agy_vpn, "apply_speed_test_to_results", side_effect=lambda res, **kw: [setattr(r, "speed_kbps", 10000.0) or r for r in res]) as m_free_bench, \
              mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "active", {})) as m_free_act, \
              mock.patch.object(agy_vpn, "sync_proxy_daemon", return_value=(True, "synced", {})) as m_sync, \
              mock.patch.object(agy_vpn, "switch_vpn_server", return_value=(True, "switched to NL-2", {})) as m_sw, \
              mock.patch.object(agy_vpn, "disable_builtin_vpn", return_value=(True, "off")) as m_dis, \
              mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.1.1.1", "country_code": "NL"}}), \
              mock.patch.object(agy_panel, "_prompt", side_effect=["w", "2", "s", "1", "0", "3", "", "", "x", "0"]):
-            agy_panel.config_scanner_menu(preferred_port=test_port, pdir=self.tmpdir)
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                agy_panel.config_scanner_menu(preferred_port=test_port, pdir=self.tmpdir)
+        out_txt = buf.getvalue()
+        self.assertNotIn("Speed-Test top 5 & Connect healthy_configs.txt", out_txt)
         m_load_free.assert_called_once()
         m_free_bench.assert_called_once()
         m_free_act.assert_called_once()

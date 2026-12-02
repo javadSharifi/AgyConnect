@@ -151,6 +151,7 @@ class ConfigResult:
     is_datacenter: bool = False
     is_ipv6: bool = False
     err: str = ""
+    speed_kbps: float = 0.0
 
     def to_dict(self):
         return dataclasses.asdict(self)

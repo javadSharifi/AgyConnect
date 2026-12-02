@@ -199,7 +199,7 @@ def result_to_server_entry(res):
         "is_datacenter": bool(res.is_datacenter),
         "is_ipv6": bool(res.is_ipv6),
         "ping_ms": int(res.ms or 0),
-        "speed_kbps": 0.0,
+        "speed_kbps": float(getattr(res, "speed_kbps", 0.0) or 0.0),
         "ttfb_ms": 0,
         "status": "ok" if res.status in ("ok", "reachable") else str(res.status or "error"),
         "fail_count": 0,
@@ -555,6 +555,70 @@ def benchmark_top_servers(
     if not ranked:
         ranked = failed_head
     return ranked[:max(1, int(max_pool))]
+
+
+def apply_speed_test_to_results(
+    results,
+    *,
+    top_n=DEFAULT_TOP_SPEED_COUNT,
+    base_text="",
+    anti_dpi=False,
+    timeout=8.0,
+    pdir=None,
+    progress_cb=None,
+):
+    """
+    Speed-test the top `top_n` lowest-ping healthy ConfigResult items in `results`,
+    attach `speed_kbps` onto them, and sort those top `top_n` fastest-first while
+    keeping remaining healthy items sorted by ping and failed/blocked items at the end.
+    """
+    healthy = [r for r in (results or []) if r.status in ("ok", "reachable")]
+    rest = [r for r in (results or []) if r.status not in ("ok", "reachable")]
+    if not healthy:
+        return list(results or [])
+
+    pdir = _proxy_dir(pdir)
+    head_count = min(len(healthy), max(1, int(top_n)))
+    head = healthy[:head_count]
+    tail = healthy[head_count:]
+
+    for idx, r in enumerate(head, 1):
+        entry = result_to_server_entry(r)
+        tun = ManagedTunnel(r.link, base_text=base_text, anti_dpi=anti_dpi, pdir=pdir)
+        try:
+            tun.start()
+            _probe_tunnel_entry(
+                tun.proxy_url,
+                entry,
+                timeout=timeout,
+                verify_antigravity=False,
+                check_geo=not bool(r.country_code),
+            )
+            r.speed_kbps = float(entry.get("speed_kbps") or 0.0)
+            if r.ms <= 0 and entry.get("ping_ms"):
+                r.ms = int(entry["ping_ms"])
+            if not r.country_code and entry.get("country_code"):
+                r.country_code = entry["country_code"]
+            if not r.ip and entry.get("ip"):
+                r.ip = entry["ip"]
+            if not r.isp and entry.get("isp"):
+                r.isp = entry["isp"]
+        except Exception as exc:
+            r.speed_kbps = 0.0
+            entry["speed_kbps"] = 0.0
+            entry["last_error"] = agy_checker._shorten(str(exc))
+        finally:
+            tun.stop()
+        if progress_cb is not None:
+            progress_cb(idx, head_count, r, entry.get("last_error") or "")
+
+    head.sort(key=lambda r: (
+        0 if float(getattr(r, "speed_kbps", 0.0) or 0.0) > 0 else 1,
+        -float(getattr(r, "speed_kbps", 0.0) or 0.0),
+        r.ms if r.ms > 0 else 999999,
+        r.index,
+    ))
+    return head + tail + rest
 
 
 class VpnSupervisor:
