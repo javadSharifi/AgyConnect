@@ -1,0 +1,14 @@
+# =====================================================================
+# AgyConnect — V2Ray / Proxy / Clean IP Configs List
+# =====================================================================
+# Paste your configs below (one per line), save the file, then choose
+# option [4] -> [1] in the Control Center (Start-Mac / Start-Linux / Start-Windows).
+#
+# Supported formats:
+#   - V2Ray links: vless://...  vmess://...  trojan://...  ss://...
+#   - Direct proxies: socks5://127.0.0.1:1080  http://user:pass@host:port
+#   - A base64 subscription blob or https://... subscription URL
+#   - Cloudflare Clean IPs (when paired with a Base config): e.g. 188.114.97.6
+#
+# Lines starting with '#' are ignored.
+# =====================================================================

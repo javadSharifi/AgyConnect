@@ -1,0 +1,12 @@
+[Unit]
+Description=Antigravity CLI eligibility fix proxy (user service)
+After=default.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/env python3 %h/.config/agy-proxy/agy_proxy.py --port 8899
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

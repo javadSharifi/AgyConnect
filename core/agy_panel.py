@@ -1,0 +1,1714 @@
+#!/usr/bin/env python3
+"""
+Interactive Terminal Control Center for AgyConnect.
+
+Provides:
+- Live system & proxy status overview (proxy health, auto-start service, CA,
+  Antigravity attachment state, active Google account).
+- Enable / Disable controls for the background proxy & OS auto-start service.
+- Account Switcher menu (manual, local, cancel-safe, zero ban risk).
+- CLI subcommands for scripting (`status`, `enable`, `disable`, `account ...`).
+"""
+import argparse
+import json
+import os
+import shutil
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import types
+import urllib.error
+import urllib.request
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+if _HERE not in sys.path:
+    sys.path.insert(0, _HERE)
+
+import agy_accounts  # noqa: E402
+import agy_browser_region  # noqa: E402
+import agy_checker  # noqa: E402
+import agy_launcher  # noqa: E402
+import agy_version  # noqa: E402
+
+
+def _supports_color():
+    if os.environ.get("NO_COLOR"):
+        return False
+    if not sys.stdout.isatty():
+        return False
+    if sys.platform == "win32":
+        return bool(os.environ.get("WT_SESSION") or os.environ.get("TERM_PROGRAM") or os.environ.get("ANSICON"))
+    return os.environ.get("TERM", "") != "dumb"
+
+
+def _c(text, code):
+    if not _supports_color():
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+
+def _green(t): return _c(t, "32;1")
+def _red(t): return _c(t, "31;1")
+def _yellow(t): return _c(t, "33;1")
+def _cyan(t): return _c(t, "36;1")
+def _dim(t): return _c(t, "2")
+def _bold(t): return _c(t, "1")
+
+
+def _proxy_dir():
+    return agy_launcher._proxy_dir()
+
+
+def _read_pid_file(path):
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = f.read().strip()
+        return int(raw) if raw.isdigit() else None
+    except OSError:
+        return None
+
+
+def _stop_pid(pid, timeout=3.0):
+    if not pid or not agy_launcher._pid_alive(pid):
+        return True
+    if sys.platform == "win32":
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            capture_output=True,
+            **agy_launcher._subprocess_flags(),
+        )
+        return not agy_launcher._pid_alive(pid)
+    try:
+        os.kill(pid, signal.SIGTERM)
+    except OSError:
+        return not agy_launcher._pid_alive(pid)
+    import time
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not agy_launcher._pid_alive(pid):
+            return True
+        time.sleep(0.1)
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
+    return not agy_launcher._pid_alive(pid)
+
+
+def _service_status(pdir):
+    """Return (kind, installed, enabled) for the OS auto-start service/watcher."""
+    if sys.platform == "darwin":
+        plist = os.path.expanduser("~/Library/LaunchAgents/com.agy-proxy.plist")
+        disabled_plist = plist + ".disabled"
+        installed = os.path.isfile(plist) or os.path.isfile(disabled_plist)
+        if os.path.isfile(plist):
+            uid = os.getuid() if hasattr(os, "getuid") else 0
+            r = subprocess.run(
+                ["launchctl", "print", f"gui/{uid}/com.agy-proxy"],
+                capture_output=True,
+                text=True,
+            )
+            return "LaunchAgent", installed, (r.returncode == 0)
+        return "LaunchAgent", installed, False
+
+    if sys.platform == "win32":
+        startup_lnk = os.path.join(
+            os.path.expanduser("~"),
+            "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup",
+            "AgyConnect Auto-Attach.lnk",
+        )
+        watch_pid = _read_pid_file(os.path.join(pdir, "watch.pid"))
+        installed = os.path.isfile(startup_lnk) or os.path.isfile(startup_lnk + ".disabled")
+        enabled = os.path.isfile(startup_lnk) or (watch_pid is not None and agy_launcher._pid_alive(watch_pid))
+        return "Startup Watcher", installed, enabled
+
+    svc = os.path.expanduser("~/.config/systemd/user/agy-proxy.service")
+    installed = os.path.isfile(svc)
+    if installed and shutil.which("systemctl"):
+        r = subprocess.run(
+            ["systemctl", "--user", "is-enabled", "agy-proxy.service"],
+            capture_output=True,
+            text=True,
+        )
+        return "systemd --user", True, (r.returncode == 0)
+    return "systemd --user", installed, False
+
+
+def _use_fallbacks(preferred_port, pdir):
+    return (
+        preferred_port == agy_launcher.DEFAULT_PORT
+        and os.path.abspath(pdir) == os.path.abspath(os.path.expanduser("~/.config/agy-proxy"))
+    )
+
+
+def collect_system_status(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
+    """Gather current proxy, CA, Antigravity app, service, and account status."""
+    pdir = pdir or _proxy_dir()
+    port = agy_launcher.find_healthy_port(
+        preferred_port, pdir, check_fallbacks=_use_fallbacks(preferred_port, pdir)
+    )
+    proxy_pid = _read_pid_file(os.path.join(pdir, "proxy.pid"))
+    ca_pem = os.path.join(pdir, "ca", "ca.pem")
+    ca_ready = os.path.isfile(ca_pem) and os.path.getsize(ca_pem) > 0
+
+    pids = agy_launcher._list_antigravity_pids()
+    app_running = bool(pids)
+    attached = bool(pids) and all(agy_launcher.is_process_attached(p, pdir) for p in pids)
+
+    svc_kind, svc_installed, svc_enabled = _service_status(pdir)
+    up_res = agy_launcher.check_upstream_proxy(preferred_port, pdir)
+    acc_status, saved_accounts = agy_accounts.list_accounts(pdir=pdir)
+
+    return {
+        "proxy_dir": pdir,
+        "proxy_running": port is not None,
+        "proxy_port": port,
+        "proxy_pid": proxy_pid,
+        "ca_ready": ca_ready,
+        "upstream_ok": up_res.ok,
+        "upstream_summary": up_res.summary,
+        "app_path": agy_launcher.find_antigravity_app(),
+        "app_running": app_running,
+        "app_attached": attached,
+        "app_pids": pids,
+        "service_kind": svc_kind,
+        "service_installed": svc_installed,
+        "service_enabled": svc_enabled,
+        "active_account": acc_status,
+        "saved_accounts": saved_accounts,
+    }
+
+
+def enable_proxy_service(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, launch_app=False):
+    """Enable OS auto-start service (if present) and ensure agy-proxy is running."""
+    pdir = pdir or _proxy_dir()
+    proxy_script = agy_launcher.find_proxy_script(pdir)
+    if not proxy_script:
+        return False, f"agy_proxy.py not found in {pdir} or {_HERE}.", None
+
+    if not agy_launcher.find_openssl():
+        return False, "OpenSSL not found. Install OpenSSL before enabling proxy.", None
+
+    if sys.platform == "darwin":
+        plist = os.path.expanduser("~/Library/LaunchAgents/com.agy-proxy.plist")
+        disabled_plist = plist + ".disabled"
+        if os.path.isfile(disabled_plist) and not os.path.isfile(plist):
+            os.replace(disabled_plist, plist)
+        if os.path.isfile(plist):
+            uid = os.getuid() if hasattr(os, "getuid") else 0
+            subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", plist], capture_output=True)
+            subprocess.run(["launchctl", "kickstart", "-k", f"gui/{uid}/com.agy-proxy"], capture_output=True)
+    elif sys.platform == "win32":
+        startup_lnk = os.path.join(
+            os.path.expanduser("~"),
+            "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup",
+            "AgyConnect Auto-Attach.lnk",
+        )
+        if os.path.isfile(startup_lnk + ".disabled") and not os.path.isfile(startup_lnk):
+            os.replace(startup_lnk + ".disabled", startup_lnk)
+    else:
+        svc = os.path.expanduser("~/.config/systemd/user/agy-proxy.service")
+        if os.path.isfile(svc) and shutil.which("systemctl"):
+            subprocess.run(["systemctl", "--user", "enable", "--now", "agy-proxy.service"], capture_output=True)
+
+    port, issue = agy_launcher.start_proxy_if_needed(proxy_script, preferred_port=preferred_port, proxy_dir=pdir)
+    if issue is not None:
+        return False, issue.problem_en, None
+
+    if launch_app:
+        args = types.SimpleNamespace(port=preferred_port, keep=False, lang="en", no_gui=True)
+        rc = agy_launcher.run_one_click(args)
+        if rc != 0:
+            return True, f"Proxy enabled on 127.0.0.1:{port}, but Antigravity launch reported an issue.", port
+        return True, f"Proxy enabled on 127.0.0.1:{port} and Antigravity launched.", port
+
+    return True, f"Proxy is enabled and healthy on 127.0.0.1:{port}.", port
+
+
+def disable_proxy_service(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
+    """Disable OS auto-start service and stop running agy-proxy + watcher processes."""
+    pdir = pdir or _proxy_dir()
+
+    if sys.platform == "darwin":
+        plist = os.path.expanduser("~/Library/LaunchAgents/com.agy-proxy.plist")
+        disabled_plist = plist + ".disabled"
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        subprocess.run(["launchctl", "bootout", f"gui/{uid}/com.agy-proxy"], capture_output=True)
+        if os.path.isfile(plist):
+            os.replace(plist, disabled_plist)
+    elif sys.platform == "win32":
+        startup_lnk = os.path.join(
+            os.path.expanduser("~"),
+            "AppData", "Roaming", "Microsoft", "Windows", "Start Menu", "Programs", "Startup",
+            "AgyConnect Auto-Attach.lnk",
+        )
+        if os.path.isfile(startup_lnk):
+            os.replace(startup_lnk, startup_lnk + ".disabled")
+    else:
+        if shutil.which("systemctl"):
+            subprocess.run(["systemctl", "--user", "disable", "--now", "agy-proxy.service"], capture_output=True)
+
+    watch_pid = _read_pid_file(os.path.join(pdir, "watch.pid"))
+    if watch_pid:
+        _stop_pid(watch_pid)
+        try:
+            os.remove(os.path.join(pdir, "watch.pid"))
+        except OSError:
+            pass
+
+    proxy_pid = _read_pid_file(os.path.join(pdir, "proxy.pid"))
+    if proxy_pid:
+        _stop_pid(proxy_pid)
+
+    # Also clear stale port/pid files if proxy is no longer responding
+    still_up = agy_launcher.find_healthy_port(
+        preferred_port, pdir, check_fallbacks=_use_fallbacks(preferred_port, pdir)
+    )
+    if still_up is None:
+        for fname in ("proxy.pid", "proxy.port"):
+            fp = os.path.join(pdir, fname)
+            if os.path.isfile(fp):
+                try:
+                    os.remove(fp)
+                except OSError:
+                    pass
+        return True, "Proxy and background auto-start service disabled."
+
+    return False, f"Proxy is still responding on port {still_up} (started externally)."
+
+
+# ---------------------------------------------------------------------------
+# Terminal Rendering & Interactive Menus
+# ---------------------------------------------------------------------------
+
+def _clear_screen():
+    if sys.stdout.isatty():
+        os.system("cls" if sys.platform == "win32" else "clear")
+
+
+def print_status_banner(st, ip_rep=None, update_info=None):
+    print(_bold("=" * 64))
+    print(_bold(f"  AgyConnect — Control Center (v{agy_version.VERSION})"))
+    print(_bold("=" * 64))
+
+    if st["proxy_running"]:
+        proxy_txt = _green(f"ACTIVE (127.0.0.1:{st['proxy_port']})")
+    else:
+        proxy_txt = _red("STOPPED")
+
+    if st["service_enabled"]:
+        svc_txt = _green(f"ENABLED ({st['service_kind']})")
+    elif st["service_installed"]:
+        svc_txt = _yellow(f"DISABLED ({st['service_kind']})")
+    else:
+        svc_txt = _dim(f"On-demand ({st['service_kind']} not installed)")
+
+    ca_txt = _green("Ready") if st["ca_ready"] else _yellow("Not generated yet")
+    up_txt = _green(st["upstream_summary"]) if st["upstream_ok"] else _red(st["upstream_summary"])
+
+    if not st["app_running"]:
+        app_txt = _dim("Not running")
+    elif st["app_attached"]:
+        app_txt = _green("Running (Proxy Attached)")
+    else:
+        app_txt = _yellow("Running WITHOUT Proxy (re-attach recommended)")
+
+    acc = st["active_account"]
+    saved_n = len(st["saved_accounts"])
+    if acc["signed_in"]:
+        label = acc["email"] or f"fp:{acc['fingerprint'][:10]}"
+        prof = f" [{acc['profile_name']}]" if acc["profile_name"] else " [unsaved]"
+        acc_txt = _cyan(f"{label}{prof}") + _dim(f" ({saved_n} saved)")
+    else:
+        acc_txt = _yellow("Not signed in") + _dim(f" ({saved_n} saved)")
+
+    print(f"  Proxy Service : {proxy_txt}")
+    print(f"  Auto-Start    : {svc_txt}")
+    print(f"  CA Cert       : {ca_txt}")
+    print(f"  Upstream      : {up_txt}")
+    print(f"  Antigravity   : {app_txt}")
+    print(f"  Active Account: {acc_txt}")
+    if ip_rep is not None:
+        geo = ip_rep.get("geo") or {}
+        ip_s = geo.get("ip") or "-"
+        cc_s = geo.get("country_code") or "-"
+        ag_s = ip_rep.get("antigravity_status") or "-"
+        ms_s = f"{ip_rep['google_ms']}ms" if ip_rep.get("google_ms") is not None else "-"
+        if ip_rep.get("ok"):
+            ip_txt = _green(f"{ip_s} ({cc_s}) — Antigravity OK ({ms_s})")
+        else:
+            reason = ip_rep.get("antigravity_error") or ip_rep.get("google_error") or "check [3]"
+            ip_txt = _yellow(f"{ip_s} ({cc_s}) — {ag_s.upper()} ({reason})")
+        print(f"  Current IP    : {ip_txt}")
+    if update_info and update_info.get("update_available"):
+        latest = update_info.get("latest") or "?"
+        cmd = update_info.get("update_cmd") or ""
+        url = update_info.get("release_url") or ""
+        print(_yellow(f"  Update        : New version v{latest} available! (current: v{agy_version.VERSION})"))
+        if cmd:
+            print(_yellow(f"  How to Update : {cmd}"))
+        if url:
+            print(_dim(f"  Release Notes : {url}"))
+    print("-" * 64)
+
+
+_DIGIT_TRANS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+_BUILTIN_INPUT = input
+
+
+def _normalize_digits(text):
+    return (text or "").translate(_DIGIT_TRANS)
+
+
+def _prompt(text, normalize_digits=False):
+    try:
+        if input is _BUILTIN_INPUT and sys.stdin.isatty() and hasattr(sys.stdin, "buffer"):
+            sys.stdout.write(text)
+            sys.stdout.flush()
+            raw = sys.stdin.buffer.readline()
+            if not raw:
+                print()
+                return ""
+            enc = getattr(sys.stdin, "encoding", None) or "utf-8"
+            val = raw.decode(enc, errors="replace").replace("\ufffd", "").strip()
+        else:
+            val = input(text).replace("\ufffd", "").strip()
+    except UnicodeDecodeError:
+        print(_yellow("  Input encoding warning — please type again (English or Persian digits)."))
+        return ""
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return ""
+    return _normalize_digits(val) if normalize_digits else val
+
+
+def _print_accounts_table(status, items):
+    print()
+    if not items:
+        print(_yellow("  No saved profiles yet."))
+        if status["signed_in"]:
+            print(f"  Current active login: {status['email'] or '(detected token)'}")
+        print()
+        return
+
+    print(f"  {'#':<3} {'STATUS':<9} {'PROFILE':<18} {'EMAIL':<28} {'LAST SWITCHED'}")
+    print("  " + "-" * 78)
+    for idx, it in enumerate(items, 1):
+        tag = _green("[ACTIVE]") if it["active"] else "        "
+        switched = it["last_switched_at"][:16].replace("T", " ") if it["last_switched_at"] != "-" else "-"
+        print(f"  {idx:<3} {tag:<9} {it['name']:<18} {it['email']:<28} {switched}")
+    print()
+
+
+def _pick_account(items, prompt_label):
+    raw = _prompt(prompt_label)
+    if not raw:
+        return None
+    norm = _normalize_digits(raw)
+    if norm.isdigit():
+        idx = int(norm)
+        if 1 <= idx <= len(items):
+            return items[idx - 1]["name"]
+        print(_red("Invalid selection number."))
+        return None
+    for it in items:
+        if it["name"] == raw or it["email"].lower() == raw.lower():
+            return it["name"]
+    print(_red(f"Profile '{raw}' not found."))
+    return None
+
+
+def resolve_conflicting_unlockers(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
+    """Automatically disable/remove conflicting agunlocker services on macOS."""
+    pdir = pdir or _proxy_dir()
+    if sys.platform == "darwin":
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        la_dir = os.path.expanduser("~/Library/LaunchAgents")
+        for label, plist in (
+            ("com.agunlocker.watchdog", "com.agunlocker.watchdog.plist"),
+            ("com.agunlocker.proxy", "com.agunlocker.proxy.plist"),
+            ("com.agunlocker.env", "com.agunlocker.env.plist"),
+        ):
+            subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True)
+            p = os.path.join(la_dir, plist)
+            if os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+        subprocess.run(["launchctl", "unsetenv", "AG_LS_PROXY"], capture_output=True)
+    os.environ.pop("AG_LS_PROXY", None)
+    return agy_launcher.check_conflicting_unlockers(preferred_port, pdir).ok
+
+
+def _run_with_spinner(label, fn):
+    """Run `fn()` while showing a live terminal spinner/status line when interactive."""
+    is_tty = sys.stdout.isatty()
+    if not is_tty:
+        return fn()
+
+    stop = threading.Event()
+    frames = ("|", "/", "-", "\\")
+
+    def _spin():
+        i = 0
+        while not stop.is_set():
+            sys.stdout.write(f"\r  [{_cyan(frames[i % 4])}] {label}")
+            sys.stdout.flush()
+            i += 1
+            stop.wait(0.12)
+
+    t = threading.Thread(target=_spin, daemon=True)
+    t.start()
+    try:
+        res = fn()
+        stop.set()
+        t.join(timeout=0.5)
+        return res
+    except Exception:
+        stop.set()
+        t.join(timeout=0.5)
+        raise
+
+
+def _finish_step(ok, text, warn=False):
+    mark = _green("✓") if ok else (_yellow("!") if warn else _red("✗"))
+    if sys.stdout.isatty():
+        sys.stdout.write(f"\r\033[K  [{mark}] {text}\n")
+    else:
+        sys.stdout.write(f"  [{mark}] {text}\n")
+    sys.stdout.flush()
+
+
+def startup_with_checklist(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, check_ip=True):
+    """
+    Run startup sequence with a live step-by-step checklist and IP check.
+    Returns (ok, message, ip_report_or_none).
+    """
+    pdir = pdir or _proxy_dir()
+    _clear_screen()
+    print(_bold("=" * 64))
+    print(_bold("  AgyConnect — Starting Up..."))
+    print(_bold("=" * 64))
+
+    # 1. Preflight diagnostics & conflict cleanup
+    def _step_diag():
+        results = agy_launcher.run_diagnostics(preferred_port, pdir, start_if_needed=False)
+        for r in results:
+            if not r.ok and r.issue and r.issue.code not in ("PROXY_NOT_RUNNING",):
+                if r.issue.code == "CONFLICTING_PROXY":
+                    if resolve_conflicting_unlockers(preferred_port, pdir):
+                        continue
+                return False, f"{r.issue.title_en}: {r.issue.problem_en}"
+        return True, "Environment & preflight checks OK"
+
+    ok_diag, msg_diag = _run_with_spinner("Checking environment & conflicting proxies...", _step_diag)
+    _finish_step(ok_diag, msg_diag)
+    if not ok_diag:
+        agy_checker.log_kit_event(
+            "ERROR", "startup:diag", msg_diag,
+            fa_msg="بررسی اولیه محیط یا رفع تداخل پروکسی با خطا مواجه شد.", pdir=pdir,
+        )
+        return False, msg_diag, None
+
+    # 2. Enable / ensure local proxy service
+    ok_px, msg_px, port = _run_with_spinner(
+        "Starting local proxy & auto-start service...",
+        lambda: enable_proxy_service(preferred_port, pdir=pdir, launch_app=False),
+    )
+    _finish_step(ok_px, msg_px)
+    if not ok_px:
+        agy_checker.log_kit_event(
+            "ERROR", "startup:proxy", msg_px,
+            fa_msg="روشن کردن سرویس پروکسی محلی با خطا مواجه شد.", pdir=pdir,
+        )
+        return False, msg_px, None
+
+    # 3. Attach / launch Antigravity if needed
+    def _step_attach():
+        pids = agy_launcher._list_antigravity_pids()
+        app_running = bool(pids)
+        attached = bool(pids) and all(agy_launcher.is_process_attached(p, pdir) for p in pids)
+        if not app_running or not attached:
+            action = "Re-attached running Antigravity" if app_running else "Launched Antigravity"
+            args = types.SimpleNamespace(port=preferred_port, keep=False, lang="en", no_gui=True)
+            rc = agy_launcher.run_one_click(args)
+            if rc != 0:
+                return False, f"Proxy active on 127.0.0.1:{port}, but failed to attach Antigravity."
+            return True, f"{action} with proxy (127.0.0.1:{port})."
+        return True, f"Antigravity already attached to proxy (127.0.0.1:{port})."
+
+    ok_att, msg_att = _run_with_spinner("Checking & attaching Antigravity...", _step_attach)
+    _finish_step(ok_att, msg_att, warn=(not ok_att))
+
+    # 4. Quick background/startup IP & Antigravity check
+    ip_rep = None
+    if check_ip:
+        def _step_ip():
+            try:
+                return check_ip_deep(timeout=4.5, pdir=pdir), ""
+            except Exception as exc:
+                return None, str(exc)
+
+        ip_rep, ip_err = _run_with_spinner("Checking outbound IP, Gemini API & Antigravity...", _step_ip)
+        if ip_rep is None:
+            _finish_step(False, f"IP check skipped ({ip_err or 'offline'})", warn=True)
+        else:
+            geo = ip_rep.get("geo") or {}
+            ip_s = geo.get("ip") or "unknown"
+            cc_s = geo.get("country_code") or "?"
+            if ip_rep.get("ok"):
+                _finish_step(True, f"Exit IP {ip_s} ({cc_s}) — Antigravity & Gemini API reachable")
+            else:
+                reason = ip_rep.get("antigravity_error") or ip_rep.get("google_error") or "warning"
+                _finish_step(False, f"Exit IP {ip_s} ({cc_s}) — {reason}", warn=True)
+
+    time.sleep(0.35 if sys.stdout.isatty() else 0)
+    return ok_att, msg_att, ip_rep
+
+
+def auto_startup_connect(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
+    """
+    Automatically run preflight diagnostics, enable proxy/service, and
+    launch or re-attach Antigravity if it is closed or running unproxied.
+    Returns (ok, message).
+    """
+    pdir = pdir or _proxy_dir()
+    results = agy_launcher.run_diagnostics(preferred_port, pdir, start_if_needed=False)
+    for r in results:
+        if not r.ok and r.issue and r.issue.code not in ("PROXY_NOT_RUNNING",):
+            if r.issue.code == "CONFLICTING_PROXY":
+                if resolve_conflicting_unlockers(preferred_port, pdir):
+                    continue
+            return False, f"{r.issue.title_en}: {r.issue.problem_en}"
+
+    ok, msg, port = enable_proxy_service(preferred_port, pdir=pdir, launch_app=False)
+    if not ok:
+        return False, msg
+
+    pids = agy_launcher._list_antigravity_pids()
+    app_running = bool(pids)
+    attached = bool(pids) and all(agy_launcher.is_process_attached(p, pdir) for p in pids)
+
+    if not app_running or not attached:
+        action = "Re-attached running Antigravity" if app_running else "Launched Antigravity"
+        args = types.SimpleNamespace(port=preferred_port, keep=False, lang="en", no_gui=True)
+        rc = agy_launcher.run_one_click(args)
+        if rc != 0:
+            return False, f"Proxy active on 127.0.0.1:{port}, but failed to attach Antigravity."
+        return True, f"Proxy active (127.0.0.1:{port}). {action} with proxy."
+
+    return True, f"All checks OK. Proxy active (127.0.0.1:{port}) & Antigravity attached."
+
+
+def _auto_save_active_if_needed(pdir):
+    """Automatically snapshot an active unsaved account so no manual Save button is needed."""
+    try:
+        st = agy_accounts.get_active_status(pdir=pdir)
+        if st.get("signed_in") and not st.get("profile_name") and st.get("email"):
+            agy_accounts.save_current_account(None, pdir=pdir)
+    except Exception:
+        pass
+
+
+def account_switcher_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
+    pdir = pdir or _proxy_dir()
+    notice = ""
+    while True:
+        _auto_save_active_if_needed(pdir)
+        _clear_screen()
+        st = collect_system_status(preferred_port, pdir)
+        print_status_banner(st)
+        print(_bold("  Account Switcher") + _dim("  (manual local switch — zero ban risk)"))
+
+        rep = agy_accounts.doctor_accounts(pdir=pdir)
+        if rep.get("conflict"):
+            print(_yellow(f"  Warning: store identity conflict detected ({', '.join(rep['unique_emails'])})."))
+
+        items = st["saved_accounts"]
+        _print_accounts_table(st["active_account"], items)
+        if notice:
+            print(f"  {notice}\n")
+            notice = ""
+
+        if items:
+            print(f"  [1-{len(items)}] Switch to account   [a] Add new   [d] Delete   [0] Back")
+        else:
+            print("  [a] Add new account   [0] Back")
+        print()
+
+        choice = _prompt("  Select: ", normalize_digits=True).lower()
+        if choice in ("0", "q", "b"):
+            return
+
+        if choice.isdigit() and items:
+            idx = int(choice)
+            if 1 <= idx <= len(items):
+                target = items[idx - 1]["name"]
+                attach = st["proxy_running"] or st["service_enabled"]
+                print(_cyan(f"  Switching to '{target}'..."))
+                try:
+                    res = agy_accounts.switch_account(
+                        target,
+                        restart=True,
+                        attach_proxy=attach,
+                        pdir=pdir,
+                    )
+                    prof = res["profile"]
+                    msg = f"Switched to '{prof['name']}' ({prof.get('email') or 'verified'})."
+                    if res.get("launch_warning"):
+                        msg += f" ({res['launch_warning']})"
+                    notice = _green(msg)
+                except agy_accounts.AccountSwitcherError as exc:
+                    notice = _red(f"Error: {exc}")
+                continue
+            notice = _red("Invalid account number.")
+            continue
+
+        if choice in ("a", "+"):
+            attach = st["proxy_running"] or st["service_enabled"]
+            print()
+            print("  Opening Antigravity signed out (current account is safely snapshotted).")
+            try:
+                info = agy_accounts.begin_add_account(pdir=pdir, attach_proxy=attach)
+                if info.get("launch_warning"):
+                    print(_yellow(f"  Notice: {info['launch_warning']}"))
+                print(_cyan("  Sign into your new Google account in Antigravity."))
+                ans = _prompt("  Press Enter once signed in (or 'c' to cancel): ").lower()
+                if ans in ("c", "cancel", "abort"):
+                    agy_accounts.cancel_add_account(pdir=pdir, attach_proxy=attach, restart=True)
+                    notice = _yellow("Cancelled. Previous account restored.")
+                else:
+                    live = agy_accounts.capture_live_state()
+                    if not live.get("keyring") and not live.get("files"):
+                        agy_accounts.cancel_add_account(pdir=pdir, attach_proxy=attach, restart=True)
+                        notice = _yellow("No new login detected; previous account restored.")
+                    else:
+                        default_name = agy_accounts.sanitize_profile_name(live.get("email", "")) or "new-account"
+                        pname = _prompt(f"  Profile name [{default_name}]: ") or default_name
+                        prof = agy_accounts.finish_add_account(name=pname, pdir=pdir)
+                        notice = _green(f"Added '{prof['name']}' ({prof.get('email') or 'token'}).")
+            except KeyboardInterrupt:
+                print(_yellow("\n  Interrupted; restoring previous account..."))
+                try:
+                    agy_accounts.cancel_add_account(pdir=pdir, attach_proxy=attach, restart=True)
+                    notice = _yellow("Previous account restored.")
+                except Exception as exc:
+                    notice = _red(f"Restore failed: {exc}")
+            except agy_accounts.AccountSwitcherError as exc:
+                notice = _red(f"Error: {exc}")
+            continue
+
+        if choice == "d" and items:
+            target = _pick_account(items, "  Account # or name to delete: ")
+            if not target:
+                notice = _yellow("Cancelled delete.")
+                continue
+            confirm = _prompt(f"  Delete '{target}'? [y/N]: ").lower()
+            if confirm in ("y", "yes"):
+                try:
+                    agy_accounts.delete_account(target, pdir=pdir)
+                    notice = _green(f"Deleted '{target}'.")
+                except agy_accounts.AccountSwitcherError as exc:
+                    notice = _red(f"Error: {exc}")
+            continue
+
+        notice = _yellow("Unknown option.")
+
+
+_IP_PROVIDERS = (
+    "https://ipwho.is/",
+    "https://ipinfo.io/json",
+)
+_IPV4_PROBE = "https://api4.ipify.org?format=json"
+_UNSUPPORTED_COUNTRIES = {"IR", "CU", "KP", "SY", "RU", "BY", "CN"}
+_DATACENTER_HINTS = (
+    "leaseweb", "hetzner", "digitalocean", "ovh", "vultr", "contabo",
+    "linode", "akamai", "aws", "amazon", "google cloud", "azure", "choopa",
+)
+
+
+def _fetch_json(url, timeout, ctx):
+    req = urllib.request.Request(url, headers={"User-Agent": "AgyConnect/1.0"})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def check_ip_status(timeout=5.0):
+    """
+    Lightweight outbound IP, country, ISP, and Google reachability check.
+    Kept compatible for direct urlopen callers; CLI & panel use check_ip_deep().
+    """
+    geo = {}
+    geo_err = None
+    ctx = ssl.create_default_context()
+    for url in _IP_PROVIDERS:
+        try:
+            data = _fetch_json(url, timeout, ctx)
+            if isinstance(data, dict) and data.get("ip"):
+                country_code = (data.get("country_code") or data.get("country") or "").upper()
+                country_name = data.get("country") if data.get("country_code") else country_code
+                conn = data.get("connection") if isinstance(data.get("connection"), dict) else {}
+                isp = conn.get("isp") or conn.get("org") or data.get("org") or "-"
+                geo = {
+                    "ip": data.get("ip", "-"),
+                    "country_code": country_code or "-",
+                    "country": country_name or "-",
+                    "city": data.get("city") or "-",
+                    "isp": isp,
+                }
+                geo_err = None
+                break
+        except Exception as exc:
+            geo_err = str(exc)
+
+    ipv4 = None
+    try:
+        v4_data = _fetch_json(_IPV4_PROBE, timeout, ctx)
+        if isinstance(v4_data, dict) and v4_data.get("ip"):
+            ipv4 = v4_data["ip"]
+    except Exception:
+        pass
+
+    google_ok = False
+    google_ms = None
+    google_err = None
+    t0 = time.monotonic()
+    try:
+        with urllib.request.urlopen(
+            urllib.request.Request(
+                "https://daily-cloudcode-pa.googleapis.com/",
+                method="HEAD",
+                headers={"User-Agent": "AgyConnect/1.0"},
+            ),
+            timeout=timeout,
+            context=ctx,
+        ) as resp:
+            _ = resp.status
+        google_ms = int((time.monotonic() - t0) * 1000)
+        google_ok = True
+    except urllib.error.HTTPError:
+        google_ms = int((time.monotonic() - t0) * 1000)
+        google_ok = True
+    except Exception as exc:
+        google_err = str(exc)
+
+    cc = geo.get("country_code", "")
+    isp_lower = (geo.get("isp") or "").lower()
+    is_dc = any(h in isp_lower for h in _DATACENTER_HINTS)
+    is_ipv6 = ":" in (geo.get("ip") or "")
+
+    warnings = []
+    if not geo:
+        warnings.append(f"Could not detect public IP ({geo_err or 'network error'}).")
+    elif cc in _UNSUPPORTED_COUNTRIES:
+        warnings.append(f"Exit IP country ({cc}) is restricted/unsupported — switch to a clean VPN server.")
+    if not google_ok:
+        warnings.append(f"Google endpoint unreachable ({google_err or 'timeout'}) — try another VPN server.")
+    elif google_ms is not None and google_ms > 1000:
+        warnings.append(f"High latency to Google ({google_ms} ms) — VPN server is slow or overloaded.")
+    if is_dc or is_ipv6:
+        warnings.append(
+            "Datacenter/IPv6 exit detected — Google Geo-IP may reject or mislocate this server "
+            "(if you see 'User location is not supported', switch VPN server/location)."
+        )
+
+    return {
+        "ok": bool(geo) and google_ok and (cc not in _UNSUPPORTED_COUNTRIES),
+        "geo": geo,
+        "ipv4": ipv4,
+        "geo_error": geo_err,
+        "google_ok": google_ok,
+        "google_ms": google_ms,
+        "google_error": google_err,
+        "warnings": warnings,
+    }
+
+
+def check_ip_deep(proxy_url=None, timeout=8.0, check_browser=False, pdir=None):
+    """
+    Comprehensive check of outbound IP (direct, AGY_UPSTREAM_PROXY, or --proxy):
+    - Exit IP, IPv4, Country, City, ISP, Datacenter/IPv6 classification
+    - Gemini API reachability (400 vs 403) + latency
+    - Antigravity 4-endpoint probe (401/200 vs 403)
+    - Optional Chromium CDP region check for AI Studio & Gemini Web
+    """
+    pdir = pdir or _proxy_dir()
+    eff_proxy = proxy_url or (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+
+    br_sess = None
+    br_cookies = None
+    if check_browser:
+        if not eff_proxy:
+            raise agy_checker.CheckerError(
+                "Browser region check requires --proxy (e.g. socks5://127.0.0.1:10808) or AGY_UPSTREAM_PROXY."
+            )
+        br_cookies = agy_browser_region.restore_browser_cookies(pdir)
+        br_sess = agy_browser_region.BrowserSession(headless=True, url="about:blank", pdir=pdir).start()
+
+    try:
+        r_status, ms, r_err = agy_checker.probe_reach(eff_proxy, timeout=timeout)
+        ag_status, ag_err = agy_checker.probe_antigravity(eff_proxy, timeout=timeout)
+        ginfo = agy_checker.probe_geo(eff_proxy, timeout=min(timeout, 6.0))
+        geo = ginfo.get("geo") or {}
+
+        studio_st = ""
+        gemini_st = ""
+        if br_sess is not None and br_cookies is not None:
+            reg = br_sess.check_region(eff_proxy, br_cookies)
+            studio_st = reg["studio"]
+            gemini_st = reg["gemini"]
+    finally:
+        if br_sess is not None:
+            br_sess.close()
+
+    cc = geo.get("country_code", "")
+    warnings = []
+    if not geo:
+        warnings.append(f"Could not detect public IP ({ginfo.get('geo_error') or 'network error'}).")
+    elif ginfo.get("is_restricted"):
+        warnings.append(f"Exit IP country ({cc}) is restricted/unsupported — switch to a clean VPN server.")
+    if r_status != "ok":
+        warnings.append(f"Gemini API probe failed ({r_err or r_status}).")
+    elif ms > 1000:
+        warnings.append(f"High latency to Google ({ms} ms) — connection is slow.")
+    if ag_status != "ok":
+        warnings.append(f"Antigravity endpoint check {ag_status}: {ag_err}")
+    if ginfo.get("is_datacenter") or ginfo.get("is_ipv6"):
+        warnings.append(
+            "Datacenter/IPv6 exit detected — Google Geo-IP may reject or mislocate this server."
+        )
+    if studio_st == "blocked" or gemini_st == "blocked":
+        warnings.append("Google region wall detected in signed-in browser check.")
+
+    ok = (
+        r_status == "ok"
+        and ag_status == "ok"
+        and not ginfo.get("is_restricted")
+        and studio_st != "blocked"
+        and gemini_st != "blocked"
+    )
+    return {
+        "ok": ok,
+        "proxy_used": eff_proxy or "direct",
+        "geo": geo,
+        "ipv4": ginfo.get("ipv4") or None,
+        "geo_error": ginfo.get("geo_error") or None,
+        "google_ok": (r_status == "ok"),
+        "google_ms": ms if r_status != "error" else None,
+        "google_error": r_err or None,
+        "reach_status": r_status,
+        "antigravity_status": ag_status,
+        "antigravity_error": ag_err,
+        "studio_status": studio_st,
+        "gemini_status": gemini_st,
+        "warnings": warnings,
+    }
+
+
+def _print_ip_report(rep):
+    print()
+    print(_bold("  IP & Google / Antigravity Connection Check"))
+    print("  " + "-" * 58)
+    if rep.get("proxy_used"):
+        print(f"  Route      : {_dim(rep['proxy_used'])}")
+    geo = rep.get("geo") or {}
+    if geo:
+        print(f"  Exit IP    : {_cyan(geo['ip'])}")
+        if rep.get("ipv4") and rep["ipv4"] != geo["ip"]:
+            print(f"  Exit IPv4  : {_cyan(rep['ipv4'])}")
+        print(f"  Location   : {geo['country']} ({geo['country_code']}), {geo['city']}")
+        print(f"  ISP / Org  : {geo['isp']}")
+    else:
+        print(f"  Exit IP    : {_red('Failed')} ({rep.get('geo_error') or 'unknown error'})")
+
+    if rep["google_ok"]:
+        lat = f"{rep['google_ms']} ms" if rep.get("google_ms") is not None else "-"
+        print(f"  Gemini API : {_green('Reachable (HTTP 400)')} ({lat})")
+    else:
+        print(f"  Gemini API : {_red('Failed')} ({rep.get('google_error') or 'timeout'})")
+
+    ag_st = rep.get("antigravity_status")
+    if ag_st:
+        if ag_st == "ok":
+            print(f"  Antigravity: {_green('OK (all 4 endpoints)')}")
+        elif ag_st == "blocked":
+            print(f"  Antigravity: {_red('BLOCKED (HTTP 403)')} — {rep.get('antigravity_error', '')}")
+        else:
+            print(f"  Antigravity: {_yellow('Error')} — {rep.get('antigravity_error', '')}")
+
+    if rep.get("studio_status"):
+        st_s = rep["studio_status"]
+        col = _green if st_s == "ok" else _red
+        print(f"  AI Studio  : {col(st_s.upper())}")
+    if rep.get("gemini_status"):
+        gm_s = rep["gemini_status"]
+        col = _green if gm_s == "ok" else _red
+        print(f"  Gemini Web : {col(gm_s.upper())}")
+
+    if rep["ok"] and not rep["warnings"]:
+        print(f"  Verdict    : {_green('OK — Exit IP looks healthy for Antigravity & Gemini.')}")
+    else:
+        for w in rep["warnings"]:
+            print(f"  Warning    : {_yellow(w)}")
+    print()
+
+
+def _format_status_badge(status, width=0):
+    label = (status or "error").upper()
+    if label == "REACHABLE":
+        label = "REACH"
+    if width:
+        label = f"{label:<{width}}"
+    if status == "ok":
+        return _green(label)
+    if status == "reachable":
+        return _cyan(label)
+    if status == "blocked":
+        return _red(label)
+    return _yellow(label)
+
+
+def _print_scan_results(results, only_ok=False):
+    rows = [r for r in results if r.status in ("ok", "reachable")] if only_ok else list(results)
+    print()
+    if not rows:
+        print(_yellow("  No matching results."))
+        print()
+        return
+    print(f"  {'#':<3} {'STATUS':<8} {'MS':<6} {'AGY':<7} {'GEM':<7} {'STU':<7} {'CC':<4} {'NAME / IP':<26} {'DETAIL'}")
+    print("  " + "-" * 94)
+    for i, r in enumerate(rows, 1):
+        ms_txt = f"{r.ms}ms" if r.ms > 0 else "-"
+        agy_txt = r.antigravity or "-"
+        gem_txt = r.gemini or "-"
+        stu_txt = r.studio or "-"
+        cc_txt = r.country_code or "-"
+        label = (r.name or r.ip or "-")[:25]
+        detail = r.err if r.err else (f"{r.ip} ({r.isp[:22]})" if r.ip else "")
+        if r.is_datacenter and not r.err:
+            detail += " [DC]"
+        print(
+            f"  {i:<3} {_format_status_badge(r.status, width=8)} {ms_txt:<6} "
+            f"{agy_txt:<7} {gem_txt:<7} {stu_txt:<7} {cc_txt:<4} {label:<26} {detail}"
+        )
+    ok_n = sum(1 for r in results if r.status in ("ok", "reachable"))
+    blk_n = sum(1 for r in results if r.status == "blocked")
+    err_n = sum(1 for r in results if r.status == "error")
+    print("  " + "-" * 94)
+    print(f"  Summary: {_green(str(ok_n) + ' healthy')} | {_red(str(blk_n) + ' blocked')} | {_yellow(str(err_n) + ' error')} (total {len(results)})")
+    print()
+
+
+def _report_error(context, en_msg, fa_msg, exc=None, pdir=None):
+    """Log bilingual error + traceback to agy-kit.log and return formatted EN+FA notice."""
+    log_path = agy_checker.log_kit_event("ERROR", context, en_msg, fa_msg=fa_msg, exc=exc, pdir=pdir)
+    detail = f" ({exc})" if exc else ""
+    msg = f"{_red('Error:')} {en_msg}{detail}\n  {_yellow('خطا:')} {fa_msg}"
+    if log_path:
+        msg += f"\n  {_dim('Log / فایل لاگ:')} {log_path}"
+    return msg
+
+
+def _interactive_install_xray(pdir, auto=False):
+    up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+    if auto:
+        print(_cyan("  Xray-core is not installed — downloading automatically for V2Ray config testing..."))
+    else:
+        print(_cyan("  Downloading latest Xray-core release into ~/.config/agy-proxy/bin ..."))
+        if not up:
+            up = _prompt("  Optional proxy for GitHub download (Enter for direct): ").strip() or None
+    try:
+        path = _run_with_spinner(
+            "Downloading Xray-core from GitHub Releases...",
+            lambda: agy_checker.install_xray(pdir=pdir, proxy_url=up),
+        )
+        _finish_step(True, f"Xray-core installed at {path}")
+        return True, _green(f"Installed xray at {path}")
+    except Exception as exc:
+        _finish_step(False, f"Auto-download failed: {exc}", warn=True)
+        if auto and not up:
+            retry_up = _prompt("  GitHub may be blocked. Enter proxy URL to retry (e.g. socks5://127.0.0.1:10808) or Enter to skip: ").strip()
+            if retry_up:
+                try:
+                    path = _run_with_spinner(
+                        f"Downloading Xray-core via {retry_up}...",
+                        lambda: agy_checker.install_xray(pdir=pdir, proxy_url=retry_up),
+                    )
+                    _finish_step(True, f"Xray-core installed at {path}")
+                    return True, _green(f"Installed xray at {path}")
+                except Exception as exc2:
+                    return False, _report_error(
+                        "install-xray",
+                        "Failed to download Xray-core via proxy.",
+                        "دانلود هسته Xray از طریق پروکسی ناموفق بود (آدرس پروکسی و اتصال اینترنت را بررسی کنید).",
+                        exc=exc2,
+                        pdir=pdir,
+                    )
+        return False, _report_error(
+            "install-xray",
+            "Failed to download Xray-core from GitHub.",
+            "دانلود هسته Xray از گیت‌هاب ناموفق بود (احتمالاً GitHub مسدود است؛ از منوی [s] با پروکسی دوباره امتحان کنید).",
+            exc=exc,
+            pdir=pdir,
+        )
+
+
+def _resolve_configs_file(pdir):
+    """Ensure configs.txt exists and return (active_configs_path, count, all_paths)."""
+    pdir_cfg = agy_checker.ensure_configs_file(os.path.join(pdir, "configs.txt"))
+    cwd = os.getcwd()
+    kit_markers = ("Start-Mac.command", "Start-Linux.sh", "Start-Windows.bat", "configs.txt")
+    cwd_cfg = os.path.join(cwd, "configs.txt")
+    paths = []
+    if any(os.path.exists(os.path.join(cwd, m)) for m in kit_markers):
+        agy_checker.ensure_configs_file(cwd_cfg)
+        paths.append(cwd_cfg)
+    if os.path.abspath(pdir_cfg) != os.path.abspath(cwd_cfg):
+        paths.append(pdir_cfg)
+
+    for p in paths:
+        cnt = agy_checker.count_configs_in_file(p, allow_bare_ips=True)
+        if cnt > 0:
+            return p, cnt, paths
+    primary = paths[0] if paths else pdir_cfg
+    return primary, 0, paths
+
+
+def _save_healthy_configs(results, active_cfg_path, pdir):
+    """Automatically save healthy links to healthy_configs.txt beside configs.txt and in pdir."""
+    healthy = [r for r in results if r.status in ("ok", "reachable")]
+    if not healthy:
+        return []
+    content = agy_checker.export_results(results, fmt="links", only_ok=True)
+    targets = [os.path.join(pdir, "healthy_configs.txt")]
+    if active_cfg_path:
+        beside = os.path.join(os.path.dirname(os.path.abspath(active_cfg_path)), "healthy_configs.txt")
+        if os.path.abspath(beside) != os.path.abspath(targets[0]):
+            targets.insert(0, beside)
+    saved = []
+    for path in targets:
+        try:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            saved.append(path)
+        except OSError:
+            pass
+    return saved
+
+
+def _read_smart_input():
+    """
+    Read pasted V2Ray links, base64, Clean IPs, a file path, or an https:// subscription URL.
+    Returns immediately after 1 line if the user entered a single URL or existing file path;
+    otherwise reads multi-line input until a blank line.
+    """
+    print(_dim("  Paste V2Ray links, Base64, file path, or https:// subscription URL"))
+    print(_dim("  (Press Enter on an empty line to start, or 'c' to cancel):"))
+    lines = []
+    while True:
+        ln = _prompt("  > ")
+        if not lines:
+            if ln.lower() == "c":
+                return ""
+            if ln == "":
+                return ""
+            stripped = ln.strip()
+            if (
+                (stripped.startswith(("http://", "https://")) and " " not in stripped)
+                or os.path.isfile(os.path.expanduser(stripped))
+            ):
+                return os.path.expanduser(stripped)
+        if ln == "":
+            break
+        lines.append(ln)
+    return "\n".join(lines)
+
+
+def _scanner_settings_menu(cfg, last_results, pdir):
+    """Optional advanced settings & export menu (kept out of the quick-scan path)."""
+    notice = ""
+    while True:
+        _clear_screen()
+        xray_path = agy_checker.find_xray_binary(pdir)
+        br_avail = agy_browser_region.has_browser()
+        br_signed = agy_browser_region.has_browser_session(pdir)
+
+        print(_bold("  Scanner Settings & Tools"))
+        print("  " + "-" * 60)
+        if notice:
+            print(f"  {notice}\n")
+            notice = ""
+
+        dpi_txt = _green("ON") if cfg["anti_dpi"] else _dim("OFF")
+        base_txt = _cyan(cfg["base"][:34] + ("..." if len(cfg["base"]) > 34 else "")) if cfg["base"] else _dim("None (Direct)")
+        br_txt = _green("Signed in (Full Browser Mode)") if br_signed else (_dim("Off (Fast Mode)") if br_avail else _dim("No browser"))
+
+        print(f"  [1] Anti-DPI Fragment Profile : {dpi_txt}")
+        print(f"  [2] Base Config (Chain/CleanIP): {base_txt}")
+        print(f"  [3] Free List Source & Limit  : {cfg['source']} (max {cfg['free_limit']})")
+        print(f"  [4] Google Browser Check      : {br_txt}")
+        print(f"  [5] Xray-core Engine          : {_green(xray_path) if xray_path else _yellow('Not installed')}")
+        if last_results:
+            print("  [6] Export Last Results (base64 / json / xray)")
+        print("  [0] Back")
+        print()
+
+        ch = _prompt("  Select: ", normalize_digits=True).lower()
+        if ch in ("0", "q", "back", ""):
+            return
+        if ch == "1":
+            cfg["anti_dpi"] = not cfg["anti_dpi"]
+            notice = _green(f"Anti-DPI set to {'ON' if cfg['anti_dpi'] else 'OFF'}.")
+        elif ch == "2":
+            val = _prompt("  Paste Base link / file path (or Enter to clear): ").strip()
+            if val and os.path.isfile(os.path.expanduser(val)):
+                with open(os.path.expanduser(val), encoding="utf-8", errors="replace") as f:
+                    val = f.read().strip()
+            cfg["base"] = val
+            notice = _green("Updated Base config." if val else "Cleared Base config.")
+        elif ch == "3":
+            src = _prompt(f"  Source [top100/verified/fast/secure/all/heavy] ({cfg['source']}): ").strip().lower()
+            if src in agy_checker.FREE_SOURCES:
+                cfg["source"] = src
+            lim = _prompt(f"  Max configs for free list ({cfg['free_limit']}): ", normalize_digits=True).strip()
+            if lim.isdigit() and int(lim) > 0:
+                cfg["free_limit"] = int(lim)
+            notice = _green(f"Free list: {cfg['source']} (max {cfg['free_limit']}).")
+        elif ch == "4":
+            if br_signed:
+                ans = _prompt("  Sign out & remove isolated Chrome session? [y/N]: ").lower()
+                if ans in ("y", "yes"):
+                    agy_browser_region.browser_logout(pdir)
+                    notice = _green("Signed out of isolated Chrome profile.")
+            elif not br_avail:
+                notice = _red("No Chrome/Edge/Brave browser found.")
+            else:
+                print(_cyan("  Opening isolated Chrome window — finish Google sign-in, then close or wait..."))
+                try:
+                    agy_browser_region.browser_login(pdir)
+                    notice = _green("Google browser session saved.")
+                except Exception as exc:
+                    notice = _red(f"Browser sign-in failed: {exc}")
+        elif ch == "5":
+            _, notice = _interactive_install_xray(pdir, auto=False)
+        elif ch == "6" and last_results:
+            fmt = _prompt("  Format [links/base64/json/xray] (default base64): ").strip().lower() or "base64"
+            out_path = _prompt("  Output file path: ").strip()
+            if out_path:
+                try:
+                    prof = agy_checker.AntiDpiProfile(enabled=cfg["anti_dpi"])
+                    content = agy_checker.export_results(
+                        last_results, fmt=fmt, base_text=cfg["base"], profile=prof, only_ok=True
+                    )
+                    with open(os.path.expanduser(out_path), "w", encoding="utf-8") as f:
+                        f.write(content)
+                    notice = _green(f"Exported to {out_path}")
+                except Exception as exc:
+                    notice = _red(f"Export failed: {exc}")
+        else:
+            notice = _yellow("Unknown option.")
+
+
+def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_rep=None):
+    pdir = pdir or _proxy_dir()
+    notice = ""
+    last_results = []
+    auto_tried_xray = False
+    cfg = {"anti_dpi": False, "base": "", "source": "top100", "free_limit": 40}
+
+    while True:
+        _clear_screen()
+        st = collect_system_status(preferred_port, pdir)
+        print_status_banner(st, ip_rep=ip_rep)
+        xray_path = agy_checker.find_xray_binary(pdir)
+        if not xray_path and not auto_tried_xray:
+            auto_tried_xray = True
+            _, msg_x = _interactive_install_xray(pdir, auto=True)
+            notice = msg_x
+            xray_path = agy_checker.find_xray_binary(pdir)
+
+        active_cfg, cfg_count, _ = _resolve_configs_file(pdir)
+        br_signed = agy_browser_region.has_browser_session(pdir)
+        mode_lbl = "Full (API + Browser)" if br_signed else "Fast (Antigravity + Gemini API + GeoIP)"
+        dpi_lbl = "ON" if cfg["anti_dpi"] else "OFF"
+
+        print(_bold("  V2Ray / Config List Checker"))
+        print(f"  Configs File  : {_cyan(active_cfg)} " + (_green(f"({cfg_count} ready)") if cfg_count > 0 else _yellow("(empty)")))
+        print(f"  Auto Mode     : {_dim(mode_lbl)} | Anti-DPI: {_dim(dpi_lbl)}")
+        print("-" * 64)
+        if notice:
+            print(f"  {notice}\n")
+            notice = ""
+
+        cnt_label = f"({cfg_count} ready)" if cfg_count > 0 else "(empty)"
+        print(f"  [1] Scan configs.txt {cnt_label}")
+        print("  [2] Paste configs / subscription URL / file path")
+        print(f"  [3] Scan free public list ({cfg['source']}, top {cfg['free_limit']})")
+        print("  [s] Settings & Export" + (_dim("  (Anti-DPI, Base, Browser, Xray)")))
+        print("  [0] Back")
+        print()
+
+        choice = _prompt("  Select: ", normalize_digits=True).lower()
+        if choice in ("0", "q", "back"):
+            return
+        if choice == "s":
+            _scanner_settings_menu(cfg, last_results, pdir)
+            continue
+
+        raw_text = ""
+        shuffle = False
+        limit = 0
+        up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+
+        if choice == "1":
+            if cfg_count == 0:
+                print()
+                print(_yellow(f"  configs.txt is empty: {active_cfg}"))
+                raw_text = _read_smart_input()
+                if not raw_text.strip():
+                    notice = _yellow(f"Add links to {active_cfg} or paste them in [2].")
+                    continue
+                if raw_text.strip().startswith(("http://", "https://")) or os.path.isfile(raw_text.strip()):
+                    try:
+                        raw_text = _run_with_spinner(
+                            "Loading configs...",
+                            lambda: agy_checker.load_input_text(raw_text.strip(), proxy_url=up, base_text=cfg["base"]),
+                        )
+                    except Exception as exc:
+                        notice = _report_error(
+                            "load-configs",
+                            "Failed to load configs or download URL.",
+                            "خواندن فایل یا دانلود لینک سابسکریپشن ناموفق بود (آدرس یا اتصال اینترنت را بررسی کنید).",
+                            exc=exc,
+                            pdir=pdir,
+                        )
+                        continue
+            else:
+                with open(active_cfg, encoding="utf-8", errors="replace") as f:
+                    raw_text = f.read()
+        elif choice == "2":
+            entered = _read_smart_input()
+            if not entered.strip():
+                notice = _yellow("No configs entered.")
+                continue
+            if (entered.startswith(("http://", "https://")) and "\n" not in entered) or os.path.isfile(entered):
+                try:
+                    raw_text = _run_with_spinner(
+                        "Downloading / loading config list...",
+                        lambda: agy_checker.load_input_text(entered, proxy_url=up, base_text=cfg["base"]),
+                    )
+                except Exception as exc:
+                    notice = _report_error(
+                        "load-configs",
+                        "Failed to load configs or download URL.",
+                        "خواندن فایل یا دانلود لینک سابسکریپشن ناموفق بود (آدرس یا اتصال اینترنت را بررسی کنید).",
+                        exc=exc,
+                        pdir=pdir,
+                    )
+                    continue
+            else:
+                raw_text = entered
+        elif choice == "3":
+            shuffle = (cfg["source"] != "top100")
+            limit = cfg["free_limit"]
+            try:
+                raw_text = _run_with_spinner(
+                    f"Downloading '{cfg['source']}' free config list...",
+                    lambda: agy_checker.load_input_text("", source=cfg["source"], proxy_url=up, base_text=cfg["base"]),
+                )
+            except Exception as exc:
+                notice = _report_error(
+                    "download-free-list",
+                    f"Could not download free list '{cfg['source']}'.",
+                    "دانلود لیست رایگان از گیت‌هاب ناموفق بود (اتصال اینترنت یا فیلترشکن را بررسی کنید).",
+                    exc=exc,
+                    pdir=pdir,
+                )
+                continue
+        else:
+            notice = _yellow("Unknown option.")
+            continue
+
+        anti_dpi = agy_checker.AntiDpiProfile(enabled=cfg["anti_dpi"])
+        mode = "browser" if br_signed else "fast"
+        need = "all" if br_signed else "antigravity"
+
+        print()
+        print(_cyan("  Testing configs one by one..."))
+
+        def _on_prog(done, tot, r):
+            tag = _format_status_badge(r.status)
+            ms_s = f"{r.ms}ms" if r.ms > 0 else "-"
+            cc_s = r.country_code or "-"
+            print(f"  [{done}/{tot}] {tag} {ms_s:<6} {cc_s:<4} {r.name[:30]}" + (f" ({r.err})" if r.err else ""))
+
+        try:
+            results = agy_checker.scan_configs(
+                raw_text,
+                base_text=cfg["base"],
+                need=need,
+                mode=mode,
+                anti_dpi=anti_dpi,
+                limit=limit,
+                shuffle=shuffle,
+                pdir=pdir,
+                progress_cb=_on_prog,
+            )
+            last_results = results
+            _print_scan_results(results, only_ok=False)
+            saved_paths = _save_healthy_configs(results, active_cfg, pdir)
+            if saved_paths:
+                ok_count = sum(1 for r in results if r.status in ("ok", "reachable"))
+                print(_green(f"  Saved {ok_count} healthy config(s) to: {saved_paths[0]} (replaced previous list)"))
+                print()
+            _prompt(_dim("  Press Enter to continue..."))
+        except Exception as exc:
+            notice = _report_error(
+                "scan",
+                "Config scan failed.",
+                "اسکن کانفیگ‌ها با خطا مواجه شد (جزئیات کامل در فایل لاگ ثبت شد).",
+                exc=exc,
+                pdir=pdir,
+            )
+
+
+def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
+    pdir = pdir or _proxy_dir()
+    update_box = [None]
+
+    def _bg_update_check():
+        try:
+            up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+            update_box[0] = agy_version.check_for_updates(pdir=pdir, proxy_url=up, timeout=2.0)
+        except Exception:
+            update_box[0] = None
+
+    threading.Thread(target=_bg_update_check, daemon=True).start()
+    ok, startup_msg, ip_rep = startup_with_checklist(preferred_port, pdir=pdir, check_ip=True)
+    notice = (_green if ok else _red)(startup_msg)
+
+    while True:
+        _clear_screen()
+        st = collect_system_status(preferred_port, pdir)
+        print_status_banner(st, ip_rep=ip_rep, update_info=update_box[0])
+        if notice:
+            print(f"  {notice}\n")
+            notice = ""
+
+        is_on = st["proxy_running"] or st["service_enabled"]
+        print("  [1] Account Switcher")
+        if is_on:
+            print("  [2] Disable Proxy")
+        else:
+            print("  [2] Enable Proxy & Attach")
+        print("  [3] Check Current IP & Antigravity")
+        print("  [4] V2Ray / Config List Checker (configs.txt / Paste / Free List)")
+        print("  [0] Exit")
+        print()
+
+        choice = _prompt("  Select option: ", normalize_digits=True).lower()
+        if choice in ("0", "q", "exit"):
+            return 0
+        if choice == "":
+            continue
+        if choice == "1":
+            account_switcher_menu(preferred_port, pdir=pdir)
+        elif choice == "2":
+            if is_on:
+                ok_d, msg_d = disable_proxy_service(preferred_port, pdir=pdir)
+                notice = (_green if ok_d else _yellow)(msg_d)
+                if st["app_running"]:
+                    ans = _prompt("  Antigravity is running. Restart without proxy? [y/N]: ").lower()
+                    if ans in ("y", "yes"):
+                        agy_launcher._quit_antigravity(timeout=8.0)
+                        warn = agy_accounts._relaunch_antigravity(pdir, attach_proxy=False)
+                        if warn:
+                            notice = _yellow(warn)
+            else:
+                ok_e, msg_e = auto_startup_connect(preferred_port, pdir=pdir)
+                notice = (_green if ok_e else _red)(msg_e)
+        elif choice == "3":
+            try:
+                ip_rep = _run_with_spinner(
+                    "Checking outbound IP, Gemini API, and Antigravity endpoints...",
+                    lambda: check_ip_deep(pdir=pdir),
+                )
+                if sys.stdout.isatty():
+                    sys.stdout.write("\r\033[K")
+                _print_ip_report(ip_rep)
+            except Exception as exc:
+                print("  " + _report_error(
+                    "check-ip",
+                    "Outbound IP / Antigravity check failed.",
+                    "بررسی IP خروجی و اتصال Antigravity با خطا مواجه شد.",
+                    exc=exc,
+                    pdir=pdir,
+                ))
+            _prompt(_dim("  Press Enter to continue..."))
+        elif choice == "4":
+            config_scanner_menu(preferred_port, pdir=pdir, ip_rep=ip_rep)
+        else:
+            notice = _yellow("Unknown option.")
+
+
+# ---------------------------------------------------------------------------
+# CLI Entrypoint
+# ---------------------------------------------------------------------------
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="AgyConnect Terminal Control Center & Account Switcher")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("AGY_PROXY_PORT", agy_launcher.DEFAULT_PORT)))
+    sub = ap.add_subparsers(dest="cmd")
+
+    sub.add_parser("status", help="Print current proxy, app, and account status")
+    upd = sub.add_parser("update", help="Check GitHub for a newer AgyConnect version")
+    upd.add_argument("--repo", default="", help="GitHub repo (owner/repo) to check")
+    upd.add_argument("--proxy", default=None, help="Optional proxy URL for GitHub API")
+    cip = sub.add_parser("check-ip", help="Check outbound IP, country, Gemini API, and Antigravity endpoints")
+    cip.add_argument("--proxy", default=None, help="Check through a specific socks5:// or http:// proxy")
+    cip.add_argument("--browser", action="store_true", help="Also run signed-in Chromium region check (requires --proxy)")
+
+    sc = sub.add_parser("scan", help="Batch-check V2Ray/proxy/Clean-IP configs for Gemini & Antigravity")
+    sc.add_argument("input", nargs="?", default="", help="File path, subscription URL, '-' for stdin, or raw link text")
+    sc.add_argument("--source", choices=agy_checker.FREE_SOURCES, default="", help="Preset free V2Ray config list")
+    sc.add_argument("--base", default="", help="Base config (link, file, or Xray JSON) for chained mode or Clean IPs")
+    sc.add_argument("--need", choices=("all", "antigravity", "both", "studio", "gemini", "reach"), default="antigravity")
+    sc.add_argument("--browser", action="store_true", help="Run signed-in Chromium region check for AI Studio & Gemini")
+    sc.add_argument("--anti-dpi", action="store_true", help="Enable PattN-style TLS fragmenting + cipher/ALPN/fp profile")
+    sc.add_argument("--clean-ip", default="", help="Override entry hop IP (keeps original domain as SNI/Host)")
+    sc.add_argument("--limit", type=int, default=0, help="Maximum configs to test (0 = all)")
+    sc.add_argument("--concurrency", type=int, default=12, help="Parallel connectivity/API workers")
+    sc.add_argument("--browser-concurrency", type=int, default=3, help="Parallel browser region checks")
+    sc.add_argument("--timeout", type=float, default=10.0, help="Per-probe timeout in seconds")
+    sc.add_argument("--shuffle", action="store_true", help="Shuffle input list before limiting")
+    sc.add_argument("--no-geo", action="store_true", help="Skip exit IP Geo/ISP lookup")
+    sc.add_argument("--only-ok", action="store_true", help="Only display healthy configs in summary table")
+    sc.add_argument("--out", default="", help="Export results to file")
+    sc.add_argument("--format", dest="export_fmt", choices=("links", "base64", "json", "xray"), default="links")
+    sc.add_argument("--flavor", choices=("std", "patt"), default="std", help="Xray JSON export flavor")
+
+    sub.add_parser("browser-login", help="Sign into isolated Chrome profile for Gemini/AI Studio region checks")
+    sub.add_parser("browser-logout", help="Delete isolated Chrome profile")
+    ix = sub.add_parser("install-xray", help="Download official XTLS/Xray-core binary into ~/.config/agy-proxy/bin")
+    ix.add_argument("--proxy", default=None, help="Optional proxy URL for downloading Xray-core")
+
+    en = sub.add_parser("enable", help="Enable proxy and auto-start service")
+    en.add_argument("--launch", action="store_true", help="Also launch/re-attach Antigravity")
+    sub.add_parser("disable", help="Disable proxy and auto-start service")
+
+    acc_p = sub.add_parser("account", help="Manage saved Antigravity accounts")
+    acc_sub = acc_p.add_subparsers(dest="acc_cmd", required=True)
+    acc_sub.add_parser("list", help="List saved accounts")
+    acc_save = acc_sub.add_parser("save", help="Save currently signed-in account")
+    acc_save.add_argument("name", nargs="?", default=None)
+    acc_sw = acc_sub.add_parser("switch", help="Switch to a saved account")
+    acc_sw.add_argument("name")
+    acc_sw.add_argument("--no-restart", action="store_true")
+    acc_del = acc_sub.add_parser("delete", help="Delete a saved account")
+    acc_del.add_argument("name")
+    acc_sub.add_parser("doctor", help="Check local account store consistency")
+
+    args = ap.parse_args(argv)
+    pdir = _proxy_dir()
+
+    try:
+        return _dispatch_cli(args, pdir)
+    except Exception as exc:
+        print(
+            _report_error(
+                f"cli:{args.cmd or 'panel'}",
+                "Unexpected error occurred.",
+                "خطای غیرمنتظره‌ای رخ داد (جزئیات کامل در فایل لاگ ذخیره شد).",
+                exc=exc,
+                pdir=pdir,
+            ),
+            file=sys.stderr,
+        )
+        return 1
+
+
+def _dispatch_cli(args, pdir):
+
+    if args.cmd is None:
+        return run_interactive_panel(args.port, pdir=pdir)
+
+    if args.cmd == "status":
+        up_info = agy_version.check_for_updates(pdir=pdir, timeout=2.0)
+        print_status_banner(collect_system_status(args.port, pdir), update_info=up_info)
+        return 0
+
+    if args.cmd == "update":
+        up_proxy = args.proxy or (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+        info = agy_version.check_for_updates(
+            pdir=pdir,
+            repo=args.repo or None,
+            proxy_url=up_proxy,
+            timeout=5.0,
+            force=True,
+        )
+        print(f"AgyConnect version: v{info['current']}")
+        if info["status"] == "unconfigured":
+            print(_yellow("GitHub repository is not configured yet (set AGY_GITHUB_REPO=owner/repo or clone from GitHub)."))
+            return 0
+        if info["status"] == "error":
+            print(_red(f"Update check failed: {info['error']}"))
+            return 1
+        if info["update_available"]:
+            print(_green(f"New version available: v{info['latest']}"))
+            print(f"Update command: {info['update_cmd']}")
+            if info.get("release_url"):
+                print(f"Release page  : {info['release_url']}")
+        else:
+            print(_green(f"You are on the latest version (v{info['current']})."))
+        return 0
+
+    if args.cmd == "check-ip":
+        try:
+            rep = check_ip_deep(proxy_url=args.proxy, check_browser=args.browser, pdir=pdir)
+        except Exception as exc:
+            print(_report_error("check-ip", "Outbound IP check failed.", "بررسی IP خروجی ناموفق بود.", exc=exc, pdir=pdir), file=sys.stderr)
+            return 1
+        _print_ip_report(rep)
+        return 0 if rep["ok"] else 1
+
+    if args.cmd == "scan":
+        try:
+            base_text = args.base
+            if base_text and os.path.isfile(base_text):
+                with open(base_text, encoding="utf-8", errors="replace") as f:
+                    base_text = f.read()
+            up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+            raw_text = agy_checker.load_input_text(
+                args.input, source=args.source, proxy_url=up, base_text=base_text
+            )
+            profile = agy_checker.AntiDpiProfile(
+                enabled=bool(args.anti_dpi or args.clean_ip),
+                clean_ip=args.clean_ip,
+            )
+            mode = "browser" if args.browser else "fast"
+            need = "all" if (args.browser and args.need == "antigravity") else args.need
+
+            def _cli_prog(done, tot, r):
+                tag = _format_status_badge(r.status)
+                ms_s = f"{r.ms}ms" if r.ms > 0 else "-"
+                cc_s = r.country_code or "-"
+                print(
+                    f"  [{done}/{tot}] {tag} {ms_s:<6} {cc_s:<4} {r.name[:30]}"
+                    + (f" ({r.err})" if r.err else ""),
+                    flush=True,
+                )
+
+            results = agy_checker.scan_configs(
+                raw_text,
+                base_text=base_text,
+                need=need,
+                mode=mode,
+                anti_dpi=profile,
+                limit=args.limit,
+                concurrency=args.concurrency,
+                browser_concurrency=args.browser_concurrency,
+                timeout=args.timeout,
+                shuffle=args.shuffle,
+                check_geo=not args.no_geo,
+                pdir=pdir,
+                progress_cb=_cli_prog,
+            )
+            _print_scan_results(results, only_ok=args.only_ok)
+            if args.out:
+                exported = agy_checker.export_results(
+                    results,
+                    fmt=args.export_fmt,
+                    base_text=base_text,
+                    profile=profile,
+                    flavor=args.flavor,
+                    only_ok=True,
+                )
+                with open(os.path.expanduser(args.out), "w", encoding="utf-8") as f:
+                    f.write(exported)
+                print(f"Exported to {args.out}")
+            return 0 if any(r.status in ("ok", "reachable") for r in results) else 1
+        except Exception as exc:
+            print(_report_error("scan", "Config scan failed.", "اسکن کانفیگ‌ها ناموفق بود.", exc=exc, pdir=pdir), file=sys.stderr)
+            return 1
+
+    if args.cmd == "browser-login":
+        try:
+            print("Opening isolated Chromium window for Google sign-in...")
+            agy_browser_region.browser_login(pdir=pdir)
+            print("Google browser session saved.")
+            return 0
+        except Exception as exc:
+            print(_report_error("browser-login", "Google browser sign-in failed.", "ورود به حساب گوگل در مرورگر کامل نشد.", exc=exc, pdir=pdir), file=sys.stderr)
+            return 1
+
+    if args.cmd == "browser-logout":
+        agy_browser_region.browser_logout(pdir=pdir)
+        print("Cleared isolated Google browser session.")
+        return 0
+
+    if args.cmd == "install-xray":
+        try:
+            path = agy_checker.install_xray(pdir=pdir, proxy_url=args.proxy)
+            print(f"Installed xray at {path}")
+            return 0
+        except Exception as exc:
+            print(_report_error("install-xray", "Failed to download Xray-core.", "دانلود هسته Xray ناموفق بود.", exc=exc, pdir=pdir), file=sys.stderr)
+            return 1
+
+    if args.cmd == "enable":
+        ok, msg, _ = enable_proxy_service(args.port, pdir=pdir, launch_app=args.launch)
+        print(msg)
+        return 0 if ok else 1
+
+    if args.cmd == "disable":
+        ok, msg = disable_proxy_service(args.port, pdir=pdir)
+        print(msg)
+        return 0 if ok else 1
+
+    if args.cmd == "account":
+        try:
+            if args.acc_cmd == "list":
+                st, items = agy_accounts.list_accounts(pdir=pdir)
+                _print_accounts_table(st, items)
+                return 0
+            if args.acc_cmd == "save":
+                prof = agy_accounts.save_current_account(args.name, pdir=pdir)
+                print(f"Saved '{prof['name']}' ({prof.get('email') or 'token'}).")
+                return 0
+            if args.acc_cmd == "switch":
+                st = collect_system_status(args.port, pdir)
+                res = agy_accounts.switch_account(
+                    args.name,
+                    restart=not args.no_restart,
+                    attach_proxy=st["proxy_running"] or st["service_enabled"],
+                    pdir=pdir,
+                )
+                print(f"Switched to '{res['profile']['name']}'.")
+                if res.get("launch_warning"):
+                    print(f"Warning: {res['launch_warning']}", file=sys.stderr)
+                return 0
+            if args.acc_cmd == "delete":
+                agy_accounts.delete_account(args.name, pdir=pdir)
+                print(f"Deleted '{args.name}'.")
+                return 0
+            if args.acc_cmd == "doctor":
+                rep = agy_accounts.doctor_accounts(pdir=pdir)
+                print(f"Consistent: {rep['ok']}, Saved: {rep['saved_count']}")
+                for k, v in rep["stores"].items():
+                    print(f"  {k}: {v['email']} ({v['fp']})")
+                return 0 if rep["ok"] else 1
+        except agy_accounts.AccountSwitcherError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
