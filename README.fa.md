@@ -35,9 +35,38 @@
 
 ---
 
-## ⚡ شروع سریع — نصب با یک کلیک
+## ⚡ شروع سریع — نصب با یک خط یا یک کلیک
 
-هیچ نیازی به بلد بودن ترمینال نیست. کافیست [آخرین نسخه](https://github.com/javadSharifi/AgyConnect/releases/latest) را دانلود کنید (یا با `git clone https://github.com/javadSharifi/AgyConnect.git` کلون کنید) و فایل مخصوص سیستم خودتان را اجرا کنید:
+### روش اول: کپی و پیست یک خط در ترمینال (سریع‌ترین روش)
+
+* **🍎 مک (Terminal):**
+  <div dir="ltr">
+
+  ```bash
+  mkdir -p "$HOME/AgyConnect" && curl -fsSL https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C "$HOME/AgyConnect" && bash "$HOME/AgyConnect/Start-Mac.command"
+  ```
+
+  </div>
+* **🪟 ویندوز (PowerShell):**
+  <div dir="ltr">
+
+  ```powershell
+  $d="$env:USERPROFILE\AgyConnect"; New-Item -ItemType Directory -Force -Path $d | Out-Null; irm https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.zip -OutFile "$env:TEMP\agy.zip"; Expand-Archive "$env:TEMP\agy.zip" "$env:TEMP\agy_ext" -Force; Copy-Item "$env:TEMP\agy_ext\AgyConnect-main\*" $d -Recurse -Force; & "$d\Start-Windows.bat"
+  ```
+
+  </div>
+* **🐧 لینوکس (Terminal):**
+  <div dir="ltr">
+
+  ```bash
+  mkdir -p "$HOME/AgyConnect" && curl -fsSL https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C "$HOME/AgyConnect" && bash "$HOME/AgyConnect/Start-Linux.sh"
+  ```
+
+  </div>
+
+### روش دوم: دانلود فایل ZIP (بدون نیاز به ترمینال)
+
+[**آخرین نسخه (Releases)**](https://github.com/javadSharifi/AgyConnect/releases/latest) یا [**فایل زیپ مستقیم**](https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.zip) را دانلود و استخراج کنید، سپس فایل مخصوص سیستم خودتان را اجرا کنید:
 
 ### 🍎 مک (macOS)
 1. روی فایل **`Start-Mac.command`** دابل‌کلیک کنید.

@@ -33,9 +33,26 @@
 
 ---
 
-## ⚡ Start Here — 1-Click Setup
+## ⚡ Start Here — 1-Click or 1-Line Setup
 
-No terminal experience required. Download the [latest release](https://github.com/javadSharifi/AgyConnect/releases/latest) (or clone with `git clone https://github.com/javadSharifi/AgyConnect.git`), then double-click the starter for your operating system:
+### Option A: Copy & Paste One Line (Fastest)
+
+* **🍎 macOS (Terminal):**
+  ```bash
+  mkdir -p "$HOME/AgyConnect" && curl -fsSL https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C "$HOME/AgyConnect" && bash "$HOME/AgyConnect/Start-Mac.command"
+  ```
+* **🪟 Windows (PowerShell):**
+  ```powershell
+  $d="$env:USERPROFILE\AgyConnect"; New-Item -ItemType Directory -Force -Path $d | Out-Null; irm https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.zip -OutFile "$env:TEMP\agy.zip"; Expand-Archive "$env:TEMP\agy.zip" "$env:TEMP\agy_ext" -Force; Copy-Item "$env:TEMP\agy_ext\AgyConnect-main\*" $d -Recurse -Force; & "$d\Start-Windows.bat"
+  ```
+* **🐧 Linux (Terminal):**
+  ```bash
+  mkdir -p "$HOME/AgyConnect" && curl -fsSL https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C "$HOME/AgyConnect" && bash "$HOME/AgyConnect/Start-Linux.sh"
+  ```
+
+### Option B: Download ZIP (No Terminal)
+
+Download the [**Latest Release**](https://github.com/javadSharifi/AgyConnect/releases/latest) (or [**Direct ZIP**](https://github.com/javadSharifi/AgyConnect/archive/refs/heads/main.zip)), extract it, and double-click the starter for your OS:
 
 ### 🍎 macOS
 1. Double-click **`Start-Mac.command`**
