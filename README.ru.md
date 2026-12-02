@@ -61,7 +61,7 @@
 ### 🍎 macOS
 1. Дважды кликните по **`Start-Mac.command`**.
 2. *(Только при первом запуске)* Если macOS покажет предупреждение безопасности, нажмите правой кнопкой на файл → **Открыть**.
-3. AgyConnect проверит Python/OpenSSL, установит `AgyConnect.app` в `~/Applications` и откроет **Панель управления**.
+3. AgyConnect проверит Python/OpenSSL, установит `AgyConnect.app` в `~/Applications`, создаст ярлыки на Рабочем столе (`AgyConnect.app` и `AgyConnect Control Center.command`) и откроет **Панель управления**.
 
 ### 🪟 Windows
 1. Дважды кликните по **`Start-Windows.bat`**.
@@ -72,7 +72,7 @@
    ```bash
    bash Start-Linux.sh
    ```
-2. AgyConnect создаст ярлык рабочего стола (`AgyConnect`), настроит пользовательский сервис `systemd` и откроет **Панель управления**.
+2. AgyConnect создаст ярлыки на Рабочем столе (`AgyConnect` и `AgyConnect Control Center`), настроит пользовательский сервис `systemd` и откроет **Панель управления**.
 
 > **Совет:** Чтобы запустить напрямую из терминала без установщика:
 > ```bash

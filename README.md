@@ -61,7 +61,7 @@ Download the [**Latest Release**](https://github.com/javadSharifi/AgyConnect/rel
 ### 🍎 macOS
 1. Double-click **`Start-Mac.command`**
 2. *(First time only)* If macOS shows a security prompt, right-click `Start-Mac.command` → **Open**.
-3. AgyConnect automatically checks Python/OpenSSL, installs `AgyConnect.app` into `~/Applications`, sets up auto-start, and opens the **Control Center**.
+3. AgyConnect automatically checks Python/OpenSSL, installs `AgyConnect.app` into `~/Applications`, creates Desktop shortcuts (`AgyConnect.app` & `AgyConnect Control Center.command`), sets up auto-start, and opens the **Control Center**.
 
 ### 🪟 Windows
 1. Double-click **`Start-Windows.bat`**
@@ -72,7 +72,7 @@ Download the [**Latest Release**](https://github.com/javadSharifi/AgyConnect/rel
    ```bash
    bash Start-Linux.sh
    ```
-2. AgyConnect installs the desktop entry (`AgyConnect`), configures the systemd user service, and opens the **Control Center**.
+2. AgyConnect installs Desktop shortcuts (`AgyConnect` & `AgyConnect Control Center`), configures the systemd user service, and opens the **Control Center**.
 
 > **Tip:** Prefer running straight from a terminal without installers?
 > ```bash
