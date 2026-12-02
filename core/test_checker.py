@@ -574,6 +574,57 @@ class TestPanelScannerCLI(unittest.TestCase):
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
 
+    def test_scanner_menu_browser_fallback_and_input_cancel(self):
+        # _read_smart_input cancels on '0', '0 ', 'c', 'c ', or ''
+        for tok in ("0", "0 ", "c", "c ", ""):
+            with mock.patch.object(agy_panel, "_prompt", side_effect=[tok]):
+                self.assertEqual(agy_panel._read_smart_input(), "")
+
+        # _is_browser_session_error matches BrowserRegionError and expired-session CheckerError only
+        self.assertTrue(agy_panel._is_browser_session_error(
+            agy_panel.agy_browser_region.BrowserRegionError("Saved Google browser session expired; run browser-login again.")
+        ))
+        self.assertTrue(agy_panel._is_browser_session_error(
+            agy_checker.CheckerError("Google browser session expired during scan; run browser-login again.")
+        ))
+        self.assertFalse(agy_panel._is_browser_session_error(
+            agy_checker.CheckerError("No valid vless/vmess/trojan/ss/proxy links found.")
+        ))
+
+        tmpdir = tempfile.mkdtemp(prefix="agy_scan_fb_")
+        try:
+            cfg_path = os.path.join(tmpdir, "configs.txt")
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                f.write("socks5://127.0.0.1:1080#s1\n")
+
+            fake_res = [agy_checker.ConfigResult(
+                index=0, name="s1", link="socks5://127.0.0.1:1080#s1", protocol="socks5",
+                status="ok", ms=35, antigravity="ok", ip="1.2.3.4", country_code="DE", isp="Fiber",
+            )]
+            calls = []
+
+            def fake_scan(raw_text, **kwargs):
+                calls.append((kwargs.get("mode"), kwargs.get("need")))
+                if kwargs.get("mode") == "browser":
+                    raise agy_panel.agy_browser_region.BrowserRegionError(
+                        "Saved Google browser session expired; run browser-login again."
+                    )
+                return fake_res
+
+            with mock.patch.object(agy_panel, "_clear_screen"), \
+                 mock.patch.object(agy_panel, "collect_system_status", return_value={}), \
+                 mock.patch.object(agy_panel, "print_status_banner"), \
+                 mock.patch.object(agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+                 mock.patch.object(agy_panel, "_resolve_configs_file", return_value=(cfg_path, 1, True)), \
+                 mock.patch.object(agy_panel.agy_browser_region, "has_browser_session", return_value=True), \
+                 mock.patch.object(agy_checker, "scan_configs", side_effect=fake_scan), \
+                 mock.patch.object(agy_panel, "_prompt", side_effect=["1", "", "0"]):
+                agy_panel.config_scanner_menu(pdir=tmpdir)
+
+            self.assertEqual(calls, [("browser", "all"), ("fast", "antigravity")])
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1110,16 +1110,14 @@ def _read_smart_input():
     otherwise reads multi-line input until a blank line.
     """
     print(_dim("  Paste V2Ray links, Base64, file path, or https:// subscription URL"))
-    print(_dim("  (Press Enter on an empty line to start, or 'c' to cancel):"))
+    print(_dim("  (Press Enter on an empty line to start, or 'c' / '0' to cancel):"))
     lines = []
     while True:
         ln = _prompt("  > ")
+        stripped = ln.strip()
         if not lines:
-            if ln.lower() == "c":
+            if stripped.lower() in ("", "c", "0", "q", "back"):
                 return ""
-            if ln == "":
-                return ""
-            stripped = ln.strip()
             if (
                 (stripped.startswith(("http://", "https://")) and " " not in stripped)
                 or os.path.isfile(os.path.expanduser(stripped))
@@ -1216,11 +1214,44 @@ def _scanner_settings_menu(cfg, last_results, pdir):
             notice = _yellow("Unknown option.")
 
 
+def _load_pasted_or_url_input(entered, base_text, proxy_url, pdir, spinner_msg):
+    """Resolve pasted text, a single subscription URL, or a local file path into config text."""
+    stripped = entered.strip()
+    if (stripped.startswith(("http://", "https://")) and "\n" not in stripped) or os.path.isfile(stripped):
+        try:
+            text = _run_with_spinner(
+                spinner_msg,
+                lambda: agy_checker.load_input_text(stripped, proxy_url=proxy_url, base_text=base_text),
+            )
+            return text, ""
+        except Exception as exc:
+            err_notice = _report_error(
+                "load-configs",
+                "Failed to load configs or download URL.",
+                "خواندن فایل یا دانلود لینک سابسکریپشن ناموفق بود (آدرس یا اتصال اینترنت را بررسی کنید).",
+                exc=exc,
+                pdir=pdir,
+            )
+            return None, err_notice
+    return entered, ""
+
+
+def _is_browser_session_error(exc):
+    """Return True if *exc* indicates an unauthenticated or expired Google browser session."""
+    if isinstance(exc, agy_browser_region.BrowserRegionError):
+        return True
+    if isinstance(exc, agy_checker.CheckerError):
+        msg = str(exc).lower()
+        return any(k in msg for k in ("browser session", "not signed in", "browser-login"))
+    return False
+
+
 def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_rep=None):
     pdir = pdir or _proxy_dir()
     notice = ""
     last_results = []
     auto_tried_xray = False
+    browser_disabled = False
     cfg = {"anti_dpi": False, "base": "", "source": "top100", "free_limit": 40}
 
     while True:
@@ -1235,7 +1266,7 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             xray_path = agy_checker.find_xray_binary(pdir)
 
         active_cfg, cfg_count, _ = _resolve_configs_file(pdir)
-        br_signed = agy_browser_region.has_browser_session(pdir)
+        br_signed = agy_browser_region.has_browser_session(pdir) and not browser_disabled
         mode_lbl = "Full (API + Browser)" if br_signed else "Fast (Antigravity + Gemini API + GeoIP)"
         dpi_lbl = "ON" if cfg["anti_dpi"] else "OFF"
 
@@ -1260,6 +1291,8 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             return
         if choice == "s":
             _scanner_settings_menu(cfg, last_results, pdir)
+            if agy_browser_region.has_browser_session(pdir):
+                browser_disabled = False
             continue
 
         raw_text = ""
@@ -1271,25 +1304,14 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             if cfg_count == 0:
                 print()
                 print(_yellow(f"  configs.txt is empty: {active_cfg}"))
-                raw_text = _read_smart_input()
-                if not raw_text.strip():
+                entered = _read_smart_input()
+                if not entered.strip():
                     notice = _yellow(f"Add links to {active_cfg} or paste them in [2].")
                     continue
-                if raw_text.strip().startswith(("http://", "https://")) or os.path.isfile(raw_text.strip()):
-                    try:
-                        raw_text = _run_with_spinner(
-                            "Loading configs...",
-                            lambda: agy_checker.load_input_text(raw_text.strip(), proxy_url=up, base_text=cfg["base"]),
-                        )
-                    except Exception as exc:
-                        notice = _report_error(
-                            "load-configs",
-                            "Failed to load configs or download URL.",
-                            "خواندن فایل یا دانلود لینک سابسکریپشن ناموفق بود (آدرس یا اتصال اینترنت را بررسی کنید).",
-                            exc=exc,
-                            pdir=pdir,
-                        )
-                        continue
+                raw_text, load_err = _load_pasted_or_url_input(entered, cfg["base"], up, pdir, "Loading configs...")
+                if raw_text is None:
+                    notice = load_err
+                    continue
             else:
                 with open(active_cfg, encoding="utf-8", errors="replace") as f:
                     raw_text = f.read()
@@ -1298,23 +1320,10 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             if not entered.strip():
                 notice = _yellow("No configs entered.")
                 continue
-            if (entered.startswith(("http://", "https://")) and "\n" not in entered) or os.path.isfile(entered):
-                try:
-                    raw_text = _run_with_spinner(
-                        "Downloading / loading config list...",
-                        lambda: agy_checker.load_input_text(entered, proxy_url=up, base_text=cfg["base"]),
-                    )
-                except Exception as exc:
-                    notice = _report_error(
-                        "load-configs",
-                        "Failed to load configs or download URL.",
-                        "خواندن فایل یا دانلود لینک سابسکریپشن ناموفق بود (آدرس یا اتصال اینترنت را بررسی کنید).",
-                        exc=exc,
-                        pdir=pdir,
-                    )
-                    continue
-            else:
-                raw_text = entered
+            raw_text, load_err = _load_pasted_or_url_input(entered, cfg["base"], up, pdir, "Downloading / loading config list...")
+            if raw_text is None:
+                notice = load_err
+                continue
         elif choice == "3":
             shuffle = (cfg["source"] != "top100")
             limit = cfg["free_limit"]
@@ -1336,6 +1345,10 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             notice = _yellow("Unknown option.")
             continue
 
+        if not agy_checker.extract_links(raw_text, allow_bare_ips=bool(cfg["base"].strip())):
+            notice = _yellow("No valid V2Ray, proxy, or Clean IP links found.")
+            continue
+
         anti_dpi = agy_checker.AntiDpiProfile(enabled=cfg["anti_dpi"])
         mode = "browser" if br_signed else "fast"
         need = "all" if br_signed else "antigravity"
@@ -1349,18 +1362,30 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
             cc_s = r.country_code or "-"
             print(f"  [{done}/{tot}] {tag} {ms_s:<6} {cc_s:<4} {r.name[:30]}" + (f" ({r.err})" if r.err else ""))
 
-        try:
-            results = agy_checker.scan_configs(
+        def _run_scan(scan_mode, scan_need):
+            return agy_checker.scan_configs(
                 raw_text,
                 base_text=cfg["base"],
-                need=need,
-                mode=mode,
+                need=scan_need,
+                mode=scan_mode,
                 anti_dpi=anti_dpi,
                 limit=limit,
                 shuffle=shuffle,
                 pdir=pdir,
                 progress_cb=_on_prog,
             )
+
+        try:
+            try:
+                results = _run_scan(mode, need)
+            except Exception as exc:
+                if mode == "browser" and _is_browser_session_error(exc):
+                    browser_disabled = True
+                    print(_yellow("  ! Saved Google browser session expired — falling back to Fast Mode (API + GeoIP)."))
+                    print(_dim("    (Re-sign in anytime via [s] Settings & Export -> [4] Google Browser Check)"))
+                    results = _run_scan("fast", "antigravity")
+                else:
+                    raise
             last_results = results
             _print_scan_results(results, only_ok=False)
             saved_paths = _save_healthy_configs(results, active_cfg, pdir)

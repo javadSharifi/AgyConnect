@@ -1618,13 +1618,14 @@ class XrayInstance:
         deadline = time.monotonic() + self.startup_timeout
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
+                rc = self.proc.returncode
                 err_txt = ""
                 try:
                     err_txt = (self.proc.stderr.read() or b"").decode("utf-8", "replace").strip()
                 except Exception:
                     pass
                 self._cleanup()
-                raise CheckerError(err_txt or f"xray exited with code {self.proc.returncode}")
+                raise CheckerError(err_txt or f"xray exited with code {rc}")
             try:
                 with socket.create_connection(("127.0.0.1", self.port), timeout=0.2):
                     return self
