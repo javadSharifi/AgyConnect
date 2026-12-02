@@ -11,7 +11,7 @@ import time
 import urllib.error
 import urllib.request
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 
 # Set this to "owner/repo" once published on GitHub (or set AGY_GITHUB_REPO,
 # or clone via git so `origin` remote is detected automatically).
