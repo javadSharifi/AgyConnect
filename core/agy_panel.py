@@ -459,6 +459,9 @@ def _prompt(text, normalize_digits=False):
     return _normalize_digits(val) if normalize_digits else val
 
 
+_ORIG_PROMPT = _prompt
+
+
 def _print_accounts_table(status, items):
     print()
     if not items:
@@ -2264,8 +2267,70 @@ def _interactive_auto_update(pdir):
     return _green(res.get("message") or "Update complete!")
 
 
-def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
+def _venv_python_for_tui(pdir):
+    """Return path to isolated .venv Python if it has Textual installed, else None."""
+    if not pdir:
+        return None
+    if sys.platform == "win32":
+        cand = os.path.join(pdir, ".venv", "Scripts", "python.exe")
+    else:
+        cand = os.path.join(pdir, ".venv", "bin", "python")
+    if not os.path.isfile(cand):
+        return None
+    try:
+        if os.path.abspath(cand) == os.path.abspath(sys.executable):
+            return None
+    except Exception:
+        pass
+    return cand
+
+
+def _should_use_tui(classic=False):
+    if classic or (os.environ.get("AGY_CLASSIC_UI") or "").strip().lower() in ("1", "true", "yes"):
+        return False
+    if _prompt is not _ORIG_PROMPT:
+        return False
+    try:
+        return bool(sys.stdin.isatty() and sys.stdout.isatty())
+    except Exception:
+        return False
+
+
+def _launch_tui_if_available(preferred_port, pdir):
+    """Launch the modern Textual TUI using bundled vendor packages (or .venv fallback)."""
+    for vdir in (os.path.join(_HERE, "vendor"), os.path.join(pdir or "", "vendor")):
+        if vdir and os.path.isdir(vdir) and vdir not in sys.path:
+            sys.path.insert(0, vdir)
+    try:
+        import agy_tui  # noqa: F401
+        import textual  # noqa: F401
+    except ImportError:
+        if os.environ.get("AGY_NO_REEXEC") != "1":
+            vpy = _venv_python_for_tui(pdir)
+            if vpy:
+                try:
+                    chk = subprocess.run(
+                        [vpy, "-c", "import textual"],
+                        capture_output=True,
+                        timeout=4,
+                    )
+                    if chk.returncode == 0:
+                        env = dict(os.environ)
+                        env["AGY_NO_REEXEC"] = "1"
+                        os.execve(vpy, [vpy, os.path.abspath(__file__)] + sys.argv[1:], env)
+                except Exception:
+                    pass
+        return None
+    import agy_tui
+    return agy_tui.run_tui(preferred_port=preferred_port, pdir=pdir)
+
+
+def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, classic=False):
     pdir = pdir or _proxy_dir()
+    if _should_use_tui(classic=classic):
+        tui_rc = _launch_tui_if_available(preferred_port, pdir)
+        if tui_rc is not None:
+            return tui_rc
     update_box = [None]
     cleaned_up = [False]
 
@@ -2419,6 +2484,7 @@ def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description="AgyConnect Terminal Control Center & Account Switcher")
     ap.add_argument("--port", type=int, default=int(os.environ.get("AGY_PROXY_PORT", agy_launcher.DEFAULT_PORT)))
+    ap.add_argument("--classic", action="store_true", help="Use classic line-based text menu instead of Textual TUI")
     sub = ap.add_subparsers(dest="cmd")
 
     sub.add_parser("status", help="Print current proxy, app, and account status")
@@ -2508,7 +2574,7 @@ def main(argv=None):
 def _dispatch_cli(args, pdir):
 
     if args.cmd is None:
-        return run_interactive_panel(args.port, pdir=pdir)
+        return run_interactive_panel(args.port, pdir=pdir, classic=getattr(args, "classic", False))
 
     if args.cmd == "status":
         up_info = agy_version.check_for_updates(pdir=pdir, timeout=2.0)

@@ -226,12 +226,19 @@ mkdir -p "$PROXY_DIR"
 cp "$CORE_DIR/agy_proxy.py" "$PROXY_DIR/agy_proxy.py"
 cp "$CORE_DIR/agy_launcher.py" "$PROXY_DIR/agy_launcher.py"
 chmod +x "$PROXY_DIR/agy_proxy.py" "$PROXY_DIR/agy_launcher.py"
-for extra in agy_accounts.py agy_panel.py agy_checker.py agy_browser_region.py agy_version.py agy_vpn.py; do
+for extra in agy_accounts.py agy_panel.py agy_tui.py agy_checker.py agy_browser_region.py agy_version.py agy_vpn.py; do
   if [ -f "$CORE_DIR/$extra" ]; then
     cp "$CORE_DIR/$extra" "$PROXY_DIR/$extra"
     chmod +x "$PROXY_DIR/$extra"
   fi
 done
+
+if [ -d "$CORE_DIR/vendor" ]; then
+  rm -rf "$PROXY_DIR/vendor"
+  cp -R "$CORE_DIR/vendor" "$PROXY_DIR/vendor"
+fi
+
+PANEL_PY="$PYTHON_BIN"
 
 if [ -f "$ROOT_DIR/configs.txt" ] && [ ! -f "$PROXY_DIR/configs.txt" ]; then
   cp "$ROOT_DIR/configs.txt" "$PROXY_DIR/configs.txt"
@@ -241,7 +248,7 @@ if [ -f "$PROXY_DIR/agy_panel.py" ]; then
   mkdir -p "$HOME/.local/bin"
   cat > "$HOME/.local/bin/agy-panel" <<PANELWRAP
 #!/usr/bin/env bash
-exec "$PYTHON_BIN" "$PROXY_DIR/agy_panel.py" "\$@"
+exec "$PANEL_PY" "$PROXY_DIR/agy_panel.py" "\$@"
 PANELWRAP
   chmod +x "$HOME/.local/bin/agy-panel"
 fi
@@ -360,7 +367,7 @@ WATCHPLIST
     cat > "$PANEL_CMD" <<PANELCMD
 #!/usr/bin/env bash
 cd "$ROOT_DIR" 2>/dev/null || cd "$PROXY_DIR"
-exec "$PYTHON_BIN" "$PROXY_DIR/agy_panel.py"
+exec "$PANEL_PY" "$PROXY_DIR/agy_panel.py"
 PANELCMD
     chmod +x "$PANEL_CMD"
     xattr -d com.apple.quarantine "$PANEL_CMD" >/dev/null 2>&1 || true
@@ -411,7 +418,7 @@ Version=1.0
 Type=Application
 Name=AgyConnect Control Center
 Comment=Manage AgyConnect proxy, accounts, and V2Ray checker
-Exec=$PYTHON_BIN $PROXY_DIR/agy_panel.py
+Exec=$PANEL_PY $PROXY_DIR/agy_panel.py
 Icon=${ICON_PATH:-utilities-terminal}
 Terminal=true
 Categories=Development;Network;

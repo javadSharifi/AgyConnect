@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = "1.1.3"
+VERSION = "1.2.0"
 
 # Set this to "owner/repo" once published on GitHub (or set AGY_GITHUB_REPO,
 # or clone via git so `origin` remote is detected automatically).
@@ -232,11 +232,19 @@ def _sync_core_to_pdir(kit_core_dir, pdir):
         return
     for name in os.listdir(kit_core_dir):
         src = os.path.join(kit_core_dir, name)
-        if not os.path.isfile(src):
-            continue
-        if name.endswith(".py") or name in ("agy", "agy.cmd"):
-            dst = os.path.join(pdir, name)
-            shutil.copy2(src, dst)
+        if os.path.isfile(src):
+            if name.endswith(".py") or name in ("agy", "agy.cmd"):
+                dst = os.path.join(pdir, name)
+                shutil.copy2(src, dst)
+        elif name == "vendor" and os.path.isdir(src):
+            dst_vendor = os.path.join(pdir, "vendor")
+            if os.path.isdir(dst_vendor):
+                shutil.rmtree(dst_vendor, ignore_errors=True)
+            shutil.copytree(
+                src,
+                dst_vendor,
+                ignore=lambda _d, names: [n for n in names if n == "__pycache__" or n.endswith((".pyc", ".pyo"))],
+            )
 
 
 def apply_update(pdir=None, repo=None, proxy_url=None, kit_dir=None, tag="", timeout=25.0):

@@ -4,9 +4,9 @@
 
 # 🚀 AgyConnect
 
-🌐 **Language:** [English](README.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
+🌐 **Language:** [English](README.md) • [Docs (EN)](docs/README.en.md) • [فارسی](docs/README.fa.md) • [Русский](docs/README.ru.md)
 
-**1-Click Launcher, Region & Eligibility Fix Proxy, V2Ray/Clean-IP Checker, and Multi-Account Switcher for Google Antigravity**
+**1-Click Launcher, Region & Eligibility Fix Proxy, Built-in V2Ray VPN, Clean-IP Checker, and Multi-Account Switcher for Google Antigravity**
 
 [![Platform: macOS](https://img.shields.io/badge/macOS-Supported-000000?style=flat-square&logo=apple&logoColor=white)](#-start-here--1-click-setup)
 [![Platform: Windows](https://img.shields.io/badge/Windows-Supported-0078D6?style=flat-square&logo=windows&logoColor=white)](#-start-here--1-click-setup)
@@ -15,7 +15,13 @@
 [![Telegram Group](https://img.shields.io/badge/Telegram-Join%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
 [![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Star%20on%20GitHub)](https://github.com/javadSharifi/AgyConnect)
 
-*Fix Antigravity `UNSUPPORTED_LOCATION` errors, test V2Ray & Cloudflare Clean-IP configs against Gemini & Antigravity, and switch Google accounts in one click — on macOS, Windows, and Linux.*
+*Fix Antigravity `UNSUPPORTED_LOCATION` errors, connect via Built-in V2Ray VPN (auto-ranked Top 5 fastest nodes), test Clean-IPs & subscriptions, and switch Google accounts in one click — on macOS, Windows, and Linux.*
+
+<br />
+
+<img src="assets/control-center.jpg" alt="AgyConnect Interactive Control Center" width="860" />
+
+<br />
 
 [⚡ Start Here](#-start-here--1-click-setup) • [🎛️ Control Center](#️-interactive-control-center) • [🔍 Config Checker](#-v2ray-proxy--clean-ip-checker) • [👥 Account Switcher](#-multi-account-switcher) • [💻 CLI Reference](#-cli-reference-power-users) • [🛠️ Troubleshooting](#️-troubleshooting)
 
@@ -25,16 +31,16 @@
 
 ## 💡 What is AgyConnect?
 
-**AgyConnect** is an all-in-one, cross-platform companion toolkit for **Google Antigravity** (Desktop App & `agy` CLI). It solves the most common connection, region-lock, and multi-account headaches automatically:
+**AgyConnect** is an all-in-one, cross-platform companion toolkit for **Google Antigravity** (Desktop App & `agy` CLI). It solves connection, region-lock, and multi-account headaches automatically — with zero external Python dependencies to install (`textual` & UI libraries are bundled offline in `core/vendor/`):
 
 | Problem | How AgyConnect Solves It |
 | :--- | :--- |
 | **`UNSUPPORTED_LOCATION` / Region Block** | Runs a lightweight local proxy (`127.0.0.1:8899`) with a trusted local CA that resolves free-tier eligibility & region rejections for Antigravity and the `agy` CLI. |
 | **Broken or Blocked V2Ray / Proxy Configs** | Built-in **Xray-core** batch scanner tests `vless://`, `vmess://`, `trojan://`, `ss://`, `socks5://`, `http://`, subscriptions, and **Cloudflare Clean IPs** directly against **Antigravity**, **Gemini API**, and **Google AI Studio**. |
-| **Built-in VPN (No External VPN App)** | Automatically scans configs when IP is blocked/403, speed-tests the top 5 servers, connects the fastest directly on Antigravity's proxy port (`127.0.0.1:8899`), and auto-switches to backup servers if one drops. |
+| **Built-in VPN (No External VPN App)** | Pick **Free**, **Sub / Manual**, or **`configs.txt`** right from the Dashboard: AgyConnect scans, speed-tests the **Top 5** best servers, auto-connects to **#1**, and fails over automatically if a node drops. |
 | **Anti-DPI / TLS Throttling** | Optional **Anti-DPI TLS Fragmenting** + custom cipher/ALPN/fingerprint profile and chained Clean-IP entry hopping. |
-| **Managing Multiple Google Accounts** | Safe **Account Switcher** saves signed-in Antigravity sessions and switches between them with automatic rollback if verification fails. |
-| **Manual Setup Hassle** | 1-click starters (`Start-Mac.command`, `Start-Windows.bat`, `Start-Linux.sh`) install missing dependencies, create desktop shortcuts, and configure background auto-attach. |
+| **Managing Multiple Google Accounts** | Safe **Account Switcher** snapshots signed-in Antigravity sessions and switches between them with automatic rollback if verification fails. |
+| **Manual Setup Hassle** | 1-click starters (`Start-Mac.command`, `Start-Windows.bat`, `Start-Linux.sh`) copy bundled dependencies, create desktop shortcuts, and configure background auto-attach. |
 
 ---
 
@@ -62,7 +68,7 @@ Download the [**Latest Release**](https://github.com/javadSharifi/AgyConnect/rel
 ### 🍎 macOS
 1. Double-click **`Start-Mac.command`**
 2. *(First time only)* If macOS shows a security prompt, right-click `Start-Mac.command` → **Open**.
-3. AgyConnect automatically checks Python/OpenSSL, installs `AgyConnect.app` into `~/Applications`, creates Desktop shortcuts (`AgyConnect.app` & `AgyConnect Control Center.command`), sets up auto-start, and opens the **Control Center**.
+3. AgyConnect checks Python/OpenSSL, installs `AgyConnect.app` into `~/Applications`, creates Desktop shortcuts (`AgyConnect.app` & `AgyConnect Control Center.command`), sets up auto-start, and opens the **Control Center**.
 
 ### 🪟 Windows
 1. Double-click **`Start-Windows.bat`**
@@ -75,39 +81,28 @@ Download the [**Latest Release**](https://github.com/javadSharifi/AgyConnect/rel
    ```
 2. AgyConnect installs Desktop shortcuts (`AgyConnect` & `AgyConnect Control Center`), configures the systemd user service, and opens the **Control Center**.
 
-> **Tip:** Prefer running straight from a terminal without installers?
+> **Tip:** Prefer running straight from a terminal without installers, or using the classic text menu?
 > ```bash
-> python3 core/agy_panel.py
+> python3 core/agy_panel.py            # Modern interactive TUI (bundled offline)
+> python3 core/agy_panel.py --classic  # Classic numbered text menu
 > ```
 
 ---
 
 ## 🎛️ Interactive Control Center
 
-When you open AgyConnect, you'll see a clean numbered menu — just type a number and press **Enter**:
+When AgyConnect launches, a dedicated **Startup Gate** first runs environment preflight checks, starts the local proxy, attaches Antigravity, and verifies outbound IP & saved VPN health — then automatically reveals the 4-tab **Control Center**:
 
-```text
-================================================================
-  AgyConnect — Control Center
-================================================================
-  [1] Account Switcher
-  [2] Enable Proxy & Attach   (or: Disable Proxy)
-  [3] Check Current IP & Antigravity
-  [4] Built-in VPN & V2Ray Scanner (configs.txt / Paste / Free List / Speed-Test)
-  ----------------------------------------------------------------
-  [5] Check & Auto-Update AgyConnect
-  [6] Join Telegram Group
-  [7] Star on GitHub
-  [0] Exit
-```
+* **Top Bar:** Quick access to **💬 Telegram**, **⭐ Star GitHub**, a **blinking 🔔 Update** button whenever a new GitHub release is available, and a live **`● ONLINE`** status pill.
+* **`1 · Dashboard` Tab:**
+  * **3 Live Status Cards:** **Proxy & Antigravity**, **Built-in VPN & IP**, and **Active Account**.
+  * **Quick VPN Box:** Center **`⏻` Power Button** + 1-click **`🌐 Free`**, **`📋 Sub / Manual`**, and **`📄 configs.txt`** triggers — automatically scans, speed-tests the **Top 5** fastest servers, and connects to **#1**.
+  * **Quick Account Switcher:** View saved profiles and switch (`⇄`) or add (`+`) an account right from the Dashboard.
+* **`2 · VPN & Scanner` Tab:** Clean single-bar controls (**Connect / Turn OFF**, **Re-Test Top 5**, **Paste / Sub**, **Free Top 5**, **Clear**), **Anti-DPI** toggle, **⚙ Settings** modal, and an interactive server pool table (click any row to switch).
+* **`3 · Accounts` Tab:** Full account table, identity-conflict detector, delete confirmation modal, and cancel-safe 2-step **Add Account** wizard.
+* **`4 · Diagnostics` Tab:** Deep IP / Gemini / Antigravity endpoint health check, optional Chromium browser check, **Xray-core** installer, system paths/service info, and 1-click auto-updater.
 
-* **`[1]` Account Switcher** — Save your current Google account, switch between saved accounts, or delete old ones.
-* **`[2]` Enable / Disable Proxy & Attach** — Turns the local proxy + OS auto-start service on/off and attaches Antigravity.
-* **`[3]` Check Current IP & Antigravity** — Verifies your outbound IP, country, ISP, **Gemini API**, and all **Antigravity** endpoints.
-* **`[4]` Built-in VPN & V2Ray Scanner** — Batch-tests configs from `configs.txt`, pasted links/subscriptions, or the free public list (`[3] top100, top 40`), speed-tests the top 5 fastest servers, connects Built-in VPN directly to Antigravity (no external VPN needed), and manages backup servers with automatic failover.
-* **`[5]` Check & Auto-Update AgyConnect** — Checks GitHub for the latest release and automatically downloads and applies the update (preserving your `configs.txt` and `healthy_configs.txt`).
-* **`[6]` Join Telegram Group** — Opens the [AgyConnect Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0) in your browser for support, updates, and community configs.
-* **`[7]` Star on GitHub** — Opens the [AgyConnect GitHub Repository](https://github.com/javadSharifi/AgyConnect) so you can support the project with a ⭐ Star.
+*(Keyboard shortcuts: `1`–`4` switch tabs, `r` refresh, `c` toggle proxy, `q` quit. Mouse clicks and scroll work throughout.)*
 
 ---
 
@@ -116,8 +111,8 @@ When you open AgyConnect, you'll see a clean numbered menu — just type a numbe
 Find which servers actually work with **Antigravity** and **Gemini** instead of guessing:
 
 1. Open **`configs.txt`** in the root folder and paste your configs (one per line), or copy a subscription URL.
-2. Open AgyConnect and choose **`[4]` → `[1] Scan configs.txt`** (or **`[2]`** to paste directly, or **`[3]`** to scan a free public list).
-3. AgyConnect automatically downloads **Xray-core** (into `~/.config/agy-proxy/bin`) if needed, tests every config in parallel, and saves all working servers to **`healthy_configs.txt`**.
+2. On **`1 · Dashboard`** (Quick VPN) or **`2 · VPN & Scanner`**, click **`🌐 Free`**, **`📋 Sub / Manual`**, or **`📄 configs.txt`**.
+3. AgyConnect ensures **Xray-core** is installed (`~/.config/agy-proxy/bin`), tests configs in parallel, speed-tests the top 5 fastest servers, saves working servers to **`healthy_configs.txt`**, and connects automatically to the best server.
 
 ### Supported Config Formats
 * **V2Ray / Xray Links:** `vless://...`, `vmess://...`, `trojan://...`, `ss://...`
@@ -125,11 +120,11 @@ Find which servers actually work with **Antigravity** and **Gemini** instead of 
 * **Subscriptions:** Base64 blobs or `https://...` subscription URLs
 * **Cloudflare Clean IPs:** Bare IPs (e.g. `188.114.97.6`) paired with a Base config — overrides the entry hop IP while preserving SNI/Host
 
-### Advanced Checker Features (Menu `[4]` → Settings)
+### Advanced Checker Features (`2 · VPN & Scanner` → `⚙ Settings`)
 * **Anti-DPI Fragment Profile:** Enables TLS fragmenting + cipher/ALPN/fingerprint hardening for restricted networks.
 * **Base Config (Chain / Clean IP):** Route Clean IPs or chained hops through a base V2Ray/Xray config.
-* **Google Browser Check:** Runs an isolated Chromium check (`browser-login`) to verify real signed-in **Gemini** & **Google AI Studio** region eligibility.
-* **Export Formats:** Export healthy results as raw links, `base64`, `json`, or `xray` config files (`std` or `patt` flavor).
+* **Free List Source & Limit:** Choose preset public sources and scan size.
+* **Google Browser Check:** Optional isolated Chromium check (`browser-login`) to verify signed-in **Gemini** & **Google AI Studio** region eligibility (Quick VPN / Free Top 5 always runs in Fast API mode with automatic fallback if a browser session expires).
 
 ---
 
@@ -138,9 +133,9 @@ Find which servers actually work with **Antigravity** and **Gemini** instead of 
 Switch between multiple Google accounts in Antigravity without manually logging out and back in:
 
 1. Sign into an account in Antigravity as usual.
-2. Open AgyConnect → **`[1] Account Switcher`** → **`[a] Add new`** to snapshot the active session.
-3. Sign into another account in Antigravity and save it too.
-4. Anytime you want to switch, pick the account number from **`[1]`** — AgyConnect safely swaps the local session and automatically rolls back if anything looks inconsistent.
+2. Open AgyConnect → click **`+`** in **Quick Account Switcher** (or go to **`3 · Accounts`** → **`+ Add Account`**).
+3. Follow the cancel-safe 2-step wizard to sign into your next Google account and give it a profile name.
+4. Anytime you want to switch, click a row or **`⇄`** — AgyConnect safely swaps the local session and automatically rolls back if verification fails.
 
 ---
 
@@ -151,6 +146,10 @@ AgyConnect includes full CLI subcommands for scripting, automation, and headless
 ### Control Center & Checker CLI (`core/agy_panel.py`)
 
 ```bash
+# Open modern TUI (or --classic for numbered text menu)
+python3 core/agy_panel.py
+python3 core/agy_panel.py --classic
+
 # Check proxy, Antigravity app, service, and active account status
 python3 core/agy_panel.py status
 
@@ -171,8 +170,11 @@ python3 core/agy_panel.py scan configs.txt --only-ok --out healthy_configs.txt
 # Scan with Anti-DPI TLS fragmenting and Clean IP override
 python3 core/agy_panel.py scan configs.txt --anti-dpi --clean-ip 188.114.97.6 --only-ok
 
-# Scan a preset free public list (top 30)
-python3 core/agy_panel.py scan --source <source-name> --limit 30 --only-ok
+# Built-in VPN CLI management
+python3 core/agy_panel.py vpn status
+python3 core/agy_panel.py vpn setup --limit 40 --top 5
+python3 core/agy_panel.py vpn switch 1
+python3 core/agy_panel.py vpn off
 
 # Manage saved accounts from CLI
 python3 core/agy_panel.py account list
@@ -214,7 +216,8 @@ Once installed, the **`agy`** command automatically routes the real Antigravity 
 | `AGY_UPSTREAM_PROXY` | *(empty)* | Optional upstream proxy (`socks5://...` or `http://...`) |
 | `AGY_PROXY_DIR` | `~/.config/agy-proxy` | Config, CA bundle, Xray binary, and account store directory |
 | `AGY_APP_PATH` | *(auto-detected)* | Custom path to Antigravity app binary |
-| `AGY_GITHUB_REPO` | *(auto-detected from git)* | GitHub `owner/repo` for update checks |
+| `AGY_GITHUB_REPO` | `javadSharifi/AgyConnect` | GitHub `owner/repo` for update checks |
+| `AGY_CLASSIC_UI` | `0` | Set to `1` to force the classic numbered text menu |
 | `AGY_LANG` | `en` | Diagnostic language (`en` or `fa`) |
 
 ---
@@ -232,7 +235,7 @@ python3 core/agy_launcher.py --doctor
 
 * **Port `8899` already in use:** AgyConnect automatically falls back to a free port, or you can specify one via `AGY_PROXY_PORT=8900`.
 * **Antigravity app not found:** Install Antigravity normally or set `AGY_APP_PATH` to the full path of `Antigravity.app` / `Antigravity.exe` / binary.
-* **Exit IP shows restricted country:** Use **`[4]` V2Ray / Config List Checker** to test proxies/Clean IPs and route through a working `AGY_UPSTREAM_PROXY`.
+* **Exit IP shows restricted country:** Use **Quick VPN** on Dashboard (`🌐 Free` / `📋 Sub / Manual`) to find the top 5 fastest working servers and connect automatically.
 * **Need to reset everything:** Disable the service with `python3 core/agy_panel.py disable`, then re-run your OS starter (`Start-Mac.command` / `Start-Windows.bat` / `Start-Linux.sh`).
 
 </details>
@@ -248,13 +251,24 @@ python3 core/agy_launcher.py --doctor
 ├── Start-Linux.sh           # 1-click Linux setup & Control Center launcher
 ├── configs.txt              # Input list for V2Ray / proxy / Clean-IP configs
 ├── healthy_configs.txt      # Auto-saved working configs from the scanner
+├── assets/
+│   ├── logo.jpg             # Project logo
+│   └── control-center.jpg   # Interactive TUI screenshot
+├── docs/
+│   ├── README.en.md         # English documentation
+│   ├── README.fa.md         # Persian documentation (مستندات فارسی)
+│   └── README.ru.md         # Russian documentation (Документация)
 └── core/
-    ├── agy_panel.py         # Interactive Terminal Control Center & CLI
+    ├── agy_panel.py         # Control Center entrypoint, classic UI & CLI
+    ├── agy_tui.py           # Modern Textual interactive TUI
+    ├── agy_vpn.py           # Built-in VPN manager, Top-5 speed test & failover
     ├── agy_proxy.py         # Local eligibility-fix proxy & CA manager
     ├── agy_checker.py       # Batch V2Ray / Clean-IP / Gemini / Antigravity checker
     ├── agy_launcher.py      # 1-click launcher, auto-attach watcher & --doctor
     ├── agy_accounts.py      # Multi-account snapshot & safe switcher
     ├── agy_browser_region.py# Isolated Chromium AI Studio & Gemini region checker
+    ├── agy_version.py       # GitHub update checker & self-updater
+    ├── vendor/              # Bundled pure-Python UI dependencies (offline-ready)
     ├── agy / agy.cmd        # Transparent CLI wrapper for Antigravity CLI
     ├── install.sh           # macOS & Linux installer (app bundle / systemd)
     └── install.ps1          # Windows installer (shortcuts & startup watcher)

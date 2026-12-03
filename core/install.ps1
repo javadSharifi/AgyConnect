@@ -194,12 +194,22 @@ if (-not (Test-Path $SrcProxy) -or -not (Test-Path $SrcLauncher)) {
 New-Item -ItemType Directory -Force -Path $ProxyDir | Out-Null
 Copy-Item -Force $SrcProxy (Join-Path $ProxyDir "agy_proxy.py")
 Copy-Item -Force $SrcLauncher (Join-Path $ProxyDir "agy_launcher.py")
-foreach ($extra in @("agy_accounts.py", "agy_panel.py", "agy_checker.py", "agy_browser_region.py", "agy_version.py", "agy_vpn.py")) {
+foreach ($extra in @("agy_accounts.py", "agy_panel.py", "agy_tui.py", "agy_checker.py", "agy_browser_region.py", "agy_version.py", "agy_vpn.py")) {
     $srcExtra = Join-Path $ScriptDir $extra
     if (Test-Path $srcExtra) {
         Copy-Item -Force $srcExtra (Join-Path $ProxyDir $extra)
     }
 }
+
+$SrcVendor = Join-Path $ScriptDir "vendor"
+$DstVendor = Join-Path $ProxyDir "vendor"
+if (Test-Path $SrcVendor) {
+    if (Test-Path $DstVendor) {
+        Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $DstVendor
+    }
+    Copy-Item -Recurse -Force $SrcVendor $DstVendor
+}
+$PanelPyExe = $PythonExe
 if (Test-Path $SrcAgyCmd) {
     Copy-Item -Force $SrcAgyCmd (Join-Path $ProxyDir "agy.cmd")
 }
@@ -247,7 +257,7 @@ if (Test-Path $DesktopDir) {
         New-AgyShortcut -Path (Join-Path $DesktopDir "AgyConnect Control Center.lnk") `
             -Args "`"$PanelPath`"" `
             -Desc "Open AgyConnect Terminal Control Center & Account Switcher" `
-            -ExePath $PythonExe
+            -ExePath $PanelPyExe
     }
 }
 
@@ -259,7 +269,7 @@ if (Test-Path $StartMenuDir) {
         New-AgyShortcut -Path (Join-Path $StartMenuDir "AgyConnect Control Center.lnk") `
             -Args "`"$PanelPath`"" `
             -Desc "Open AgyConnect Terminal Control Center & Account Switcher" `
-            -ExePath $PythonExe
+            -ExePath $PanelPyExe
     }
     New-AgyShortcut -Path (Join-Path $StartMenuDir "AgyConnect Diagnostics.lnk") `
         -Args "`"$LauncherPath`" --doctor" `

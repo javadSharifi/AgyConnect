@@ -1,0 +1,446 @@
+#!/usr/bin/env python3
+"""Headless UI/UX tests for AgyConnect Textual TUI and panel fallback logic."""
+import asyncio
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+_CORE_DIR = os.path.dirname(os.path.abspath(__file__))
+_VENDOR_DIR = os.path.join(_CORE_DIR, "vendor")
+if os.path.isdir(_VENDOR_DIR) and _VENDOR_DIR not in sys.path:
+    sys.path.insert(0, _VENDOR_DIR)
+
+import agy_accounts
+import agy_panel
+import agy_vpn
+
+try:
+    import textual  # noqa: F401
+    import agy_tui
+    HAS_TEXTUAL = True
+except ImportError:
+    HAS_TEXTUAL = False
+
+
+def _fake_status(proxy_on=True, vpn_on=False, servers=None, accounts=None):
+    servers = servers or [
+        {
+            "name": "DE-Fast-1",
+            "country_code": "DE",
+            "ping_ms": 85,
+            "speed_kbps": 12400.0,
+            "protocol": "vless",
+            "link": "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#DE-Fast-1",
+        },
+        {
+            "name": "NL-Backup-2",
+            "country_code": "NL",
+            "ping_ms": 110,
+            "speed_kbps": 6500.0,
+            "protocol": "vmess",
+            "link": "vmess://eyJhZGQiOiIyLjIuMi4yIn0=",
+        },
+    ]
+    accounts = accounts if accounts is not None else [
+        {"name": "work", "email": "work@example.com", "fingerprint_short": "abc123def456", "active": True},
+        {"name": "personal", "email": "me@example.com", "fingerprint_short": "999888777666", "active": False},
+    ]
+    return {
+        "proxy_running": proxy_on,
+        "proxy_port": 8899,
+        "service_enabled": False,
+        "service_installed": False,
+        "service_kind": "launchd",
+        "ca_ready": True,
+        "upstream_ok": True,
+        "upstream_summary": "Built-in VPN [connected]: DE-Fast-1 (DE)" if vpn_on else "direct",
+        "app_running": True,
+        "app_attached": True,
+        "active_account": {
+            "signed_in": bool(accounts),
+            "email": accounts[0]["email"] if accounts else "",
+            "fingerprint": "abc123def456",
+            "profile_name": accounts[0]["name"] if accounts else "",
+        },
+        "saved_accounts": accounts,
+        "vpn_state": {
+            "enabled": vpn_on,
+            "active_index": 0,
+            "servers": servers,
+        },
+        "vpn_runtime": {
+            "status": "connected" if vpn_on else "off",
+            "active_name": servers[0]["name"] if (vpn_on and servers) else "",
+            "active_cc": servers[0]["country_code"] if (vpn_on and servers) else "",
+            "active_speed_kbps": servers[0]["speed_kbps"] if (vpn_on and servers) else 0,
+            "active_ping_ms": servers[0]["ping_ms"] if (vpn_on and servers) else 0,
+            "switch_count": 0,
+        },
+    }
+
+
+class TestPanelTuiRouting(unittest.TestCase):
+    def test_classic_flag_and_env_disables_tui(self):
+        with mock.patch("sys.stdin") as m_in, mock.patch("sys.stdout") as m_out:
+            m_in.isatty.return_value = True
+            m_out.isatty.return_value = True
+            self.assertTrue(agy_panel._should_use_tui(classic=False))
+            self.assertFalse(agy_panel._should_use_tui(classic=True))
+            with mock.patch.dict(os.environ, {"AGY_CLASSIC_UI": "1"}):
+                self.assertFalse(agy_panel._should_use_tui(classic=False))
+
+    def test_mocked_prompt_forces_classic_fallback(self):
+        with mock.patch("sys.stdin") as m_in, mock.patch("sys.stdout") as m_out, \
+             mock.patch.object(agy_panel, "_prompt", return_value="0"):
+            m_in.isatty.return_value = True
+            m_out.isatty.return_value = True
+            self.assertFalse(agy_panel._should_use_tui(classic=False))
+
+
+@unittest.skipUnless(HAS_TEXTUAL, "Textual not installed in current Python interpreter")
+class TestAgyConnectTUI(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="agy_tui_test_")
+        self.pdir = os.path.join(self.tmp, ".config", "agy-proxy")
+        os.makedirs(self.pdir, exist_ok=True)
+        self.env_patch = mock.patch.dict(
+            os.environ,
+            {"HOME": self.tmp, "AGY_HOME": self.tmp, "AGY_PROXY_DIR": self.pdir},
+            clear=False,
+        )
+        self.env_patch.start()
+
+    def tearDown(self):
+        self.env_patch.stop()
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_tui_nav_topbar_dashboard_accounts_and_modals(self):
+        st = _fake_status(proxy_on=True, vpn_on=True)
+        doc = {"ok": True, "conflict": False, "saved_count": 2, "unique_emails": ["work@example.com"]}
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed"), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value={"update_available": True, "latest": "9.9.9"}), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}, "google_ms": 40}), \
+                 mock.patch.object(agy_vpn, "switch_vpn_server", return_value=(True, "Switched to #2", {})) as m_sw_vpn, \
+                 mock.patch.object(agy_accounts, "switch_account", return_value={"profile": {"name": "work", "email": "work@example.com"}}) as m_sw_acc, \
+                 mock.patch("webbrowser.open", return_value=True) as m_wb:
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                self.assertFalse(app.ALLOW_SELECT)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.2)
+
+                    # Top bar status, community buttons & blinking update pill rendered
+                    pill_txt = str(app.query_one("#status-pill").render())
+                    self.assertIn("ONLINE", pill_txt)
+                    up_btn = app.query_one("#update-pill")
+                    self.assertFalse(up_btn.has_class("hidden"))
+                    app._tick_update_blink()
+                    self.assertTrue(up_btn.has_class("blink-on"))
+
+                    # Top bar Telegram & GitHub Star buttons open links
+                    await pilot.click("#btn-top-tg")
+                    await pilot.click("#btn-top-gh")
+                    self.assertEqual(m_wb.call_count, 2)
+
+                    # Nav bar shows live badges
+                    self.assertIn("ON", str(app.query_one("#nav-vpn").label))
+                    self.assertIn("2", str(app.query_one("#nav-accounts").label))
+
+                    # Dashboard cards, Quick VPN Power Circle & Quick Account Switcher side-by-side
+                    proxy_body = str(app.query_one("#card-proxy-body").render())
+                    vpn_body = str(app.query_one("#card-vpn-body").render())
+                    acc_body = str(app.query_one("#card-account-body").render())
+                    self.assertIn("ACTIVE", proxy_body)
+                    self.assertIn("DE-Fast-1", vpn_body)
+                    self.assertIn("work@example.com", acc_body)
+                    self.assertEqual(app.query_one("#dash-acc-table").row_count, 2)
+
+                    vpn_box = app.query_one("#dash-vpn-box")
+                    acc_box = app.query_one("#dash-account-box")
+                    self.assertLess(vpn_box.region.x, acc_box.region.x)
+                    pwr_btn = app.query_one("#btn-dash-vpn-power")
+                    self.assertTrue(pwr_btn.has_class("vpn-on"))
+
+                    # Dashboard Quick VPN Sub / Manual button opens Paste modal
+                    await pilot.click("#btn-dash-vpn-paste")
+                    await pilot.pause(0.1)
+                    self.assertIsInstance(app.screen, agy_tui.PasteConfigsModal)
+                    await pilot.press("escape")
+                    await pilot.pause(0.1)
+
+                    # Verify removed buttons and icon-only Quick Account Switcher buttons
+                    self.assertEqual(len(app.query("#btn-dash-autofix")), 0)
+                    self.assertEqual(len(app.query("#btn-vpn-next")), 0)
+                    self.assertEqual(str(app.query_one("#btn-dash-acc-add").label), "+")
+                    self.assertEqual(str(app.query_one("#btn-dash-acc-switch").label), "⇄")
+
+                    # Switch account right from Dashboard Quick Account Switcher
+                    await pilot.click("#btn-dash-acc-switch")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    m_sw_acc.assert_called()
+
+                    # Switch to VPN tab via prominent nav button
+                    await pilot.click("#nav-vpn")
+                    await pilot.pause(0.1)
+                    self.assertEqual(app.active_tab, "tab-vpn")
+                    vpn_tbl = app.query_one("#vpn-table")
+                    self.assertEqual(vpn_tbl.row_count, 2)
+
+                    # Open Paste modal and cancel with Escape
+                    await pilot.click("#btn-scan-paste")
+                    await pilot.pause(0.1)
+                    self.assertIsInstance(app.screen, agy_tui.PasteConfigsModal)
+                    await pilot.press("escape")
+                    await pilot.pause(0.1)
+
+                    # Open Settings modal and cancel
+                    await pilot.click("#btn-scan-settings")
+                    await pilot.pause(0.1)
+                    self.assertIsInstance(app.screen, agy_tui.ScannerSettingsModal)
+                    await pilot.press("escape")
+                    await pilot.pause(0.1)
+
+                    # Switch server worker
+                    app._switch_pool_server_worker(1)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    m_sw_vpn.assert_called()
+
+                    # Switch to Accounts tab via hotkey '3' even after button focus
+                    app.query_one("#btn-scan-settings").focus()
+                    await pilot.press("3")
+                    await pilot.pause(0.1)
+                    self.assertEqual(app.active_tab, "tab-accounts")
+                    self.assertEqual(app.query_one("#acc-table").row_count, 2)
+
+                    # Switch to Diagnostics tab via hotkey '4'
+                    await pilot.press("4")
+                    await pilot.pause(0.1)
+                    self.assertEqual(app.active_tab, "tab-diag")
+                    diag_sys = str(app.query_one("#diag-sys-body").render())
+                    self.assertIn("8899", diag_sys)
+                    # Verify Diagnostics boxes are stacked vertically (not side-by-side)
+                    diag_boxes = list(app.query("#diag-grid > .panel-box"))
+                    self.assertEqual(len(diag_boxes), 2)
+                    self.assertGreater(diag_boxes[1].region.y, diag_boxes[0].region.y)
+
+                    # Clicking Update opens ConfirmModal on main thread without RuntimeError
+                    await pilot.click("#btn-diag-update")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    self.assertIsInstance(app.screen, agy_tui.ConfirmModal)
+                    await pilot.press("escape")
+                    await pilot.pause(0.1)
+
+                    # Verify Skip button was removed from startup gate
+                    self.assertEqual(len(app.query("#btn-skip-startup")), 0)
+
+                    # Responsive narrow terminal switches cards & bottom grid to compact
+                    await pilot.resize_terminal(80, 30)
+                    await pilot.pause(0.1)
+                    self.assertTrue(app.query_one("#cards-row").has_class("compact"))
+                    self.assertTrue(app.query_one("#dash-bottom-grid").has_class("compact"))
+
+        asyncio.run(_run())
+
+    def test_startup_gate_blocks_dashboard_until_done_then_autohides(self):
+        st = _fake_status(proxy_on=True, vpn_on=False)
+        doc = {"ok": True, "conflict": False, "saved_count": 1, "unique_emails": ["work@example.com"]}
+        blocked_ip = {
+            "ok": False,
+            "geo": {"ip": "5.6.7.8", "country_code": "IR"},
+            "antigravity_status": "blocked",
+            "antigravity_error": "HTTP 403",
+            "warnings": ["Restricted country"],
+        }
+
+        async def _run():
+            with mock.patch.object(agy_vpn, "disable_if_previous_boot"), \
+                 mock.patch.object(agy_panel.agy_launcher, "run_diagnostics", return_value=[]), \
+                 mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "Proxy active", 8899)), \
+                 mock.patch.object(agy_panel.agy_launcher, "_list_antigravity_pids", return_value=[123]), \
+                 mock.patch.object(agy_panel.agy_launcher, "is_process_attached", return_value=True), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value=blocked_ip), \
+                 mock.patch.object(agy_vpn, "quick_verify_saved_pool", return_value={"checked": 2, "kept": 2}), \
+                 mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed"), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=False)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    # Initially startup gate is visible and main app shell is hidden
+                    self.assertFalse(app.query_one("#startup-gate").has_class("hidden"))
+                    self.assertTrue(app.query_one("#app-shell").has_class("hidden"))
+
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.2)
+
+                    # Once startup finishes, startup gate auto-hides and dashboard shell appears
+                    self.assertTrue(app.query_one("#startup-gate").has_class("hidden"))
+                    self.assertFalse(app.query_one("#app-shell").has_class("hidden"))
+                    steps_txt = str(app.query_one("#startup-steps-text").render())
+                    self.assertIn("Proxy active", steps_txt)
+                    self.assertFalse(app.query_one("#autofix-banner").has_class("hidden"))
+                    pill_txt = str(app.query_one("#status-pill").render())
+                    self.assertIn("NEEDS VPN", pill_txt)
+
+        asyncio.run(_run())
+
+    def test_scan_pipeline_populates_scan_results_table(self):
+        st = _fake_status(proxy_on=True, vpn_on=False)
+        doc = {"ok": True, "conflict": False, "saved_count": 0, "unique_emails": []}
+        fake_res = agy_panel.agy_checker.ConfigResult(
+            index=1,
+            name="DE-Clean-Node",
+            protocol="vless",
+            link="vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#DE-Clean-Node",
+            status="ok",
+            ms=72,
+            ip="1.2.3.4",
+            country_code="DE",
+            antigravity="ok",
+            gemini="ok",
+        )
+        fake_res.speed_kbps = 9500.0
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed"), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None), \
+                 mock.patch.object(agy_panel.agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+                 mock.patch.object(agy_panel.agy_checker, "scan_configs", return_value=[fake_res]), \
+                 mock.patch.object(agy_vpn, "apply_speed_test_to_results", return_value=[fake_res]):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    await pilot.press("2")
+                    await pilot.pause(0.1)
+                    app._scan_and_optionally_connect(
+                        raw_text=fake_res.link,
+                        connect_after=False,
+                        label="test",
+                    )
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.2)
+                    self.assertEqual(app.vpn_table_mode, "scan")
+                    self.assertEqual(app.query_one("#vpn-table").row_count, 1)
+                    self.assertTrue(os.path.isfile(os.path.join(self.pdir, "healthy_configs.txt")))
+
+        asyncio.run(_run())
+
+    def test_scan_connect_after_caps_to_top_5_and_connects(self):
+        st = _fake_status(proxy_on=True, vpn_on=False)
+        doc = {"ok": True, "conflict": False, "saved_count": 0, "unique_emails": []}
+        fake_results = []
+        for idx in range(7):
+            r = agy_panel.agy_checker.ConfigResult(
+                index=idx + 1,
+                name=f"Node-{idx + 1}",
+                protocol="vless",
+                link=f"vless://11111111-1111-1111-1111-11111111111{idx}@1.2.3.{idx + 1}:443#Node-{idx + 1}",
+                status="ok",
+                ms=50 + idx * 10,
+                ip=f"1.2.3.{idx + 1}",
+                country_code="DE",
+                antigravity="ok",
+                gemini="ok",
+            )
+            r.speed_kbps = 10000.0 - idx * 500
+            fake_results.append(r)
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed"), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None), \
+                 mock.patch.object(agy_panel.agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+                 mock.patch.object(agy_panel.agy_checker, "scan_configs", return_value=fake_results), \
+                 mock.patch.object(agy_vpn, "apply_speed_test_to_results", return_value=fake_results), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.1", "country_code": "DE"}, "google_ms": 50}), \
+                 mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "Connected #1", {})) as m_act:
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    app._scan_and_optionally_connect(
+                        raw_text="\n".join(r.link for r in fake_results),
+                        connect_after=True,
+                        label="test-top5",
+                    )
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    m_act.assert_called_once()
+                    ranked_arg = m_act.call_args[0][0]
+                    self.assertEqual(len(ranked_arg), 5)
+                    self.assertEqual(ranked_arg[0]["name"], "Node-1")
+
+        asyncio.run(_run())
+
+    def test_free_top5_uses_fast_mode_and_browser_error_falls_back(self):
+        st = _fake_status(proxy_on=True, vpn_on=False)
+        doc = {"ok": True, "conflict": False, "saved_count": 0, "unique_emails": []}
+        fake_res = agy_panel.agy_checker.ConfigResult(
+            index=1,
+            name="DE-Fast",
+            protocol="vless",
+            link="vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#DE-Fast",
+            status="ok",
+            ms=60,
+            ip="1.2.3.4",
+            country_code="DE",
+            antigravity="ok",
+            gemini="ok",
+        )
+        fake_res.speed_kbps = 8000.0
+
+        def _fake_scan(*args, **kwargs):
+            if kwargs.get("mode") == "browser":
+                raise agy_panel.agy_browser_region.BrowserRegionError(
+                    "Saved Google browser session expired. Run 'browser-login' to sign in again."
+                )
+            return [fake_res]
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed"), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None), \
+                 mock.patch.object(agy_panel.agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+                 mock.patch.object(agy_panel.agy_browser_region, "has_browser_session", return_value=True), \
+                 mock.patch.object(agy_panel.agy_checker, "scan_configs", side_effect=_fake_scan) as m_scan, \
+                 mock.patch.object(agy_vpn, "apply_speed_test_to_results", return_value=[fake_res]), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}, "google_ms": 60}), \
+                 mock.patch.object(agy_vpn, "activate_vpn_pool", return_value=(True, "Connected", {})):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+
+                    # 1. connect_after=True (Free Top 5) directly uses fast mode even when browser session exists
+                    app._scan_and_optionally_connect(raw_text=fake_res.link, connect_after=True, label="free")
+                    await app.workers.wait_for_complete()
+                    self.assertEqual(m_scan.call_args.kwargs["mode"], "fast")
+
+                    # 2. connect_after=False falls back from expired browser session to fast mode cleanly
+                    m_scan.reset_mock()
+                    app._scan_and_optionally_connect(raw_text=fake_res.link, connect_after=False, label="manual")
+                    await app.workers.wait_for_complete()
+                    modes_called = [c.kwargs["mode"] for c in m_scan.call_args_list]
+                    self.assertEqual(modes_called, ["browser", "fast"])
+                    self.assertEqual(len(app.last_scan_results), 1)
+
+        asyncio.run(_run())
+
+
+if __name__ == "__main__":
+    unittest.main()
