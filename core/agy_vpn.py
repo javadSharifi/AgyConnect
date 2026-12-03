@@ -29,9 +29,55 @@ DEFAULT_TOP_SPEED_COUNT = 5
 DEFAULT_MAX_POOL = 15
 WATCHDOG_INTERVAL_SEC = 25.0
 FAILURE_COOLDOWN_SEC = 45.0
+DEGRADED_RETRY_SEC = 30.0
+
+MAINTENANCE_ENV = "AGY_VPN_MAINTENANCE"
+MAINTENANCE_LABEL = "Under Maintenance"
+MAINTENANCE_MESSAGE_EN = (
+    "Built-in VPN is temporarily disabled (Under Maintenance). "
+    "Config scanning and testing remain active."
+)
 
 _BOOT_EPOCH_CACHE = None
 _POOL_MUTEX = threading.RLock()
+
+
+def maintenance_mode():
+    """Return True while the Built-in VPN is disabled for repairs.
+
+    Maintenance is OFF by default. Set ``AGY_VPN_MAINTENANCE=1`` to disable
+    the Built-in VPN for maintenance.
+    """
+    raw = (os.environ.get(MAINTENANCE_ENV) or "0").strip().lower()
+    return raw not in ("0", "false", "off", "no", "disabled")
+
+
+def maintenance_notice():
+    """Short maintenance notice for logs and UI."""
+    return f"{MAINTENANCE_LABEL} — {MAINTENANCE_MESSAGE_EN}"
+
+
+def disable_for_maintenance(pdir=None):
+    """Force Built-in VPN off while keeping configs/scanner data intact."""
+    pdir = _proxy_dir(pdir)
+    state = load_vpn_state(pdir)
+    was_enabled = bool(state.get("enabled"))
+    state["enabled"] = False
+    state["last_switch_reason"] = "maintenance"
+    save_vpn_state(state, pdir=pdir)
+    save_vpn_runtime(default_vpn_runtime(), pdir=pdir)
+    if was_enabled:
+        agy_checker.log_kit_event(
+            "INFO",
+            "vpn:maintenance",
+            "Built-in VPN was disabled because it is under maintenance.",
+            pdir=pdir,
+        )
+    return was_enabled
+
+
+def _maintenance_result(pdir):
+    return False, MAINTENANCE_MESSAGE_EN, load_vpn_runtime(pdir)
 
 
 def get_boot_epoch():
@@ -108,7 +154,6 @@ def disable_if_previous_boot(pdir=None):
         "INFO",
         "vpn:reboot-reset",
         "Built-in VPN was disabled automatically after system restart.",
-        fa_msg="VPN داخلی پس از ری‌استارت سیستم به‌صورت خودکار قطع شد تا از سرورهای قدیمی/فیلترشده استفاده نشود.",
         pdir=pdir,
     )
     return True
@@ -251,6 +296,8 @@ def _is_tcp_reachable(url, timeout=0.6):
 
 def get_active_proxy_url(pdir=None):
     """Return active Built-in VPN upstream proxy URL if enabled and reachable, else None."""
+    if maintenance_mode():
+        return None
     state = load_vpn_state(pdir)
     if not state.get("enabled"):
         return None
@@ -345,6 +392,50 @@ def _free_loopback_port():
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def detect_tun_interface_ip():
+    """Return local outbound IP if it matches a known virtual TUN subnet, else ''."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.settimeout(0.2)
+            s.connect(("1.1.1.1", 53))
+            local_ip = s.getsockname()[0]
+    except OSError:
+        return ""
+    if local_ip.startswith(("172.19.0.", "198.18.", "198.19.")):
+        return local_ip
+    return ""
+
+
+def cleanup_orphan_vpn_configs(pdir=None):
+    """Remove leftover `agy_vpn_*.json` temp files in `pdir` when no managed xray is alive."""
+    pdir = _proxy_dir(pdir)
+    if not os.path.isdir(pdir):
+        return 0
+    pid_file = os.path.join(pdir, "vpn_xray.pid")
+    if os.path.isfile(pid_file):
+        try:
+            with open(pid_file, encoding="utf-8") as pf:
+                raw = pf.read().strip()
+            if raw.isdigit():
+                import agy_launcher
+                if agy_launcher._pid_alive(int(raw)):
+                    return 0
+        except Exception:
+            pass
+    removed = 0
+    try:
+        for name in os.listdir(pdir):
+            if name.startswith("agy_vpn_") and name.endswith(".json"):
+                try:
+                    os.remove(os.path.join(pdir, name))
+                    removed += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return removed
 
 
 class ManagedTunnel:
@@ -906,6 +997,7 @@ class VpnSupervisor:
         self._blocked_hits = 0
         self._probe_requested = False
         self._last_probe_at = 0.0
+        self._degraded_retry_at = 0.0
         self._cooldown_until = {}  # index -> monotonic timestamp
 
     def _log(self, msg):
@@ -966,6 +1058,8 @@ class VpnSupervisor:
         self._write_runtime()
 
     def _activate_index(self, idx, reason="", verify_probe=False):
+        if maintenance_mode():
+            return False, MAINTENANCE_MESSAGE_EN
         servers = self._state.get("servers") or []
         if not (0 <= idx < len(servers)):
             return False, "invalid server index"
@@ -1018,6 +1112,7 @@ class VpnSupervisor:
 
         self._consec_failures = 0
         self._blocked_hits = 0
+        self._degraded_retry_at = 0.0
         self._last_probe_at = time.monotonic()
         self._runtime.update({
             "enabled": True,
@@ -1065,18 +1160,32 @@ class VpnSupervisor:
             last_err = err
             self._log(f"server #{idx + 1} failed ({err}); trying next backup...")
 
-        self._clear_active_tunnel(status="degraded", error=last_err or "all servers unavailable")
+        err_msg = last_err or "all servers unavailable"
+        tun_ip = detect_tun_interface_ip()
+        if tun_ip:
+            err_msg = (
+                f"{err_msg} (external TUN VPN {tun_ip} active — disable external TUN "
+                f"or keep Built-in VPN OFF to avoid double-tunneling)"
+            )
+        self._degraded_retry_at = time.monotonic() + DEGRADED_RETRY_SEC
+        self._clear_active_tunnel(status="degraded", error=err_msg)
         agy_checker.log_kit_event(
             "WARN",
             "vpn:all-failed",
-            f"All {len(servers)} Built-in VPN servers failed: {last_err}",
-            fa_msg="تمام سرورهای VPN داخلی قطع یا مسدود شدند؛ اسکن مجدد پیشنهاد می‌شود.",
+            f"All {len(servers)} Built-in VPN servers failed: {err_msg}",
             pdir=self.pdir,
         )
         return False
 
     def _apply_loaded_state(self, initial_wait=None):
         with self._lock:
+            if maintenance_mode():
+                disable_for_maintenance(self.pdir)
+                self._state = load_vpn_state(self.pdir)
+                self._state_mtime = self._read_state_mtime()
+                self._clear_active_tunnel(status="maintenance", error=MAINTENANCE_MESSAGE_EN)
+                self._log(MAINTENANCE_MESSAGE_EN)
+                return
             disable_if_previous_boot(self.pdir)
             self._state = load_vpn_state(self.pdir)
             self._state_mtime = self._read_state_mtime()
@@ -1093,13 +1202,18 @@ class VpnSupervisor:
                 deadline=deadline,
             )
             if not ok and deadline is not None and time.monotonic() >= deadline:
+                self._degraded_retry_at = 0.0
                 self._probe_requested = True
                 self._wake_ev.set()
 
     def start(self, initial_wait=3.0):
         with self._lock:
             self._stop_ev.clear()
+            cleanup_orphan_vpn_configs(self.pdir)
             self._apply_loaded_state(initial_wait=initial_wait)
+            if maintenance_mode():
+                self._stop_ev.set()
+                return
             if self._thread is None or not self._thread.is_alive():
                 self._thread = threading.Thread(
                     target=self._monitor_loop, name="agy-vpn-supervisor", daemon=True
@@ -1118,6 +1232,7 @@ class VpnSupervisor:
     def reload(self):
         with self._lock:
             self._cooldown_until.clear()
+            self._degraded_retry_at = 0.0
             self._apply_loaded_state(initial_wait=None)
             return self.status()
 
@@ -1127,6 +1242,9 @@ class VpnSupervisor:
             rt["ok"] = True
             rt["supported"] = True
             rt["proxy_port"] = self.listen_port
+            rt["maintenance"] = maintenance_mode()
+            rt["maintenance_label"] = MAINTENANCE_LABEL if rt["maintenance"] else ""
+            rt["tun_conflict"] = detect_tun_interface_ip()
             return rt
 
     def note_success(self):
@@ -1169,7 +1287,6 @@ class VpnSupervisor:
                 "WARN",
                 "vpn:failover",
                 f"Switching Built-in VPN away from server #{cur + 1}: {reason}",
-                fa_msg=f"سرور فعلی VPN دچار اختلال شد ({reason})؛ در حال انتقال به سرور جایگزین.",
                 pdir=self.pdir,
             )
             return self._activate_with_fallback(
@@ -1204,7 +1321,9 @@ class VpnSupervisor:
 
                 tun = self._tunnel
                 if tun is None or not tun.is_alive():
-                    self._failover("tunnel process exited")
+                    if self._runtime.get("status") == "degraded" and time.monotonic() < self._degraded_retry_at:
+                        continue
+                    self._failover("tunnel process exited" if tun is not None else "retrying degraded pool")
                     continue
 
                 now = time.monotonic()
@@ -1279,9 +1398,13 @@ def sync_proxy_daemon(preferred_port=8899, pdir=None, timeout=6.0):
     port = agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=is_default)
     if port is not None:
         res = send_proxy_control(port, "/_agy_vpn_reload", timeout=timeout)
-        if isinstance(res, dict) and res.get("supported"):
+        if (
+            isinstance(res, dict)
+            and res.get("supported")
+            and bool(res.get("maintenance")) == maintenance_mode()
+        ):
             return True, f"Built-in VPN synced on 127.0.0.1:{port}.", res
-        # Older proxy instance without /_agy_vpn_reload -> restart cleanly
+        # Older or stale proxy instance -> restart cleanly
         pid_file = os.path.join(pdir, "proxy.pid")
         if os.path.isfile(pid_file):
             try:
@@ -1320,6 +1443,8 @@ def activate_vpn_pool(
 ):
     """Persist ranked servers into `vpn_state.json` and activate Built-in VPN on Antigravity's proxy port."""
     pdir = _proxy_dir(pdir)
+    if maintenance_mode():
+        return _maintenance_result(pdir)
     if not servers:
         return False, "No healthy servers to activate.", load_vpn_runtime(pdir)
     idx = max(0, min(int(active_index), len(servers) - 1))
@@ -1349,6 +1474,8 @@ def activate_vpn_pool(
 def switch_vpn_server(index, pdir=None, preferred_port=8899):
     """Switch active server in `vpn_state.json` to `index` and reload proxy."""
     pdir = _proxy_dir(pdir)
+    if maintenance_mode():
+        return _maintenance_result(pdir)
     state = load_vpn_state(pdir)
     servers = state.get("servers") or []
     if not servers:

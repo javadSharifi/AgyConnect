@@ -205,6 +205,74 @@ class TestAccountSwitcherCore(unittest.TestCase):
             '{"email":"one@example.com"}',
         )
 
+    def test_nested_token_json_fingerprint_and_email(self):
+        blob1 = json.dumps({
+            "token": {"access_token": "acc-1", "refresh_token": "ref-nested-1", "expiry": "2026-01-01"},
+            "id_token_email": "Nested.User@Gmail.com",
+        })
+        blob2 = json.dumps({
+            "token": {"access_token": "acc-2", "refresh_token": "ref-nested-1", "expiry": "2026-01-02"},
+            "id_token_email": "Nested.User@Gmail.com",
+        })
+        self.assertTrue(agy_accounts._has_usable_token(blob1))
+        self.assertEqual(agy_accounts.extract_email(blob1), "nested.user@gmail.com")
+        self.assertEqual(agy_accounts.token_fingerprint(blob1), agy_accounts.token_fingerprint(blob2))
+
+    def test_auto_save_active_account_new_sync_collision_and_skip(self):
+        # 1. New account saved automatically even without email (falls back to fingerprint)
+        no_email_blob = json.dumps({"token": {"access_token": "a1", "refresh_token": "ref-no-email"}})
+        kr = FakeKeyring(no_email_blob)
+        res1 = agy_accounts.auto_save_active_account(pdir=self.pdir, keyring=kr)
+        self.assertEqual(res1["action"], "saved")
+        self.assertTrue(res1["profile_name"].startswith("account-"))
+
+        # 2. When DB & app_storage appear later for the same account, auto_save syncs them
+        db_path = os.path.join(self.home, ".config", "Antigravity", "User", "globalStorage", "state.vscdb")
+        os.makedirs(os.path.dirname(db_path), exist_ok=True)
+        con = sqlite3.connect(db_path)
+        con.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)")
+        con.execute("INSERT INTO ItemTable VALUES (?, ?)", ("antigravityAuthStatus", '{"email":"first@gmail.com"}'))
+        con.commit()
+        con.close()
+
+        res2 = agy_accounts.auto_save_active_account(pdir=self.pdir, keyring=kr)
+        self.assertEqual(res2["action"], "synced")
+        self.assertEqual(res2["email"], "first@gmail.com")
+        saved_prof = agy_accounts._load_profile(agy_accounts._profile_path(res1["profile_name"], agy_accounts.accounts_dir(self.pdir)))
+        self.assertEqual(saved_prof["dbs"][db_path]["antigravityAuthStatus"], '{"email":"first@gmail.com"}')
+
+        # 3. Same local-part email under another domain does not overwrite existing profile
+        kr.write(_make_keyring_blob("alice@gmail.com", "ref-alice-1"))
+        res3 = agy_accounts.auto_save_active_account(pdir=self.pdir, keyring=kr)
+        self.assertEqual(res3["action"], "saved")
+        self.assertEqual(res3["profile_name"], "alice")
+
+        kr.write(_make_keyring_blob("alice@company.com", "ref-alice-2"))
+        res4 = agy_accounts.auto_save_active_account(pdir=self.pdir, keyring=kr)
+        self.assertEqual(res4["action"], "saved")
+        self.assertNotEqual(res4["profile_name"], "alice")
+        _, items = agy_accounts.list_accounts(pdir=self.pdir, keyring=kr)
+        emails = {it["email"] for it in items}
+        self.assertIn("alice@gmail.com", emails)
+        self.assertIn("alice@company.com", emails)
+
+        # 4. Active pending add-account rollback skips auto-save
+        pending_path = os.path.join(agy_accounts.accounts_dir(self.pdir), ".pending_add_rollback.json")
+        with open(pending_path, "w", encoding="utf-8") as f:
+            json.dump({"email": "alice@company.com", "started_pid": os.getpid()}, f)
+        kr.write(_make_keyring_blob("temp@example.com", "ref-temp"))
+        res_skip = agy_accounts.auto_save_active_account(pdir=self.pdir, keyring=kr)
+        self.assertEqual(res_skip["action"], "skipped")
+
+        # 5. Stale pending add-account rollback (dead starter PID or expired age) is cleared automatically
+        with open(pending_path, "w", encoding="utf-8") as f:
+            json.dump({"email": "alice@company.com", "started_pid": 999999}, f)
+        with mock.patch.object(agy_launcher, "_pid_alive", return_value=False):
+            res_recover = agy_accounts.auto_save_active_account(pdir=self.pdir, keyring=kr)
+        self.assertEqual(res_recover["action"], "saved")
+        self.assertEqual(res_recover["email"], "temp@example.com")
+        self.assertFalse(os.path.isfile(pending_path))
+
 
 class TestTerminalPanelAndServiceToggle(unittest.TestCase):
     def setUp(self):
@@ -256,7 +324,7 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
         with mock.patch.object(sys, "stdin", FakeStdin(b"\xdb4\n")):
             self.assertEqual(agy_panel._prompt("Select: ", normalize_digits=True), "4")
 
-        with mock.patch.object(sys, "stdin", FakeStdin("۴\n".encode("utf-8"))):
+        with mock.patch.object(sys, "stdin", FakeStdin("\u06f4\n".encode("utf-8"))):
             self.assertEqual(agy_panel._prompt("Select: ", normalize_digits=True), "4")
 
         with mock.patch("builtins.input", side_effect=UnicodeDecodeError("utf-8", b"\xdb", 0, 1, "bad")):
@@ -289,6 +357,15 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
             ok, msg = agy_panel.auto_startup_connect(preferred_port=port, pdir=self.pdir)
             self.assertTrue(ok)
             self.assertIn("Antigravity attached", msg)
+            m_launch.assert_not_called()
+
+        # Not running -> does NOT auto-launch Antigravity
+        with mock.patch.object(agy_launcher, "run_diagnostics", return_value=ok_diag), \
+             mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", port)), \
+             mock.patch.object(agy_launcher, "_list_antigravity_pids", return_value=[]), \
+             mock.patch.object(agy_launcher, "run_one_click", return_value=0) as m_launch:
+            ok, msg = agy_panel.auto_startup_connect(preferred_port=port, pdir=self.pdir)
+            self.assertTrue(ok)
             m_launch.assert_not_called()
 
     def test_auto_save_active_if_needed(self):

@@ -4,7 +4,7 @@
 
 # 🚀 AgyConnect — Documentation (English)
 
-🌐 **Language:** [Root README](../README.md) • [English](README.en.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
+🌐 **Language:** [Root README](../README.md) • [English](README.en.md) • [Русский](README.ru.md)
 
 **1-Click Launcher, Region & Eligibility Fix Proxy, Built-in V2Ray VPN, Clean-IP Checker, and Multi-Account Switcher for Google Antigravity**
 

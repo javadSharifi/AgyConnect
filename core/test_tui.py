@@ -108,7 +108,12 @@ class TestAgyConnectTUI(unittest.TestCase):
         os.makedirs(self.pdir, exist_ok=True)
         self.env_patch = mock.patch.dict(
             os.environ,
-            {"HOME": self.tmp, "AGY_HOME": self.tmp, "AGY_PROXY_DIR": self.pdir},
+            {
+                "HOME": self.tmp,
+                "AGY_HOME": self.tmp,
+                "AGY_PROXY_DIR": self.pdir,
+                "AGY_VPN_MAINTENANCE": "0",
+            },
             clear=False,
         )
         self.env_patch.start()
@@ -141,8 +146,9 @@ class TestAgyConnectTUI(unittest.TestCase):
                     self.assertIn("ONLINE", pill_txt)
                     up_btn = app.query_one("#update-pill")
                     self.assertFalse(up_btn.has_class("hidden"))
+                    was_blink = up_btn.has_class("blink-on")
                     app._tick_update_blink()
-                    self.assertTrue(up_btn.has_class("blink-on"))
+                    self.assertNotEqual(up_btn.has_class("blink-on"), was_blink)
 
                     # Top bar Telegram & GitHub Star buttons open links
                     await pilot.click("#btn-top-tg")
@@ -440,6 +446,232 @@ class TestAgyConnectTUI(unittest.TestCase):
                     self.assertEqual(len(app.last_scan_results), 1)
 
         asyncio.run(_run())
+
+    def test_responsive_no_overflow_and_scroll_hints(self):
+        st = _fake_status(proxy_on=True, vpn_on=True)
+        doc = {"ok": True, "conflict": False, "saved_count": 2, "unique_emails": ["work@example.com"]}
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed"), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value={"update_available": True, "latest": "9.9.9"}):
+                for size in ((80, 24), (120, 40)):
+                    w, h = size
+                    app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                    async with app.run_test(size=size) as pilot:
+                        await app.workers.wait_for_complete()
+                        await pilot.pause(0.15)
+                        for tab in ("tab-dashboard", "tab-vpn", "tab-accounts", "tab-diag"):
+                            app.action_switch_tab(tab)
+                            await pilot.pause(0.1)
+                            for widget in app.screen.query("*"):
+                                r = widget.region
+                                if r.width == 0 and r.height == 0:
+                                    continue
+                                self.assertGreaterEqual(r.x, 0, f"{size} {tab} {widget.id or type(widget).__name__} x<0")
+                                self.assertLessEqual(r.right, w, f"{size} {tab} {widget.id or type(widget).__name__} right>{w}: {r}")
+
+                        app.action_switch_tab("tab-dashboard")
+                        await pilot.pause(0.1)
+                        vs = app._active_scroller()
+                        hint = app.query_one("#scroll-hint-bar")
+                        self.assertGreater(vs.max_scroll_y, 0)
+                        self.assertFalse(hint.has_class("hidden"))
+                        self.assertIn("More content below", str(hint.render()))
+                        await pilot.press("pagedown")
+                        await pilot.pause(0.1)
+                        self.assertGreater(vs.scroll_y, 0)
+
+                        if size == (80, 24):
+                            app.push_screen(agy_tui.ScannerSettingsModal(app.scanner_cfg, self.pdir))
+                            await pilot.pause(0.15)
+                            box = app.screen.query_one(".modal-box")
+                            mhint = app.screen.query_one(".modal-scroll-hint")
+                            cancel_btn = app.screen.query_one("#btn-cancel")
+                            save_btn = app.screen.query_one("#btn-save")
+                            self.assertFalse(mhint.has_class("hidden"))
+                            self.assertIn("More options below", str(mhint.render()))
+                            self.assertLessEqual(cancel_btn.region.bottom, box.region.bottom)
+                            self.assertLessEqual(save_btn.region.bottom, box.region.bottom)
+                            self.assertLessEqual(box.region.bottom, h)
+                            await pilot.press("escape")
+                            await pilot.pause(0.05)
+
+        asyncio.run(_run())
+
+    def test_maintenance_mode_ui_large_paste_and_refresh_health_verdict(self):
+        st = _fake_status(proxy_on=True, vpn_on=False)
+        doc = {"ok": True, "conflict": False, "saved_count": 1, "unique_emails": ["work@example.com"]}
+        cfg_file = os.path.join(self.pdir, "configs.txt")
+        with open(cfg_file, "w", encoding="utf-8") as f:
+            f.write("socks5://127.0.0.1:1080#file-node\n")
+        fake_res = agy_panel.agy_checker.ConfigResult(
+            index=1,
+            name="file-node",
+            protocol="socks5",
+            link="socks5://127.0.0.1:1080#file-node",
+            status="ok",
+            ms=45,
+            ip="1.2.3.4",
+            country_code="DE",
+            antigravity="ok",
+            gemini="ok",
+        )
+        good_ip = {
+            "ok": True,
+            "proxy_used": "direct",
+            "geo": {"ip": "9.8.7.6", "country_code": "NL"},
+            "google_ms": 55,
+            "warnings": [],
+        }
+        bad_ip = {
+            "ok": False,
+            "proxy_used": "direct",
+            "geo": {"ip": "5.5.5.5", "country_code": "IR"},
+            "antigravity_status": "blocked",
+            "antigravity_error": "cloudcode-pa: HTTP 403",
+            "warnings": ["Restricted country"],
+        }
+
+        async def _run():
+            with mock.patch.dict(os.environ, {"AGY_VPN_MAINTENANCE": "1"}), \
+                 mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed"), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None), \
+                 mock.patch.object(agy_panel.agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+                 mock.patch.object(agy_panel.agy_checker, "scan_configs", return_value=[fake_res]) as m_scan, \
+                 mock.patch.object(agy_vpn, "apply_speed_test_to_results", return_value=[fake_res]), \
+                 mock.patch.object(agy_panel, "check_ip_deep", side_effect=[bad_ip, good_ip]) as m_ip:
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.15)
+
+                    # Maintenance mode disables VPN buttons & shows English maintenance banner
+                    self.assertFalse(app.query_one("#dash-maint-banner").has_class("hidden"))
+                    self.assertTrue(app.query_one("#btn-dash-vpn-power", agy_tui.Button).disabled)
+                    self.assertIn("Under Maintenance", str(app.query_one("#dash-maint-banner").render()))
+
+                    # Refresh 1 -> NOT GOOD verdict
+                    app.action_refresh_all()
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.15)
+                    self.assertEqual(app.health_verdict["state"], "err")
+                    self.assertIn("NOT GOOD", app.health_verdict["text"])
+                    self.assertIn("NEEDS VPN", str(app.query_one("#status-pill").render()))
+
+                    # Refresh 2 (e.g. after user switched external VPN) -> GOOD verdict
+                    app.action_refresh_all()
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.15)
+                    self.assertEqual(m_ip.call_count, 2)
+                    self.assertEqual(app.health_verdict["state"], "ok")
+                    self.assertIn("GOOD", app.health_verdict["text"])
+                    self.assertIn("VPN GOOD", str(app.query_one("#status-pill").render()))
+
+                    # Tab 2 shows Under Maintenance & dedicated Test configs.txt button
+                    app.action_switch_tab("tab-vpn")
+                    await pilot.pause(0.1)
+                    self.assertTrue(app.query_one("#btn-vpn-toggle", agy_tui.Button).disabled)
+                    await pilot.click("#btn-scan-file")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.15)
+                    m_scan.assert_called_once()
+                    self.assertEqual(app.vpn_table_mode, "scan")
+                    self.assertEqual(app.query_one("#vpn-table").row_count, 1)
+
+                    # Large paste in SafePasteArea is buffered without hanging/crashing
+                    from textual import events
+                    app._open_paste_modal()
+                    await pilot.pause(0.1)
+                    self.assertIsInstance(app.screen, agy_tui.PasteConfigsModal)
+                    area = app.screen.query_one("#paste-area", agy_tui.SafePasteArea)
+                    huge_list = ("vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#node\n") * 400
+                    await area._on_paste(events.Paste(huge_list))
+                    self.assertEqual(area.get_full_text(), huge_list)
+                    self.assertLess(len(area.text), len(huge_list))
+                    await pilot.press("escape")
+                    await pilot.pause(0.05)
+
+        asyncio.run(_run())
+
+    def test_tui_poll_account_autosave_updates_views_and_notifies(self):
+        st_before = _fake_status(proxy_on=True, vpn_on=False, accounts=[
+            {"name": "work", "email": "work@example.com", "fingerprint_short": "abc123def456", "active": True},
+        ])
+        st_after = _fake_status(proxy_on=True, vpn_on=False, accounts=[
+            {"name": "work", "email": "work@example.com", "fingerprint_short": "abc123def456", "active": False},
+            {"name": "newuser", "email": "newuser@example.com", "fingerprint_short": "111222333444", "active": True},
+        ])
+        doc = {"ok": True, "conflict": False, "saved_count": 2, "unique_emails": ["work@example.com", "newuser@example.com"]}
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", side_effect=[st_before, st_after]), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed", side_effect=[None, {"action": "saved", "profile_name": "newuser", "email": "newuser@example.com"}]), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    self.assertEqual(app.query_one("#acc-table").row_count, 1)
+
+                    app._poll_account_autosave()
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    self.assertEqual(app.query_one("#acc-table").row_count, 2)
+                    self.assertIn("2", str(app.query_one("#nav-accounts").label))
+
+        asyncio.run(_run())
+
+    def test_launch_antigravity_button_triggers_launcher(self):
+        st_stopped = _fake_status(proxy_on=True, vpn_on=False)
+        st_stopped["app_running"] = False
+        st_stopped["app_attached"] = False
+        st_running = _fake_status(proxy_on=True, vpn_on=False)
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", side_effect=[st_stopped, st_running]), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed", return_value=None), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value={"ok": True, "conflict": False}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None), \
+                 mock.patch.object(
+                     agy_panel,
+                     "launch_antigravity_with_proxy",
+                     return_value=(True, "Antigravity launched with proxy (127.0.0.1:8899)."),
+                 ) as m_launch:
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    lbtn = app.query_one("#btn-dash-launch", agy_tui.Button)
+                    self.assertIn("Launch Antigravity", str(lbtn.label))
+
+                    await pilot.click("#btn-dash-launch")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    m_launch.assert_called_once_with(8899, pdir=self.pdir)
+                    self.assertIn("Relaunch Antigravity", str(lbtn.label))
+
+        asyncio.run(_run())
+
+    def test_launch_antigravity_with_proxy_helper(self):
+        with mock.patch.object(agy_panel.agy_launcher, "find_antigravity_app", return_value=None):
+            ok, msg = agy_panel.launch_antigravity_with_proxy(8899, pdir=self.pdir)
+            self.assertFalse(ok)
+            self.assertIn("not found", msg.lower())
+
+        with mock.patch.object(agy_panel.agy_launcher, "find_antigravity_app", return_value="/fake/Antigravity"), \
+             mock.patch.object(agy_panel.agy_launcher, "_list_antigravity_pids", return_value=[]), \
+             mock.patch.object(agy_panel.agy_launcher, "run_diagnostics", return_value=[]), \
+             mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", 8899)), \
+             mock.patch.object(agy_panel.agy_launcher, "run_one_click", return_value=0) as m_one:
+            ok, msg = agy_panel.launch_antigravity_with_proxy(8899, pdir=self.pdir)
+            self.assertTrue(ok)
+            self.assertIn("launched", msg.lower())
+            m_one.assert_called_once()
 
 
 if __name__ == "__main__":

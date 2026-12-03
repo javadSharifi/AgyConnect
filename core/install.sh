@@ -28,22 +28,11 @@ done
 log_line() {
   local level="$1"
   local en_msg="$2"
-  local fa_msg="${3:-}"
   local stamp
   stamp="$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || echo 'now')"
-  {
-    printf '[%s] [%s] [install.sh] %s\n' "$stamp" "$level" "$en_msg"
-    if [ -n "$fa_msg" ]; then
-      printf '  [FA] %s\n' "$fa_msg"
-    fi
-  } >> "$KIT_LOG" 2>/dev/null || true
+  printf '[%s] [%s] [install.sh] %s\n' "$stamp" "$level" "$en_msg" >> "$KIT_LOG" 2>/dev/null || true
   if [ "$PROXY_LOG" != "$KIT_LOG" ]; then
-    {
-      printf '[%s] [%s] [install.sh] %s\n' "$stamp" "$level" "$en_msg"
-      if [ -n "$fa_msg" ]; then
-        printf '  [FA] %s\n' "$fa_msg"
-      fi
-    } >> "$PROXY_LOG" 2>/dev/null || true
+    printf '[%s] [%s] [install.sh] %s\n' "$stamp" "$level" "$en_msg" >> "$PROXY_LOG" 2>/dev/null || true
   fi
 }
 
@@ -62,7 +51,7 @@ run_logged() {
       err_txt="$(tail -n 15 "$tmp_err" | tr '\r' ' ')"
     fi
     rm -f "$tmp_err"
-    log_line "ERROR" "$desc failed (exit $rc): $err_txt" "دستور ($desc) با خطا متوقف شد."
+    log_line "ERROR" "$desc failed (exit $rc): $err_txt"
     return "$rc"
   fi
 }
@@ -70,18 +59,11 @@ run_logged() {
 show_error() {
   local title="$1"
   local en_msg="$2"
-  local fa_msg="${3:-}"
-  log_line "ERROR" "$title: $en_msg" "$fa_msg"
+  log_line "ERROR" "$title: $en_msg"
   printf '\n[ERROR] %s\n%s\n' "$title" "$en_msg" >&2
-  if [ -n "$fa_msg" ]; then
-    printf '\n[خطا] %s\n' "$fa_msg" >&2
-  fi
-  printf '\nLog file / فایل لاگ: %s\n\n' "$KIT_LOG" >&2
+  printf '\nLog file: %s\n\n' "$KIT_LOG" >&2
 
-  local alert_body="$en_msg"
-  if [ -n "$fa_msg" ]; then
-    alert_body="$en_msg\n\n$fa_msg\n\nLog: $KIT_LOG"
-  fi
+  local alert_body="$en_msg\n\nLog: $KIT_LOG"
   if [ "$(uname -s)" = "Darwin" ] && command -v osascript >/dev/null 2>&1; then
     osascript -e "display alert \"$title\" message \"$alert_body\" as critical" >/dev/null 2>&1 || true
   elif command -v zenity >/dev/null 2>&1; then
@@ -131,7 +113,7 @@ install_linux_pkg() {
   elif command -v apk >/dev/null 2>&1; then
     run_logged "apk add ${pkgs[*]}" run_priv apk add --no-cache "${pkgs[@]}"
   else
-    log_line "ERROR" "No supported Linux package manager found (apt/dnf/yum/pacman/zypper/apk)." "مدیریت بسته لینوکس پشتیبانی‌شده پیدا نشد."
+    log_line "ERROR" "No supported Linux package manager found (apt/dnf/yum/pacman/zypper/apk)."
     return 1
   fi
 }
@@ -140,7 +122,7 @@ install_python_auto() {
   local os_name
   os_name="$(uname -s)"
   printf '[*] Python 3.8+ not found. Attempting automatic installation...\n'
-  log_line "INFO" "Python 3.8+ missing; starting automatic installation on $os_name." "پایتون نسخه ۳.۸+ پیدا نشد؛ شروع نصب خودکار."
+  log_line "INFO" "Python 3.8+ missing; starting automatic installation on $os_name."
 
   if [ "$os_name" = "Darwin" ]; then
     if command -v brew >/dev/null 2>&1; then
@@ -176,7 +158,7 @@ install_openssl_auto() {
   local os_name
   os_name="$(uname -s)"
   printf '[*] OpenSSL not found. Attempting automatic installation...\n'
-  log_line "INFO" "OpenSSL missing; starting automatic installation on $os_name." "ابزار OpenSSL پیدا نشد؛ شروع نصب خودکار."
+  log_line "INFO" "OpenSSL missing; starting automatic installation on $os_name."
   if [ "$os_name" = "Darwin" ]; then
     if command -v brew >/dev/null 2>&1; then
       run_logged "brew install openssl@3" brew install openssl@3 && return 0
@@ -195,12 +177,10 @@ fi
 if [ -z "$PYTHON_BIN" ]; then
   if [ "$(uname -s)" = "Darwin" ]; then
     show_error "Python 3.8+ is required" \
-      "Automatic Python installation did not complete.\n1. Install Python 3 via Homebrew (brew install python3) or https://www.python.org/downloads/\n2. Run Start-Mac.command again." \
-      "نصب خودکار پایتون ۳.۸+ کامل نشد (اتصال اینترنت، Homebrew یا رمز sudo مک را بررسی کنید). لطفاً پایتون را از python.org یا brew install python3 نصب کرده و دوباره Start-Mac.command را بزنید."
+      "Automatic Python installation did not complete.\n1. Install Python 3 via Homebrew (brew install python3) or https://www.python.org/downloads/\n2. Run Start-Mac.command again."
   else
     show_error "Python 3.8+ is required" \
-      "Automatic Python installation did not complete.\nInstall Python 3 using your package manager (e.g. sudo apt install python3 openssl) and run Start-Linux.sh again." \
-      "نصب خودکار پایتون ۳.۸+ کامل نشد (دسترسی sudo یا اینترنت را بررسی کنید). دستور sudo apt install python3 openssl را اجرا کرده و دوباره Start-Linux.sh را بزنید."
+      "Automatic Python installation did not complete.\nInstall Python 3 using your package manager (e.g. sudo apt install python3 openssl) and run Start-Linux.sh again."
   fi
   exit 1
 fi
@@ -209,16 +189,14 @@ if ! command -v openssl >/dev/null 2>&1; then
   install_openssl_auto || true
   if ! command -v openssl >/dev/null 2>&1; then
     show_error "OpenSSL is required" \
-      "OpenSSL could not be installed automatically. Please install 'openssl' via your package manager and run again." \
-      "ابزار OpenSSL به‌صورت خودکار نصب نشد. لطفاً بسته openssl را دستی نصب کرده و دوباره تلاش کنید."
+      "OpenSSL could not be installed automatically. Please install 'openssl' via your package manager and run again."
     exit 1
   fi
 fi
 
 if [ ! -f "$CORE_DIR/agy_proxy.py" ] || [ ! -f "$CORE_DIR/agy_launcher.py" ]; then
   show_error "Missing kit files" \
-    "agy_proxy.py or agy_launcher.py was not found under $CORE_DIR. Extract the entire AgyConnect folder and try again." \
-    "فایل‌های اصلی برنامه در پوشه $CORE_DIR پیدا نشدند. کل پوشه AgyConnect را کامل استخراج کرده و دوباره امتحان کنید."
+    "agy_proxy.py or agy_launcher.py was not found under $CORE_DIR. Extract the entire AgyConnect folder and try again."
   exit 1
 fi
 
@@ -359,20 +337,6 @@ WATCHPLIST
   launchctl bootout "gui/$(id -u)/com.agy-proxy.watchdog" >/dev/null 2>&1 || true
   launchctl bootstrap "gui/$(id -u)" "$WATCH_PLIST" >/dev/null 2>&1 || true
 
-  if [ -d "$HOME/Desktop" ]; then
-    if [ ! -e "$HOME/Desktop/AgyConnect.app" ] || [ -L "$HOME/Desktop/AgyConnect.app" ]; then
-      ln -sfn "$APP_DEST" "$HOME/Desktop/AgyConnect.app"
-    fi
-    PANEL_CMD="$HOME/Desktop/AgyConnect Control Center.command"
-    cat > "$PANEL_CMD" <<PANELCMD
-#!/usr/bin/env bash
-cd "$ROOT_DIR" 2>/dev/null || cd "$PROXY_DIR"
-exec "$PANEL_PY" "$PROXY_DIR/agy_panel.py"
-PANELCMD
-    chmod +x "$PANEL_CMD"
-    xattr -d com.apple.quarantine "$PANEL_CMD" >/dev/null 2>&1 || true
-  fi
-
 elif [ "$OS_NAME" = "Linux" ]; then
   APPS_DIR="$HOME/.local/share/applications"
   mkdir -p "$APPS_DIR"
@@ -404,15 +368,8 @@ Exec=$PYTHON_BIN $PROXY_DIR/agy_launcher.py --doctor
 DESKTOP
   chmod +x "$DESKTOP_FILE"
 
-  if [ -d "$HOME/Desktop" ]; then
-    cp "$DESKTOP_FILE" "$HOME/Desktop/antigravity-proxy.desktop"
-    chmod +x "$HOME/Desktop/antigravity-proxy.desktop"
-    if command -v gio >/dev/null 2>&1; then
-      gio set "$HOME/Desktop/antigravity-proxy.desktop" metadata::trusted true >/dev/null 2>&1 || true
-    fi
-
-    PANEL_DESKTOP="$APPS_DIR/agyconnect-panel.desktop"
-    cat > "$PANEL_DESKTOP" <<PANELDESKTOP
+  PANEL_DESKTOP="$APPS_DIR/agyconnect-panel.desktop"
+  cat > "$PANEL_DESKTOP" <<PANELDESKTOP
 [Desktop Entry]
 Version=1.0
 Type=Application
@@ -424,13 +381,7 @@ Terminal=true
 Categories=Development;Network;
 StartupNotify=true
 PANELDESKTOP
-    chmod +x "$PANEL_DESKTOP"
-    cp "$PANEL_DESKTOP" "$HOME/Desktop/AgyConnect Control Center.desktop"
-    chmod +x "$HOME/Desktop/AgyConnect Control Center.desktop"
-    if command -v gio >/dev/null 2>&1; then
-      gio set "$HOME/Desktop/AgyConnect Control Center.desktop" metadata::trusted true >/dev/null 2>&1 || true
-    fi
-  fi
+  chmod +x "$PANEL_DESKTOP"
 
   if [ -f "$CORE_DIR/agy-proxy.service" ] && command -v systemctl >/dev/null 2>&1; then
     mkdir -p "$HOME/.config/systemd/user"
@@ -458,8 +409,4 @@ WATCHSVC
     cp "$DESKTOP_FILE" "$APPS_DIR/antigravity.desktop"
     chmod +x "$APPS_DIR/antigravity.desktop"
   fi
-fi
-
-if [ "$NO_LAUNCH" -eq 0 ]; then
-  exec "$PYTHON_BIN" "$PROXY_DIR/agy_launcher.py"
 fi

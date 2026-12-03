@@ -6,7 +6,7 @@ export AGY_KIT_DIR="$(pwd)"
 export PATH="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 
 bash ./core/install.sh --no-launch || {
-  printf '\nSetup failed / نصب با خطا مواجه شد. See agy-kit.log for details.\nPress Enter to close...\n'
+  printf '\nSetup failed. See agy-kit.log for details.\nPress Enter to close...\n'
   read -r _
   exit 1
 }

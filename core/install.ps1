@@ -13,10 +13,9 @@ $ProxyLog = Join-Path $ProxyDir "agy-kit.log"
 $KitLog = Join-Path $RootDir "agy-kit.log"
 
 function Write-KitLog {
-    param([string]$Level, [string]$EnMsg, [string]$FaMsg = "", [string]$Detail = "")
+    param([string]$Level, [string]$EnMsg, [string]$Detail = "")
     $stamp = (Get-Date).ToString("yyyy-MM-dd HH:mm:ss")
     $lines = @("[$stamp] [$Level] [install.ps1] $EnMsg")
-    if ($FaMsg) { $lines += "  [FA] $FaMsg" }
     if ($Detail) { $lines += "  [DETAIL] $Detail" }
     $txt = ($lines -join [Environment]::NewLine) + [Environment]::NewLine
     foreach ($p in @($KitLog, $ProxyLog)) {
@@ -25,13 +24,11 @@ function Write-KitLog {
 }
 
 function Show-ErrorDialog {
-    param([string]$Title, [string]$EnMsg, [string]$FaMsg = "", [string]$Detail = "")
-    Write-KitLog -Level "ERROR" -EnMsg "$Title`: $EnMsg" -FaMsg $FaMsg -Detail $Detail
+    param([string]$Title, [string]$EnMsg, [string]$Detail = "")
+    Write-KitLog -Level "ERROR" -EnMsg "$Title`: $EnMsg" -Detail $Detail
     Write-Host "`n[ERROR] $Title`n$EnMsg" -ForegroundColor Red
-    if ($FaMsg) { Write-Host "[خطا] $FaMsg" -ForegroundColor Yellow }
-    Write-Host "Log file / فایل لاگ: $KitLog`n" -ForegroundColor DarkGray
-    $full = $EnMsg
-    if ($FaMsg) { $full += "`n`n$FaMsg`n`nLog: $KitLog" }
+    Write-Host "Log file: $KitLog`n" -ForegroundColor DarkGray
+    $full = "$EnMsg`n`nLog: $KitLog"
     [System.Windows.Forms.MessageBox]::Show(
         $full,
         $Title,
@@ -46,33 +43,130 @@ function Refresh-EnvPath {
     $env:Path = "$user;$machine"
 }
 
+function Convert-ToCrlf {
+    # Batch files must keep CRLF line endings. A .cmd/.bat with LF-only
+    # endings (e.g. after a ZIP download) is fragile and can make cmd.exe
+    # mis-read commands, so normalize every copied batch file in place.
+    param([string]$Path)
+    try {
+        if (-not (Test-Path -LiteralPath $Path)) { return }
+        $text = [System.IO.File]::ReadAllText($Path)
+        $text = $text -replace "`r`n", "`n" -replace "`r", "`n" -replace "`n", "`r`n"
+        [System.IO.File]::WriteAllText($Path, $text, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {
+        Write-KitLog -Level "WARN" -EnMsg "Could not normalize line endings for $Path" -Detail $_.Exception.Message
+    }
+}
+
+function Write-Utf8NoBom {
+    param([string]$Path, [string]$Text)
+    try {
+        [System.IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding($false)))
+    } catch {
+        Write-KitLog -Level "WARN" -EnMsg "Could not write $Path" -Detail $_.Exception.Message
+    }
+}
+
+function Get-CleanPathOutput {
+    # Native tools (winget, py, python) can print banners or progress lines
+    # before the value we asked for. Keep only the last non-empty line.
+    param($Output)
+    $lines = @(
+        @($Output) | ForEach-Object { if ($null -ne $_) { "$($_)".Trim() } } | Where-Object { $_ }
+    )
+    if ($lines.Count -eq 0) { return "" }
+    return [string]$lines[-1]
+}
+
+function Invoke-PythonProbe {
+    param([string]$Exe, [string[]]$ExtraArgs = @())
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $out = & $Exe @ExtraArgs "-c" "import sys; print(sys.executable if sys.version_info >= (3,8) else '')" 2>$null
+        if ($LASTEXITCODE -ne 0) { return "" }
+        return (Get-CleanPathOutput $out)
+    } catch {
+        return ""
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
+function Test-PythonExePath {
+    param($Path, [switch]$AllowStore)
+    if (-not $Path) { return $false }
+    if ($Path -isnot [string]) { return $false }
+    $Path = $Path.Trim()
+    if (-not $Path) { return $false }
+    # Microsoft Store stub / app-execution alias: not a real Python install.
+    if (-not $AllowStore -and ($Path -like "*\WindowsApps\*")) { return $false }
+    # Must be an absolute path (a bare "python.exe" has no parent folder).
+    if (-not (Split-Path -Parent $Path)) { return $false }
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try {
+        if ((Get-Item -LiteralPath $Path).Length -le 0) { return $false }
+    } catch {
+        return $false
+    }
+    return $true
+}
+
+function Resolve-PythonExe {
+    # A PowerShell function leaks any native-command stdout into its return
+    # value. That turned $PythonExe into an array of winget log lines and
+    # crashed on: Split-Path -Parent -> "" -> Join-Path -> empty string.
+    # This picks the first array element that is a real, absolute python.exe.
+    param($Value, [switch]$AllowStore)
+    foreach ($candidate in @($Value)) {
+        if ($candidate -isnot [string]) { continue }
+        $candidate = $candidate.Trim()
+        if (-not $candidate) { continue }
+        if ($candidate -notmatch '(?i)python[0-9.]*\.exe$') { continue }
+        if (Test-PythonExePath $candidate -AllowStore:$AllowStore) { return $candidate }
+    }
+    return $null
+}
+
 function Find-RealPython {
+    param([switch]$AllowStore)
     if (Get-Command py -ErrorAction SilentlyContinue) {
-        try {
-            $p = & py -3 -c "import sys; print(sys.executable if sys.version_info >= (3,8) else '')" 2>$null
-            if ($p -and (Test-Path $p.Trim())) { return $p.Trim() }
-        } catch {}
+        $p = Invoke-PythonProbe -Exe "py" -ExtraArgs @("-3")
+        if (Test-PythonExePath $p -AllowStore:$AllowStore) { return $p }
     }
     foreach ($cmdName in @("python3", "python")) {
         $cmds = Get-Command $cmdName -All -ErrorAction SilentlyContinue
         foreach ($c in $cmds) {
-            if ($c.Source -and ($c.Source -notlike "*\WindowsApps\*")) {
-                try {
-                    $p = & $c.Source -c "import sys; print(sys.executable if sys.version_info >= (3,8) else '')" 2>$null
-                    if ($p -and (Test-Path $p.Trim())) { return $p.Trim() }
-                } catch {}
+            if ($c.Source -and ($AllowStore -or ($c.Source -notlike "*\WindowsApps\*"))) {
+                $p = Invoke-PythonProbe -Exe $c.Source
+                if (Test-PythonExePath $p -AllowStore:$AllowStore) { return $p }
             }
         }
     }
-    foreach ($base in @("$env:LOCALAPPDATA\Programs\Python", "$env:ProgramFiles\Python312", "$env:ProgramFiles\Python311")) {
-        if ($base -and (Test-Path $base)) {
-            $exes = Get-ChildItem -Path $base -Filter "python.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 3
-            foreach ($ex in $exes) {
-                try {
-                    $p = & $ex.FullName -c "import sys; print(sys.executable if sys.version_info >= (3,8) else '')" 2>$null
-                    if ($p -and (Test-Path $p.Trim())) { return $p.Trim() }
-                } catch {}
-            }
+    $candDirs = @()
+    $sysDrive = if ($env:SystemDrive) { "$($env:SystemDrive)\" } else { "C:\" }
+    foreach ($parent in @(
+        "$env:LOCALAPPDATA\Programs\Python",
+        "$env:LOCALAPPDATA\Programs",
+        "$env:ProgramFiles",
+        ${env:ProgramFiles(x86)},
+        $sysDrive
+    )) {
+        if ($parent -and (Test-Path -LiteralPath $parent)) {
+            $dirs = Get-ChildItem -Path $parent -Filter "Python3*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+            foreach ($dir in $dirs) { $candDirs += $dir.FullName }
+        }
+    }
+    $pyMgrBase = "$env:LOCALAPPDATA\Python"
+    if (Test-Path -LiteralPath $pyMgrBase) {
+        $dirs = Get-ChildItem -Path $pyMgrBase -Filter "pythoncore-3*" -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+        foreach ($dir in $dirs) { $candDirs += $dir.FullName }
+    }
+    foreach ($dir in ($candDirs | Select-Object -Unique)) {
+        $candExe = Join-Path $dir "python.exe"
+        if (Test-Path -LiteralPath $candExe) {
+            $p = Invoke-PythonProbe -Exe $candExe
+            if (Test-PythonExePath $p -AllowStore:$AllowStore) { return $p }
         }
     }
     return $null
@@ -80,17 +174,32 @@ function Find-RealPython {
 
 $script:LastInstallErr = ""
 
+function Invoke-NativeInstall {
+    param([string]$Exe, [string[]]$Args)
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        & $Exe @Args 2>&1 | Out-Host
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+}
+
 function Install-PythonAuto {
     Write-Host "[*] Python 3.8+ not found. Attempting automatic installation..." -ForegroundColor Yellow
-    Write-KitLog -Level "INFO" -EnMsg "Python 3.8+ missing; starting automatic installation." -FaMsg "پایتون نسخه ۳.۸+ پیدا نشد؛ شروع نصب خودکار."
+    Write-KitLog -Level "INFO" -EnMsg "Python 3.8+ missing; starting automatic installation."
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host "[*] Installing Python 3.12 via winget..." -ForegroundColor Cyan
         try {
-            & winget install -e --id Python.Python.3.12 --accept-package-agreements --accept-source-agreements
+            $rc = Invoke-NativeInstall -Exe "winget" -Args @(
+                "install", "-e", "--id", "Python.Python.3.12",
+                "--accept-package-agreements", "--accept-source-agreements"
+            )
             Refresh-EnvPath
-            $p = Find-RealPython
+            $p = Resolve-PythonExe (Find-RealPython)
             if ($p) { return $p }
-            $script:LastInstallErr = "winget exited with code $LASTEXITCODE"
+            $script:LastInstallErr = "winget exited with code $rc"
             Write-KitLog -Level "WARN" -EnMsg "winget Python install did not yield python.exe" -Detail $script:LastInstallErr
         } catch {
             $script:LastInstallErr = $_.Exception.Message
@@ -98,18 +207,31 @@ function Install-PythonAuto {
         }
     }
     try {
-        $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "amd64" }
-        $url = "https://www.python.org/ftp/python/3.12.8/python-3.12.8-$arch.exe"
-        $inst = Join-Path $env:TEMP "agy-python-3.12-$arch.exe"
-        Write-Host "[*] Downloading official Python 3.12 installer ($arch)..." -ForegroundColor Cyan
+        $rawArch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+        if ($rawArch -eq "ARM64") {
+            $archSuffix = "-arm64"
+            $archLabel = "arm64"
+        } elseif ([Environment]::Is64BitOperatingSystem -or $rawArch -eq "AMD64") {
+            $archSuffix = "-amd64"
+            $archLabel = "amd64"
+        } else {
+            $archSuffix = ""
+            $archLabel = "win32"
+        }
+        $url = "https://www.python.org/ftp/python/3.12.8/python-3.12.8$archSuffix.exe"
+        $inst = Join-Path $env:TEMP "agy-python-3.12-$archLabel.exe"
+        Write-Host "[*] Downloading official Python 3.12 installer ($archLabel)..." -ForegroundColor Cyan
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Invoke-WebRequest -Uri $url -OutFile $inst -UseBasicParsing
+        Invoke-WebRequest -Uri $url -OutFile $inst -UseBasicParsing -TimeoutSec 120
+        if (-not (Test-Path -LiteralPath $inst) -or ((Get-Item -LiteralPath $inst).Length -lt 1048576)) {
+            throw "Downloaded Python installer is incomplete or empty."
+        }
         Write-Host "[*] Installing Python 3.12 for current user..." -ForegroundColor Cyan
         $proc = Start-Process -FilePath $inst -ArgumentList "/quiet", "InstallAllUsers=0", "PrependPath=1", "Include_test=0" -Wait -PassThru
         Remove-Item -Force -ErrorAction SilentlyContinue $inst
         Refresh-EnvPath
         if ($proc.ExitCode -eq 0) {
-            return (Find-RealPython)
+            return (Resolve-PythonExe (Find-RealPython))
         }
         $script:LastInstallErr = "python.org installer exit code: $($proc.ExitCode)"
         Write-KitLog -Level "ERROR" -EnMsg "python.org installer failed" -Detail $script:LastInstallErr
@@ -123,17 +245,21 @@ function Install-PythonAuto {
 function Find-OpenSSL {
     $cmd = Get-Command openssl -ErrorAction SilentlyContinue
     if ($cmd -and $cmd.Source) { return $cmd.Source }
-    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA)) {
+    $sysDrive = if ($env:SystemDrive) { "$($env:SystemDrive)\" } else { "C:\" }
+    foreach ($root in @($env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, $sysDrive)) {
         if (-not $root) { continue }
         foreach ($rel in @(
             "Git\usr\bin\openssl.exe",
             "Git\mingw64\bin\openssl.exe",
             "OpenSSL-Win64\bin\openssl.exe",
             "OpenSSL-Win32\bin\openssl.exe",
-            "Programs\Git\usr\bin\openssl.exe"
+            "Programs\Git\usr\bin\openssl.exe",
+            "Programs\Git\mingw64\bin\openssl.exe",
+            "Programs\OpenSSL-Win64\bin\openssl.exe",
+            "FireDaemon OpenSSL 3\bin\openssl.exe"
         )) {
             $cand = Join-Path $root $rel
-            if (Test-Path $cand) { return $cand }
+            if (Test-Path -LiteralPath $cand) { return $cand }
         }
     }
     return $null
@@ -141,12 +267,15 @@ function Find-OpenSSL {
 
 function Install-OpenSSLAuto {
     Write-Host "[*] OpenSSL not found. Attempting automatic installation..." -ForegroundColor Yellow
-    Write-KitLog -Level "INFO" -EnMsg "OpenSSL missing; starting automatic installation." -FaMsg "ابزار OpenSSL پیدا نشد؛ شروع نصب خودکار."
+    Write-KitLog -Level "INFO" -EnMsg "OpenSSL missing; starting automatic installation."
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         foreach ($pkg in @("ShiningLight.OpenSSL.Light", "Git.Git")) {
             Write-Host "[*] Installing $pkg via winget..." -ForegroundColor Cyan
             try {
-                & winget install -e --id $pkg --accept-package-agreements --accept-source-agreements
+                Invoke-NativeInstall -Exe "winget" -Args @(
+                    "install", "-e", "--id", $pkg,
+                    "--accept-package-agreements", "--accept-source-agreements"
+                ) | Out-Null
                 Refresh-EnvPath
                 $found = Find-OpenSSL
                 if ($found) { return $found }
@@ -155,38 +284,56 @@ function Install-OpenSSLAuto {
             }
         }
     }
-    Write-KitLog -Level "WARN" -EnMsg "OpenSSL could not be installed automatically." -FaMsg "نصب خودکار OpenSSL کامل نشد."
+    if (Get-Command choco -ErrorAction SilentlyContinue) {
+        Write-Host "[*] Installing OpenSSL via Chocolatey..." -ForegroundColor Cyan
+        try {
+            Invoke-NativeInstall -Exe "choco" -Args @("install", "-y", "openssl.light") | Out-Null
+            Refresh-EnvPath
+            $found = Find-OpenSSL
+            if ($found) { return $found }
+        } catch {
+            Write-KitLog -Level "WARN" -EnMsg "choco OpenSSL install failed" -Detail $_.Exception.Message
+        }
+    }
+    Write-KitLog -Level "WARN" -EnMsg "OpenSSL could not be installed automatically."
     return $null
 }
 
-$PythonExe = Find-RealPython
+$PythonExe = Resolve-PythonExe (Find-RealPython)
 if (-not $PythonExe) {
-    $PythonExe = Install-PythonAuto
+    $PythonExe = Resolve-PythonExe (Install-PythonAuto)
+}
+if (-not $PythonExe) {
+    # Last-resort fallback: accept genuine Microsoft Store Python 3.8+ if present offline
+    $PythonExe = Resolve-PythonExe (Find-RealPython -AllowStore) -AllowStore
 }
 if (-not $PythonExe) {
     Show-ErrorDialog -Title "Python 3.8+ is required" `
         -EnMsg ("Automatic Python installation did not succeed.`n1. Open PowerShell and run: winget install Python.Python.3.12`n   (or download from https://www.python.org/downloads/ and check 'Add Python to PATH')`n2. Double-click Start-Windows.bat again.") `
-        -FaMsg ("نصب خودکار پایتون ۳.۸+ کامل نشد (اتصال اینترنت یا دسترسی winget را بررسی کنید). پایتون را از python.org دانلود و هنگام نصب گزینه Add Python to PATH را تیک بزنید، سپس دوباره Start-Windows.bat را اجرا کنید.") `
         -Detail $script:LastInstallErr
     exit 1
 }
 
 if (-not (Find-OpenSSL)) {
-    Install-OpenSSLAuto | Out-Null
+    $ossInstalled = Install-OpenSSLAuto
+    if (-not $ossInstalled -and -not (Find-OpenSSL)) {
+        Write-Host "[!] Warning: OpenSSL could not be installed automatically." -ForegroundColor Yellow
+        Write-Host "    The proxy requires OpenSSL. Install via: winget install ShiningLight.OpenSSL.Light" -ForegroundColor Yellow
+        Write-Host "    (or install Git for Windows from https://git-scm.com/download/win)" -ForegroundColor Yellow
+    }
 }
 
 $PyDir = Split-Path -Parent $PythonExe
 $PythonwExe = Join-Path $PyDir "pythonw.exe"
-if (-not (Test-Path $PythonwExe)) { $PythonwExe = $PythonExe }
+if (-not (Test-Path -LiteralPath $PythonwExe)) { $PythonwExe = $PythonExe }
 
 $SrcProxy = Join-Path $ScriptDir "agy_proxy.py"
 $SrcLauncher = Join-Path $ScriptDir "agy_launcher.py"
 $SrcAgyCmd = Join-Path $ScriptDir "agy.cmd"
 
-if (-not (Test-Path $SrcProxy) -or -not (Test-Path $SrcLauncher)) {
+if (-not (Test-Path -LiteralPath $SrcProxy) -or -not (Test-Path -LiteralPath $SrcLauncher)) {
     Show-ErrorDialog -Title "Missing kit files" `
         -EnMsg ("agy_proxy.py or agy_launcher.py was not found next to install.ps1. Extract the entire AgyConnect zip folder first, then double-click Start-Windows.bat.") `
-        -FaMsg ("فایل‌های اصلی برنامه در پوشه core پیدا نشدند. کل پوشه AgyConnect را کامل استخراج کرده و دوباره Start-Windows.bat را اجرا کنید.") `
         -Detail "ScriptDir=$ScriptDir"
     exit 1
 }
@@ -196,26 +343,37 @@ Copy-Item -Force $SrcProxy (Join-Path $ProxyDir "agy_proxy.py")
 Copy-Item -Force $SrcLauncher (Join-Path $ProxyDir "agy_launcher.py")
 foreach ($extra in @("agy_accounts.py", "agy_panel.py", "agy_tui.py", "agy_checker.py", "agy_browser_region.py", "agy_version.py", "agy_vpn.py")) {
     $srcExtra = Join-Path $ScriptDir $extra
-    if (Test-Path $srcExtra) {
+    if (Test-Path -LiteralPath $srcExtra) {
         Copy-Item -Force $srcExtra (Join-Path $ProxyDir $extra)
     }
 }
 
 $SrcVendor = Join-Path $ScriptDir "vendor"
 $DstVendor = Join-Path $ProxyDir "vendor"
-if (Test-Path $SrcVendor) {
-    if (Test-Path $DstVendor) {
+if (Test-Path -LiteralPath $SrcVendor) {
+    if (Test-Path -LiteralPath $DstVendor) {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $DstVendor
     }
-    Copy-Item -Recurse -Force $SrcVendor $DstVendor
+    New-Item -ItemType Directory -Force -Path $DstVendor | Out-Null
+    Copy-Item -Path (Join-Path $SrcVendor "*") -Destination $DstVendor -Recurse -Force
 }
 $PanelPyExe = $PythonExe
-if (Test-Path $SrcAgyCmd) {
-    Copy-Item -Force $SrcAgyCmd (Join-Path $ProxyDir "agy.cmd")
+if (Test-Path -LiteralPath $SrcAgyCmd) {
+    $DstAgyCmd = Join-Path $ProxyDir "agy.cmd"
+    Copy-Item -Force $SrcAgyCmd $DstAgyCmd
+    Convert-ToCrlf -Path $DstAgyCmd
 }
-$RootConfigs = Join-Path (Split-Path -Parent $ScriptDir) "configs.txt"
+$RootStarter = Join-Path $RootDir "Start-Windows.bat"
+if (Test-Path -LiteralPath $RootStarter) {
+    Convert-ToCrlf -Path $RootStarter
+}
+
+Write-Utf8NoBom -Path (Join-Path $ProxyDir "python.path") -Text $PythonExe
+Write-Utf8NoBom -Path (Join-Path $ProxyDir "kit_dir.txt") -Text $RootDir
+
+$RootConfigs = Join-Path $RootDir "configs.txt"
 $DstConfigs = Join-Path $ProxyDir "configs.txt"
-if ((Test-Path $RootConfigs) -and -not (Test-Path $DstConfigs)) {
+if ((Test-Path -LiteralPath $RootConfigs) -and -not (Test-Path -LiteralPath $DstConfigs)) {
     Copy-Item $RootConfigs $DstConfigs
 }
 
@@ -226,46 +384,37 @@ foreach ($cand in @(
     (Join-Path $env:LOCALAPPDATA "Antigravity\Antigravity.exe"),
     (Join-Path $env:ProgramFiles "Antigravity\Antigravity.exe")
 )) {
-    if ($cand -and (Test-Path $cand)) {
+    if ($cand -and (Test-Path -LiteralPath $cand)) {
         $IconExe = $cand
         break
     }
 }
 
 $WshShell = New-Object -ComObject WScript.Shell
-$DesktopDir = [Environment]::GetFolderPath("Desktop")
 $StartMenuDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
 $LauncherPath = Join-Path $ProxyDir "agy_launcher.py"
 $PanelPath = Join-Path $ProxyDir "agy_panel.py"
 
 function New-AgyShortcut {
     param([string]$Path, [string]$Args, [string]$Desc, [string]$ExePath = $PythonwExe)
-    $sc = $WshShell.CreateShortcut($Path)
-    $sc.TargetPath = $ExePath
-    $sc.Arguments = $Args
-    $sc.WorkingDirectory = $ProxyDir
-    $sc.Description = $Desc
-    if ($IconExe) { $sc.IconLocation = "$IconExe,0" }
-    $sc.Save()
-}
-
-if (Test-Path $DesktopDir) {
-    New-AgyShortcut -Path (Join-Path $DesktopDir "AgyConnect.lnk") `
-        -Args "`"$LauncherPath`"" `
-        -Desc "Launch Antigravity through AgyConnect (1-click)"
-    if (Test-Path $PanelPath) {
-        New-AgyShortcut -Path (Join-Path $DesktopDir "AgyConnect Control Center.lnk") `
-            -Args "`"$PanelPath`"" `
-            -Desc "Open AgyConnect Terminal Control Center & Account Switcher" `
-            -ExePath $PanelPyExe
+    try {
+        $sc = $WshShell.CreateShortcut($Path)
+        $sc.TargetPath = $ExePath
+        $sc.Arguments = $Args
+        $sc.WorkingDirectory = $ProxyDir
+        $sc.Description = $Desc
+        if ($IconExe) { $sc.IconLocation = "$IconExe,0" }
+        $sc.Save()
+    } catch {
+        Write-KitLog -Level "WARN" -EnMsg "Could not create shortcut $Path" -Detail $_.Exception.Message
     }
 }
 
-if (Test-Path $StartMenuDir) {
+if ($StartMenuDir -and (Test-Path -LiteralPath $StartMenuDir)) {
     New-AgyShortcut -Path (Join-Path $StartMenuDir "AgyConnect.lnk") `
         -Args "`"$LauncherPath`"" `
         -Desc "Launch Antigravity through AgyConnect (1-click)"
-    if (Test-Path $PanelPath) {
+    if (Test-Path -LiteralPath $PanelPath) {
         New-AgyShortcut -Path (Join-Path $StartMenuDir "AgyConnect Control Center.lnk") `
             -Args "`"$PanelPath`"" `
             -Desc "Open AgyConnect Terminal Control Center & Account Switcher" `
@@ -277,7 +426,7 @@ if (Test-Path $StartMenuDir) {
 }
 
 $StartupDir = [Environment]::GetFolderPath("Startup")
-if (Test-Path $StartupDir) {
+if ($StartupDir -and (Test-Path -LiteralPath $StartupDir)) {
     New-AgyShortcut -Path (Join-Path $StartupDir "AgyConnect Auto-Attach.lnk") `
         -Args "`"$LauncherPath`" --watch" `
         -Desc "Background watcher that automatically attaches AgyConnect when Antigravity starts"
@@ -285,9 +434,15 @@ if (Test-Path $StartupDir) {
 
 Write-Host "Installed 1-click shortcuts and background auto-attach watcher." -ForegroundColor Green
 
-# Start background auto-attach watcher now (it also starts agy-proxy)
-Start-Process -FilePath $PythonwExe -ArgumentList "`"$LauncherPath`" --watch" -WorkingDirectory $ProxyDir
-
-if (-not $NoLaunch) {
-    Start-Process -FilePath $PythonwExe -ArgumentList "`"$LauncherPath`"" -WorkingDirectory $ProxyDir
+# Restart stale auto-attach watcher (if running from an older version) and start fresh
+$WatchPidFile = Join-Path $ProxyDir "watch.pid"
+if (Test-Path -LiteralPath $WatchPidFile) {
+    try {
+        $oldWatchPid = (Get-Content -LiteralPath $WatchPidFile -ErrorAction SilentlyContinue | Select-Object -First 1).Trim()
+        if ($oldWatchPid -match '^\d+$') {
+            Stop-Process -Id ([int]$oldWatchPid) -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -Force -ErrorAction SilentlyContinue $WatchPidFile
+    } catch {}
 }
+Start-Process -FilePath $PythonwExe -ArgumentList "`"$LauncherPath`" --watch" -WorkingDirectory $ProxyDir

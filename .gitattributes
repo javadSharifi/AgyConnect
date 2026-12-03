@@ -1,0 +1,30 @@
+# ---------------------------------------------------------------------------
+# Line endings & encodings for AgyConnect
+#
+# Windows batch files MUST use CRLF. A .bat/.cmd that mixes LF-only line
+# endings, "chcp 65001" and non-ASCII bytes makes cmd.exe resume in the
+# middle of commands, producing errors such as:
+#     'et' is not recognized as an internal or external command
+#     'NEQ' is not recognized as an internal or external command
+#     'cho' is not recognized as an internal or external command
+#
+# These attributes force the right endings on `git clone`, `git checkout`
+# and on GitHub's generated ZIP/TARBALL downloads, so every user gets the
+# same, working files. The files are also kept ASCII-only; see
+# core/test_batch_files.py for the automatic regression guard.
+# ---------------------------------------------------------------------------
+
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+*.ps1       text eol=crlf
+
+# Unix-only scripts must keep LF, otherwise bash fails with
+# "/usr/bin/env: 'bash\r': No such file or directory".
+*.sh        text eol=lf
+*.command   text eol=lf
+core/agy    text eol=lf
+
+# Binary assets
+*.jpg       binary
+*.png       binary
+*.ico       binary

@@ -4,7 +4,7 @@
 
 # 🚀 AgyConnect
 
-🌐 **Language:** [English](README.md) • [Docs (EN)](docs/README.en.md) • [فارسی](docs/README.fa.md) • [Русский](docs/README.ru.md)
+🌐 **Language:** [English](README.md) • [Docs (EN)](docs/README.en.md) • [Русский](docs/README.ru.md)
 
 **1-Click Launcher, Region & Eligibility Fix Proxy, Built-in V2Ray VPN, Clean-IP Checker, and Multi-Account Switcher for Google Antigravity**
 
@@ -256,7 +256,6 @@ python3 core/agy_launcher.py --doctor
 │   └── control-center.jpg   # Interactive TUI screenshot
 ├── docs/
 │   ├── README.en.md         # English documentation
-│   ├── README.fa.md         # Persian documentation (مستندات فارسی)
 │   └── README.ru.md         # Russian documentation (Документация)
 └── core/
     ├── agy_panel.py         # Control Center entrypoint, classic UI & CLI

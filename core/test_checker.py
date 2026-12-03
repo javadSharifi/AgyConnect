@@ -25,6 +25,7 @@ if _HERE not in sys.path:
 import agy_browser_region  # noqa: E402
 import agy_checker  # noqa: E402
 import agy_panel  # noqa: E402
+import agy_proxy  # noqa: E402
 
 
 def _free_port():
@@ -167,8 +168,9 @@ class TestFragmenter(unittest.TestCase):
         try:
             key = os.path.join(tmpdir, "srv.key")
             crt = os.path.join(tmpdir, "srv.crt")
+            openssl = agy_proxy._find_openssl() or "openssl"
             subprocess.run(
-                ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                [openssl, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                  "-keyout", key, "-out", crt, "-days", "1", "-subj", "/CN=localhost"],
                 check=True, capture_output=True,
             )
@@ -546,7 +548,7 @@ class TestPanelScannerCLI(unittest.TestCase):
             for tier in ("fast", "secure", "all", "heavy"):
                 self.assertTrue(any(f"{tier}/configs.txt" in u for u in agy_checker.source_urls(tier)))
 
-            # Bilingual error log writes EN + FA + traceback to both AGY_KIT_DIR and AGY_PROXY_DIR
+            # Error log writes English message + traceback to both AGY_KIT_DIR and AGY_PROXY_DIR
             kit_dir = os.path.join(tmpdir, "kit")
             os.makedirs(kit_dir, exist_ok=True)
             with mock.patch.dict(os.environ, {"AGY_KIT_DIR": kit_dir, "AGY_PROXY_DIR": tmpdir}, clear=False):
@@ -556,12 +558,10 @@ class TestPanelScannerCLI(unittest.TestCase):
                     formatted = agy_panel._report_error(
                         "unit-test",
                         "Test failure in English.",
-                        "خطای آزمایشی به فارسی.",
                         exc=exc,
                         pdir=tmpdir,
                     )
                 self.assertIn("Test failure in English.", formatted)
-                self.assertIn("خطای آزمایشی به فارسی.", formatted)
                 kit_log = os.path.join(kit_dir, "agy-kit.log")
                 p_log = os.path.join(tmpdir, "agy-kit.log")
                 self.assertTrue(os.path.isfile(kit_log))
@@ -569,7 +569,6 @@ class TestPanelScannerCLI(unittest.TestCase):
                 with open(kit_log, encoding="utf-8") as f:
                     log_txt = f.read()
                 self.assertIn("[ERROR] [unit-test] Test failure in English.", log_txt)
-                self.assertIn("[FA] خطای آزمایشی به فارسی.", log_txt)
                 self.assertIn("RuntimeError: boom-test-detail", log_txt)
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
@@ -624,6 +623,72 @@ class TestPanelScannerCLI(unittest.TestCase):
             self.assertEqual(calls, [("browser", "all"), ("fast", "antigravity")])
         finally:
             shutil.rmtree(tmpdir, ignore_errors=True)
+
+    def test_detect_external_system_proxy_and_check_ip_deep_route(self):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(4)
+        ext_port = srv.getsockname()[1]
+        tmpdir = tempfile.mkdtemp(prefix="agy_ext_px_")
+        try:
+            with mock.patch("urllib.request.getproxies", return_value={"https": "http://127.0.0.1:8899"}):
+                self.assertIsNone(agy_panel._detect_external_system_proxy(tmpdir))
+
+            ext_url = f"http://127.0.0.1:{ext_port}"
+            with mock.patch("urllib.request.getproxies", return_value={"https": ext_url}):
+                self.assertEqual(agy_panel._detect_external_system_proxy(tmpdir), ext_url)
+
+                with mock.patch.dict(os.environ, {"AGY_VPN_MAINTENANCE": "1", "AGY_UPSTREAM_PROXY": ""}, clear=False), \
+                     mock.patch.object(agy_checker, "probe_reach", return_value=("ok", 45, "")) as m_reach, \
+                     mock.patch.object(agy_checker, "probe_antigravity", return_value=("ok", "")) as m_ag, \
+                     mock.patch.object(agy_checker, "probe_geo", return_value={"geo": {"ip": "203.0.113.5", "country_code": "DE"}, "is_restricted": False}):
+                    rep = agy_panel.check_ip_deep(pdir=tmpdir)
+            self.assertTrue(rep["ok"])
+            self.assertEqual(rep["proxy_used"], f"System Proxy ({ext_url})")
+            m_reach.assert_called_once()
+            self.assertEqual(m_reach.call_args[0][0], ext_url)
+            self.assertEqual(m_ag.call_args[0][0], ext_url)
+        finally:
+            srv.close()
+            shutil.rmtree(tmpdir, ignore_errors=True)
+
+
+class TestDohFallback(unittest.TestCase):
+    def test_create_connection_falls_back_to_doh_on_gaierror(self):
+        import socket
+        import agy_proxy
+
+        fake_sock = mock.MagicMock()
+
+        def fake_create_conn(addr, timeout=10.0):
+            host, port = addr
+            if host == "cloudcode-pa.googleapis.com":
+                raise socket.gaierror(11001, "getaddrinfo failed")
+            if host == "142.250.1.1":
+                return fake_sock
+            raise AssertionError(f"unexpected host: {host}")
+
+        with mock.patch("socket.create_connection", side_effect=fake_create_conn), \
+             mock.patch.object(agy_checker, "_resolve_doh", return_value=["142.250.1.1"]) as m_doh:
+            sock = agy_checker._create_connection_with_doh("cloudcode-pa.googleapis.com", 443, timeout=5.0)
+        self.assertIs(sock, fake_sock)
+        m_doh.assert_called_once()
+
+        self.assertFalse(agy_checker._is_resolvable_domain("127.0.0.1"))
+        self.assertFalse(agy_checker._is_resolvable_domain("localhost"))
+        self.assertTrue(agy_checker._is_resolvable_domain("cloudcode-pa.googleapis.com"))
+
+        with mock.patch("socket.getaddrinfo", side_effect=socket.gaierror(11001, "getaddrinfo failed")), \
+             mock.patch.object(
+                 agy_proxy,
+                 "_resolve_doh_infos",
+                 return_value=[(socket.AF_INET, socket.SOCK_STREAM, 0, "", ("142.250.1.1", 443))],
+             ) as m_p_doh, \
+             mock.patch("socket.socket", return_value=fake_sock):
+            psock = agy_proxy.connect_addrs("cloudcode-pa.googleapis.com", 443, budget=2.0)
+        self.assertIs(psock, fake_sock)
+        fake_sock.connect.assert_called_once_with(("142.250.1.1", 443))
+        m_p_doh.assert_called_once()
 
 
 if __name__ == "__main__":

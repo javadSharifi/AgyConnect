@@ -12,29 +12,45 @@ if not exist "%REAL%" (
     exit /b 1
 )
 
-set "PROXY_SCRIPT=%PROXY_DIR%\agy_proxy.py"
-if not exist "%PROXY_SCRIPT%" set "PROXY_SCRIPT=%~dp0agy_proxy.py"
+set "LAUNCHER_SCRIPT=%PROXY_DIR%\agy_launcher.py"
+if not exist "%LAUNCHER_SCRIPT%" set "LAUNCHER_SCRIPT=%~dp0agy_launcher.py"
+if not exist "%LAUNCHER_SCRIPT%" (
+    echo agy: agy_launcher.py not found in "%PROXY_DIR%" or "%~dp0" >&2
+    exit /b 1
+)
 
-for /f "usebackq delims=" %%P in (`python -c "import os,socket,subprocess,sys,time; host='127.0.0.1'; def_port=int(sys.argv[1]); pdir=sys.argv[2]; script=sys.argv[3]; pf=os.path.join(pdir,'proxy.port'); healthy=lambda p: (lambda s: (s.settimeout(0.8), s.sendall(b'GET /_agy_proxy_health HTTP/1.1\r\nHost: localhost\r\n\r\n'), b'X-Agy-Proxy: 1' in s.recv(1024))[2])(socket.create_connection((host,p),0.8)); check=lambda: next((p for p in ([int(open(pf).read().strip())] if os.path.isfile(pf) and open(pf).read().strip().isdigit() else [])+[def_port] if (lambda x: (healthy(x) if True else False)) (p)), None); port=None;
-try:
-    for p in ([int(open(pf).read().strip())] if os.path.isfile(pf) and open(pf).read().strip().isdigit() else [])+[def_port]:
-        try:
-            if healthy(p): port=p; break
-        except Exception: pass
-    if port is None:
-        os.makedirs(pdir, exist_ok=True)
-        flags = getattr(subprocess,'DETACHED_PROCESS',0)|getattr(subprocess,'CREATE_NEW_PROCESS_GROUP',0)|getattr(subprocess,'CREATE_NO_WINDOW',0)
-        subprocess.Popen([sys.executable, script, '--port', str(def_port)], creationflags=flags, stdin=subprocess.DEVNULL, stdout=open(os.path.join(pdir,'startup.err'),'w'), stderr=subprocess.STDOUT, close_fds=True)
-        dl=time.monotonic()+5.0
-        while time.monotonic()<dl and port is None:
-            for p in ([int(open(pf).read().strip())] if os.path.isfile(pf) and open(pf).read().strip().isdigit() else [])+[def_port]:
-                try:
-                    if healthy(p): port=p; break
-                except Exception: pass
-            if port is None: time.sleep(0.15)
-    if port is not None: print(port)
-except Exception:
-    pass" "%PROXY_PORT%" "%PROXY_DIR%" "%PROXY_SCRIPT%"`) do set "ACTIVE_PORT=%%P"
+set "PYEXE="
+if exist "%PROXY_DIR%\python.path" (
+    set /p PYEXE=<"%PROXY_DIR%\python.path"
+    if defined PYEXE (
+        "!PYEXE!" -c "import sys; raise SystemExit(0 if sys.version_info >= (3,8) else 1)" >nul 2>nul
+        if !ERRORLEVEL! NEQ 0 set "PYEXE="
+    )
+)
+if not defined PYEXE (
+    where py >nul 2>nul
+    if !ERRORLEVEL! EQU 0 (
+        for /f "delims=" %%P in ('py -3 -c "import sys; print(sys.executable if sys.version_info >= (3,8) else '')" 2^>nul') do set "PYEXE=%%P"
+    )
+)
+if not defined PYEXE (
+    for /f "delims=" %%P in ('python -c "import sys; print(sys.executable if sys.version_info >= (3,8) else '')" 2^>nul') do set "PYEXE=%%P"
+)
+if not defined PYEXE (
+    for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*" "%ProgramFiles%\Python3*" "%LOCALAPPDATA%\Python\pythoncore-3*") do (
+        if exist "%%D\python.exe" (
+            "%%D\python.exe" -c "import sys; raise SystemExit(0 if sys.version_info >= (3,8) else 1)" >nul 2>nul
+            if !ERRORLEVEL! EQU 0 set "PYEXE=%%D\python.exe"
+        )
+    )
+)
+if not defined PYEXE (
+    echo agy: Python 3.8+ not found. Re-run Start-Windows.bat. >&2
+    exit /b 1
+)
+
+set "ACTIVE_PORT="
+for /f "usebackq delims=" %%P in (`call "%PYEXE%" "%LAUNCHER_SCRIPT%" --port %PROXY_PORT% --ensure-proxy`) do set "ACTIVE_PORT=%%P"
 
 if "%ACTIVE_PORT%"=="" (
     echo agy: failed to start agy-proxy on 127.0.0.1:%PROXY_PORT% >&2

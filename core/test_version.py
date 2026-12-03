@@ -104,6 +104,49 @@ class TestAgyVersion(unittest.TestCase):
                 self.assertEqual(fh.read(), "# updated panel\n")
             self.assertFalse(os.path.exists(os.path.join(pdir, "update_check.json")))
 
+    def test_default_kit_dir_reads_kit_dir_txt_when_outside_repo(self):
+        with tempfile.TemporaryDirectory() as td:
+            kit_dir = os.path.join(td, "MyKit")
+            pdir = os.path.join(td, "pdir")
+            os.makedirs(os.path.join(kit_dir, "core"), exist_ok=True)
+            os.makedirs(pdir, exist_ok=True)
+            with open(os.path.join(kit_dir, "core", "agy_proxy.py"), "w", encoding="utf-8") as fh:
+                fh.write("# marker\n")
+            with open(os.path.join(pdir, "kit_dir.txt"), "w", encoding="utf-8") as fh:
+                fh.write(kit_dir + "\n")
+
+            fake_script = os.path.join(pdir, "agy_version.py")
+            with mock.patch.object(agy_version, "__file__", fake_script):
+                self.assertEqual(agy_version._default_kit_dir(), kit_dir)
+
+    def test_apply_update_zip_normalizes_windows_script_crlf(self):
+        import io
+        import zipfile
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("AgyConnect-1.0.2/core/agy_version.py", 'VERSION = "1.0.2"\n')
+            zf.writestr("AgyConnect-1.0.2/Start-Windows.bat", "@echo off\necho hi\n")
+            zf.writestr("AgyConnect-1.0.2/core/agy.cmd", "@echo off\necho cmd\n")
+            zf.writestr("AgyConnect-1.0.2/core/install.ps1", "param()\nWrite-Host ok\n")
+        zip_data = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as kit_dir, tempfile.TemporaryDirectory() as pdir:
+            os.makedirs(os.path.join(kit_dir, "core"), exist_ok=True)
+            with mock.patch.object(agy_version, "_download_bytes", return_value=zip_data):
+                res = agy_version.apply_update(
+                    pdir=pdir,
+                    repo="acme/AgyConnect",
+                    kit_dir=kit_dir,
+                    tag="1.0.2",
+                )
+            self.assertTrue(res["ok"])
+            for rel in ("Start-Windows.bat", os.path.join("core", "agy.cmd"), os.path.join("core", "install.ps1")):
+                with open(os.path.join(kit_dir, rel), "rb") as fh:
+                    raw = fh.read()
+                self.assertIn(b"\r\n", raw, rel)
+                self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), rel)
+
 
 if __name__ == "__main__":
     unittest.main()

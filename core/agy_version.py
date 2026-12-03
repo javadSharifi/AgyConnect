@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 
 # Set this to "owner/repo" once published on GitHub (or set AGY_GITHUB_REPO,
 # or clone via git so `origin` remote is detected automatically).
@@ -50,6 +50,17 @@ def _default_kit_dir():
         return env_dir
     here = os.path.dirname(os.path.abspath(__file__))
     parent = os.path.dirname(here)
+    if os.path.isfile(os.path.join(parent, "core", "agy_proxy.py")):
+        return parent
+    kit_file = os.path.join(here, "kit_dir.txt")
+    if os.path.isfile(kit_file):
+        try:
+            with open(kit_file, "r", encoding="utf-8") as fh:
+                saved = fh.read().strip()
+            if saved and os.path.isdir(saved):
+                return saved
+        except OSError:
+            pass
     return parent if os.path.isdir(parent) else here
 
 
@@ -225,6 +236,27 @@ def _read_version_from_file(version_py_path):
     return VERSION
 
 
+def _normalize_batch_crlf(path):
+    """Keep .bat/.cmd files CRLF so cmd.exe parses them correctly.
+
+    A batch file with LF-only line endings is fragile and can make cmd.exe
+    resume in the middle of a command (``'et' is not recognized``,
+    ``'NEQ' is not recognized``, ...). The kit files are ASCII-only, but we
+    normalize the line endings again after every self-update so a package
+    built on Linux/macOS can never break the Windows installer.
+    """
+    try:
+        if not path.lower().endswith((".bat", ".cmd", ".ps1")):
+            return
+        with open(path, "rb") as fh:
+            data = fh.read()
+        data = data.replace(b"\r\n", b"\n").replace(b"\r", b"\n").replace(b"\n", b"\r\n")
+        with open(path, "wb") as fh:
+            fh.write(data)
+    except Exception:
+        pass
+
+
 def _sync_core_to_pdir(kit_core_dir, pdir):
     if not pdir or not os.path.isdir(pdir):
         return
@@ -236,6 +268,7 @@ def _sync_core_to_pdir(kit_core_dir, pdir):
             if name.endswith(".py") or name in ("agy", "agy.cmd"):
                 dst = os.path.join(pdir, name)
                 shutil.copy2(src, dst)
+                _normalize_batch_crlf(dst)
         elif name == "vendor" and os.path.isdir(src):
             dst_vendor = os.path.join(pdir, "vendor")
             if os.path.isdir(dst_vendor):
@@ -325,7 +358,9 @@ def apply_update(pdir=None, repo=None, proxy_url=None, kit_dir=None, tag="", tim
                     src_file = os.path.join(root, fname)
                     dst_file = os.path.join(dst_dir, fname)
                     shutil.copy2(src_file, dst_file)
-                    if os.name != "nt" and (
+                    if fname.lower().endswith((".bat", ".cmd", ".ps1")):
+                        _normalize_batch_crlf(dst_file)
+                    elif os.name != "nt" and (
                         fname.endswith((".sh", ".command"))
                         or (rel == "core" and (fname.endswith(".py") or fname == "agy"))
                     ):

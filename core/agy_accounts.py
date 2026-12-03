@@ -13,6 +13,7 @@ Design invariants (zero ban risk / ToS-safe):
 """
 import base64
 import contextlib
+import ctypes
 import datetime
 import hashlib
 import json
@@ -53,6 +54,7 @@ APP_STORAGE_KEYS = (
 )
 
 LOCK_STALE_SECONDS = 25.0
+PENDING_ADD_STALE_SECONDS = 900.0
 SCHEMA_VERSION = 1
 
 
@@ -183,20 +185,32 @@ def decode_token_payload(raw_text):
         return None
 
 
+def _iter_token_dicts(payload):
+    """Yield top-level payload dict followed by nested token dicts (e.g. `token`)."""
+    if not isinstance(payload, dict):
+        return
+    yield payload
+    for nested_key in ("token", "credentials", "oauth", "auth"):
+        sub = payload.get(nested_key)
+        if isinstance(sub, dict):
+            yield sub
+
+
 def extract_email(raw_text):
     """Extract account email locally from token payload or JWT id_token."""
     payload = decode_token_payload(raw_text)
     if isinstance(payload, dict):
-        for key in ("id_token_email", "email", "user_email", "account_email"):
-            em = normalize_email(payload.get(key))
-            if em:
-                return em
-        for jwt_key in ("id_token", "idToken"):
-            claims = _decode_jwt_payload(payload.get(jwt_key))
-            if claims:
-                em = normalize_email(claims.get("email"))
+        for d in _iter_token_dicts(payload):
+            for key in ("id_token_email", "email", "user_email", "account_email", "username"):
+                em = normalize_email(d.get(key))
                 if em:
                     return em
+            for jwt_key in ("id_token", "idToken"):
+                claims = _decode_jwt_payload(d.get(jwt_key))
+                if claims:
+                    em = normalize_email(claims.get("email"))
+                    if em:
+                        return em
     return ""
 
 
@@ -207,10 +221,14 @@ def token_fingerprint(raw_text):
     payload = decode_token_payload(raw_text)
     secret = ""
     if isinstance(payload, dict):
+        dicts = list(_iter_token_dicts(payload))
         for key in ("refresh_token", "refreshToken", "access_token", "accessToken"):
-            val = payload.get(key)
-            if isinstance(val, str) and val.strip():
-                secret = val.strip()
+            for d in dicts:
+                val = d.get(key)
+                if isinstance(val, str) and val.strip():
+                    secret = val.strip()
+                    break
+            if secret:
                 break
     if not secret:
         secret = raw_text.strip()
@@ -224,10 +242,11 @@ def _has_usable_token(raw_text):
         return False
     payload = decode_token_payload(raw_text)
     if isinstance(payload, dict):
-        for k in ("refresh_token", "refreshToken", "access_token", "accessToken", "id_token", "idToken"):
-            v = payload.get(k)
-            if isinstance(v, str) and v.strip():
-                return True
+        for d in _iter_token_dicts(payload):
+            for k in ("refresh_token", "refreshToken", "access_token", "accessToken", "id_token", "idToken"):
+                v = d.get(k)
+                if isinstance(v, str) and v.strip():
+                    return True
     return len(raw_text.strip()) >= 16
 
 
@@ -235,42 +254,37 @@ def _has_usable_token(raw_text):
 # Cross-platform Keyring Backend
 # ---------------------------------------------------------------------------
 
-_WIN_CRED_PS = r"""
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
+def _win_advapi32():
+    if sys.platform != "win32":
+        return None, None
+    import ctypes.wintypes as wt
 
-public class AgyWinCred {
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    public struct CREDENTIAL {
-        public uint Flags;
-        public uint Type;
-        public string TargetName;
-        public string Comment;
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastWritten;
-        public uint CredentialBlobSize;
-        public IntPtr CredentialBlob;
-        public uint Persist;
-        public uint AttributeCount;
-        public IntPtr Attributes;
-        public string TargetAlias;
-        public string UserName;
-    }
+    class _CREDENTIAL(ctypes.Structure):
+        _fields_ = [
+            ("Flags", wt.DWORD),
+            ("Type", wt.DWORD),
+            ("TargetName", wt.LPWSTR),
+            ("Comment", wt.LPWSTR),
+            ("LastWritten", wt.FILETIME),
+            ("CredentialBlobSize", wt.DWORD),
+            ("CredentialBlob", ctypes.POINTER(ctypes.c_ubyte)),
+            ("Persist", wt.DWORD),
+            ("AttributeCount", wt.DWORD),
+            ("Attributes", ctypes.c_void_p),
+            ("TargetAlias", wt.LPWSTR),
+            ("UserName", wt.LPWSTR),
+        ]
 
-    [DllImport("advapi32.dll", EntryPoint = "CredReadW", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool CredRead(string target, uint type, uint flags, out IntPtr credential);
-
-    [DllImport("advapi32.dll", EntryPoint = "CredWriteW", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool CredWrite(ref CREDENTIAL userCredential, uint flags);
-
-    [DllImport("advapi32.dll", EntryPoint = "CredDeleteW", CharSet = CharSet.Unicode, SetLastError = true)]
-    public static extern bool CredDelete(string target, uint type, uint flags);
-
-    [DllImport("advapi32.dll", SetLastError = true)]
-    public static extern void CredFree(IntPtr cred);
-}
-"@
-"""
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi32.CredReadW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD, ctypes.POINTER(ctypes.POINTER(_CREDENTIAL))]
+    advapi32.CredReadW.restype = wt.BOOL
+    advapi32.CredWriteW.argtypes = [ctypes.POINTER(_CREDENTIAL), wt.DWORD]
+    advapi32.CredWriteW.restype = wt.BOOL
+    advapi32.CredDeleteW.argtypes = [wt.LPCWSTR, wt.DWORD, wt.DWORD]
+    advapi32.CredDeleteW.restype = wt.BOOL
+    advapi32.CredFree.argtypes = [ctypes.c_void_p]
+    advapi32.CredFree.restype = None
+    return advapi32, _CREDENTIAL
 
 
 class KeyringBackend:
@@ -290,7 +304,7 @@ class KeyringBackend:
         if self.platform == "darwin":
             return os.path.isfile("/usr/bin/security") or bool(shutil.which("security"))
         if self.platform == "win32":
-            return bool(shutil.which("powershell") or shutil.which("powershell.exe"))
+            return sys.platform == "win32"
         return bool(shutil.which("secret-tool")) and bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
 
     def read(self):
@@ -309,33 +323,23 @@ class KeyringBackend:
             return val or None
 
         if self.platform == "win32":
-            script = _WIN_CRED_PS + f"""
-$ptr = [IntPtr]::Zero
-if (-not [AgyWinCred]::CredRead("{WIN_KEYRING_TARGET}", 1, 0, [ref]$ptr)) {{ exit 2 }}
-try {{
-    $cred = [Runtime.InteropServices.Marshal]::PtrToStructure($ptr, [type][AgyWinCred+CREDENTIAL])
-    if ($cred.CredentialBlobSize -le 0) {{ exit 2 }}
-    $bytes = New-Object byte[] $cred.CredentialBlobSize
-    [Runtime.InteropServices.Marshal]::Copy($cred.CredentialBlob, $bytes, 0, $cred.CredentialBlobSize)
-    [Console]::Out.Write([Convert]::ToBase64String($bytes))
-}} finally {{
-    [AgyWinCred]::CredFree($ptr)
-}}
-"""
-            res = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "-"],
-                input=script,
-                capture_output=True,
-                text=True,
-                **agy_launcher._subprocess_flags(),
-            )
-            if res.returncode != 0 or not (res.stdout or "").strip():
+            advapi32, cred_cls = _win_advapi32()
+            if advapi32 is None:
+                return None
+            pcred = ctypes.POINTER(cred_cls)()
+            if not advapi32.CredReadW(WIN_KEYRING_TARGET, 1, 0, ctypes.byref(pcred)):
                 return None
             try:
-                raw = base64.b64decode(res.stdout.strip().encode("ascii")).decode("utf-8")
-                return raw.strip() or None
+                cred = pcred.contents
+                if cred.CredentialBlobSize <= 0 or not cred.CredentialBlob:
+                    return None
+                raw_bytes = bytes(cred.CredentialBlob[:cred.CredentialBlobSize])
+                raw = raw_bytes.decode("utf-8", errors="replace").strip()
+                return raw or None
             except Exception:
                 return None
+            finally:
+                advapi32.CredFree(pcred)
 
         # Linux Secret Service
         res = subprocess.run(
@@ -368,37 +372,26 @@ try {{
             return
 
         if self.platform == "win32":
-            b64 = base64.b64encode(secret.encode("utf-8")).decode("ascii")
-            script = _WIN_CRED_PS + f"""
-$bytes = [Convert]::FromBase64String("{b64}")
-$ptr = [Runtime.InteropServices.Marshal]::AllocHGlobal($bytes.Length)
-try {{
-    [Runtime.InteropServices.Marshal]::Copy($bytes, 0, $ptr, $bytes.Length)
-    $cred = New-Object AgyWinCred+CREDENTIAL
-    $cred.Type = 1
-    $cred.TargetName = "{WIN_KEYRING_TARGET}"
-    $cred.UserName = "{KEYRING_ACCOUNT}"
-    $cred.CredentialBlobSize = [uint32]$bytes.Length
-    $cred.CredentialBlob = $ptr
-    $cred.Persist = 2
-    if (-not [AgyWinCred]::CredWrite([ref]$cred, 0)) {{
-        throw "CredWrite failed"
-    }}
-}} finally {{
-    [Runtime.InteropServices.Marshal]::FreeHGlobal($ptr)
-}}
-"""
-            res = subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "-"],
-                input=script,
-                capture_output=True,
-                text=True,
-                **agy_launcher._subprocess_flags(),
-            )
-            if res.returncode != 0:
-                raise AccountSwitcherError(
-                    f"Windows Credential Manager write failed: {(res.stderr or res.stdout or '').strip()}"
-                )
+            advapi32, cred_cls = _win_advapi32()
+            if advapi32 is None:
+                raise AccountSwitcherError("Windows Credential Manager API is unavailable.")
+            blob = secret.encode("utf-8")
+            buf = (ctypes.c_ubyte * len(blob)).from_buffer_copy(blob) if blob else (ctypes.c_ubyte * 1)()
+            cred = cred_cls()
+            cred.Flags = 0
+            cred.Type = 1
+            cred.TargetName = WIN_KEYRING_TARGET
+            cred.Comment = None
+            cred.CredentialBlobSize = len(blob)
+            cred.CredentialBlob = ctypes.cast(buf, ctypes.POINTER(ctypes.c_ubyte))
+            cred.Persist = 2
+            cred.AttributeCount = 0
+            cred.Attributes = None
+            cred.TargetAlias = None
+            cred.UserName = KEYRING_ACCOUNT
+            if not advapi32.CredWriteW(ctypes.byref(cred), 0):
+                err = ctypes.get_last_error()
+                raise AccountSwitcherError(f"Windows Credential Manager write failed (WinError {err}).")
             return
 
         res = subprocess.run(
@@ -424,14 +417,9 @@ try {{
             )
             return
         if self.platform == "win32":
-            script = _WIN_CRED_PS + f'[void][AgyWinCred]::CredDelete("{WIN_KEYRING_TARGET}", 1, 0)\n'
-            subprocess.run(
-                ["powershell", "-NoProfile", "-Command", "-"],
-                input=script,
-                capture_output=True,
-                text=True,
-                **agy_launcher._subprocess_flags(),
-            )
+            advapi32, _ = _win_advapi32()
+            if advapi32 is not None:
+                advapi32.CredDeleteW(WIN_KEYRING_TARGET, 1, 0)
             return
         subprocess.run(
             ["secret-tool", "clear", "service", KEYRING_SERVICE, "account", KEYRING_ACCOUNT],
@@ -462,7 +450,7 @@ def _app_storage_paths():
         os.path.join(home, ".config", "Antigravity", "app_storage.json"),
         os.path.join(home, ".config", "Antigravity IDE", "app_storage.json"),
     ]
-    appdata = os.environ.get("APPDATA")
+    appdata = None if os.environ.get("AGY_HOME") else os.environ.get("APPDATA")
     if appdata:
         candidates.extend([
             os.path.join(appdata, "Antigravity", "app_storage.json"),
@@ -484,7 +472,7 @@ def _db_paths():
         os.path.join(home, ".config", "Antigravity", "User", "globalStorage", "state.vscdb"),
         os.path.join(home, ".config", "Antigravity IDE", "User", "globalStorage", "state.vscdb"),
     ]
-    appdata = os.environ.get("APPDATA")
+    appdata = None if os.environ.get("AGY_HOME") else os.environ.get("APPDATA")
     if appdata:
         candidates.extend([
             os.path.join(appdata, "Antigravity", "User", "globalStorage", "state.vscdb"),
@@ -626,6 +614,59 @@ def switch_lock(acc_dir=None):
             pass
 
 
+def _has_db_session(dbs):
+    """Return True if any discovered state.vscdb contains active session keys."""
+    if not isinstance(dbs, dict):
+        return False
+    for vals in dbs.values():
+        if not isinstance(vals, dict):
+            continue
+        for key in DB_SESSION_KEYS:
+            val = vals.get(key)
+            if isinstance(val, str) and val.strip():
+                return True
+    return False
+
+
+def _has_session_credentials(state):
+    if not isinstance(state, dict):
+        return False
+    return bool(state.get("keyring") or state.get("files") or _has_db_session(state.get("dbs")))
+
+
+def _primary_db_token(dbs):
+    if not isinstance(dbs, dict):
+        return ""
+    for vals in dbs.values():
+        if not isinstance(vals, dict):
+            continue
+        for key in ("antigravityUnifiedStateSync.oauthToken", "google.google-antigravity", "antigravityAuthStatus"):
+            val = vals.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+    return ""
+
+
+def _extract_email_from_dbs(dbs):
+    if not isinstance(dbs, dict):
+        return ""
+    for vals in dbs.values():
+        if not isinstance(vals, dict):
+            continue
+        for key in (
+            "antigravityAuthStatus",
+            "antigravityUnifiedStateSync.oauthToken",
+            "antigravityUnifiedStateSync.userStatus",
+            "google.google-antigravity",
+        ):
+            val = vals.get(key)
+            if isinstance(val, str) and val.strip():
+                em = extract_email(val)
+                if em:
+                    return em
+    return ""
+
+
 def capture_live_state(keyring=None):
     """Capture current credentials across keyring, token files, app_storage, and DBs."""
     kr = keyring or KeyringBackend()
@@ -654,8 +695,21 @@ def capture_live_state(keyring=None):
         if vals:
             dbs[p] = vals
 
-    primary_raw = kr_val or files.get("standaloneToken") or files.get("cliToken") or files.get("oauthCreds")
+    primary_raw = (
+        kr_val
+        or files.get("standaloneToken")
+        or files.get("cliToken")
+        or files.get("oauthCreds")
+        or _primary_db_token(dbs)
+    )
     email = extract_email(primary_raw)
+    if not email:
+        for val in files.values():
+            email = extract_email(val)
+            if email:
+                break
+    if not email:
+        email = _extract_email_from_dbs(dbs)
     if not email:
         for _, vals in app_storage.items():
             em = normalize_email(vals.get("agy.onboarding.lastLoginUsername"))
@@ -757,14 +811,99 @@ def _save_profile_file(profile, acc_dir=None):
     return path
 
 
+def _merge_profile_from_live(prof, live):
+    """Merge non-empty live stores into `prof` and return True if anything changed."""
+    changed = False
+    active_fp = live.get("fingerprint", "")
+    active_email = normalize_email(live.get("email"))
+    if active_fp and active_fp != (prof.get("fingerprint") or ""):
+        prof["fingerprint"] = active_fp
+        changed = True
+    if active_email and active_email != normalize_email(prof.get("email")):
+        prof["email"] = active_email
+        changed = True
+    if live.get("keyring") and live["keyring"] != prof.get("keyring"):
+        prof["keyring"] = live["keyring"]
+        changed = True
+
+    for map_key in ("files", "app_storage", "dbs"):
+        live_map = live.get(map_key) or {}
+        if not live_map:
+            continue
+        prof_map = dict(prof.get(map_key) or {})
+        map_changed = False
+        for k, v in live_map.items():
+            if isinstance(v, dict):
+                merged_sub = dict(prof_map.get(k) or {})
+                sub_changed = False
+                for sk, sv in v.items():
+                    if merged_sub.get(sk) != sv:
+                        merged_sub[sk] = sv
+                        sub_changed = True
+                if sub_changed:
+                    prof_map[k] = merged_sub
+                    map_changed = True
+            elif prof_map.get(k) != v:
+                prof_map[k] = v
+                map_changed = True
+        if map_changed:
+            prof[map_key] = prof_map
+            changed = True
+
+    if changed:
+        prof["synced_at"] = _utc_now_iso()
+    return changed
+
+
+def _is_same_account_profile(prof, email, fp):
+    p_email = normalize_email(prof.get("email"))
+    p_fp = prof.get("fingerprint") or ""
+    if email and p_email:
+        return email == p_email
+    if fp and p_fp:
+        return fp == p_fp
+    return False
+
+
+def _choose_auto_profile_name(email, fp, adir):
+    base = sanitize_profile_name(email) or (f"account-{fp[:8]}" if fp else "account")
+    candidate = base
+    path = _profile_path(candidate, adir)
+    if os.path.isfile(path):
+        try:
+            old = _load_profile(path)
+            if not _is_same_account_profile(old, email, fp):
+                alt = sanitize_profile_name(email.replace("@", "-")) if email else ""
+                if alt and alt != candidate:
+                    candidate = alt
+                    path = _profile_path(candidate, adir)
+                if os.path.isfile(path):
+                    old2 = _load_profile(path)
+                    if not _is_same_account_profile(old2, email, fp):
+                        suffix = (fp[:6] if fp else "2")
+                        candidate = sanitize_profile_name(f"{candidate}-{suffix}")
+                        idx = 2
+                        while os.path.isfile(_profile_path(candidate, adir)):
+                            old_n = _load_profile(_profile_path(candidate, adir))
+                            if _is_same_account_profile(old_n, email, fp):
+                                break
+                            candidate = sanitize_profile_name(f"{base}-{idx}")
+                            idx += 1
+        except Exception:
+            pass
+    return candidate
+
+
 def get_active_status(pdir=None, acc_dir=None, keyring=None):
-    """Return active session info + matched profile name (syncs refreshed token if matched)."""
+    """Return active session info + matched profile name (syncs refreshed stores if matched)."""
     live = capture_live_state(keyring=keyring)
     active_email = live.get("email", "")
     active_fp = live.get("fingerprint", "")
-    signed_in = bool(live.get("keyring") or live.get("files"))
+    has_db_auth = _has_db_session(live.get("dbs"))
+    signed_in = _has_session_credentials(live)
 
     matched_name = None
+    synced = False
     adir = acc_dir or accounts_dir(pdir)
     if os.path.isdir(adir):
         for fname in sorted(os.listdir(adir)):
@@ -785,20 +924,11 @@ def get_active_status(pdir=None, acc_dir=None, keyring=None):
                 is_match = True
             if is_match:
                 matched_name = pname
-                # Keep refreshed OAuth token synchronized locally without network calls
-                if signed_in and active_fp and active_fp != p_fp:
-                    prof["fingerprint"] = active_fp
-                    if live.get("keyring"):
-                        prof["keyring"] = live["keyring"]
-                    if live.get("files"):
-                        prof["files"] = live["files"]
-                    if live.get("app_storage"):
-                        prof["app_storage"] = live["app_storage"]
-                    if live.get("dbs"):
-                        prof["dbs"] = live["dbs"]
-                    prof["synced_at"] = _utc_now_iso()
+                # Keep refreshed OAuth tokens, files, app_storage, and DBs synchronized locally
+                if signed_in and _merge_profile_from_live(prof, live):
                     try:
                         _save_profile_file(prof, adir)
+                        synced = True
                     except Exception:
                         pass
                 break
@@ -808,9 +938,11 @@ def get_active_status(pdir=None, acc_dir=None, keyring=None):
         "email": active_email,
         "fingerprint": active_fp,
         "profile_name": matched_name,
+        "synced": synced,
         "keyring_kind": (keyring or KeyringBackend()).kind(),
         "keyring_available": (keyring or KeyringBackend()).available(),
         "has_keyring": bool(live.get("keyring")),
+        "has_db_auth": has_db_auth,
         "file_stores": sorted(live.get("files", {}).keys()),
         "db_count": len(live.get("dbs", {})),
     }
@@ -849,14 +981,15 @@ def save_current_account(name=None, pdir=None, acc_dir=None, keyring=None):
     adir = acc_dir or accounts_dir(pdir)
     with switch_lock(adir):
         live = capture_live_state(keyring=keyring)
-        if not live.get("keyring") and not live.get("files"):
+        if not _has_session_credentials(live):
             raise AccountSwitcherError(
                 "No active Antigravity login found. Sign into Antigravity first."
             )
         email = live.get("email", "")
+        fp = live.get("fingerprint", "")
         chosen = name.strip() if name else ""
         if not chosen:
-            chosen = sanitize_profile_name(email) or f"account-{live['fingerprint'][:8]}"
+            chosen = _choose_auto_profile_name(email, fp, adir)
         else:
             chosen = sanitize_profile_name(chosen)
         validate_profile_name(chosen)
@@ -875,7 +1008,7 @@ def save_current_account(name=None, pdir=None, acc_dir=None, keyring=None):
             "schema_version": SCHEMA_VERSION,
             "name": chosen,
             "email": email,
-            "fingerprint": live.get("fingerprint", ""),
+            "fingerprint": fp,
             "saved_at": existing_saved_at,
             "last_switched_at": now,
             "keyring": live.get("keyring"),
@@ -884,7 +1017,85 @@ def save_current_account(name=None, pdir=None, acc_dir=None, keyring=None):
             "dbs": live.get("dbs") or {},
         }
         _save_profile_file(profile, adir)
+        _clear_pending_add_snapshot(adir)
         return profile
+
+
+def _clear_pending_add_snapshot(adir):
+    pending_path = os.path.join(adir, ".pending_add_rollback.json")
+    if os.path.isfile(pending_path):
+        try:
+            os.remove(pending_path)
+        except OSError:
+            pass
+
+
+def _pending_add_is_active(adir):
+    pending_path = os.path.join(adir, ".pending_add_rollback.json")
+    if not os.path.isfile(pending_path):
+        return False
+    try:
+        age = time.time() - os.path.getmtime(pending_path)
+        if age > PENDING_ADD_STALE_SECONDS:
+            _clear_pending_add_snapshot(adir)
+            return False
+        with open(pending_path, encoding="utf-8") as f:
+            info = json.load(f)
+        pid = info.get("started_pid")
+        if isinstance(pid, int) and not agy_launcher._pid_alive(pid):
+            _clear_pending_add_snapshot(adir)
+            return False
+    except Exception:
+        pass
+    return True
+
+
+def _lock_is_active(adir):
+    lock_path = os.path.join(adir, ".switch.lock")
+    if not os.path.isfile(lock_path):
+        return False
+    try:
+        with open(lock_path, encoding="utf-8") as f:
+            info = json.load(f)
+        pid = info.get("pid")
+        at = float(info.get("at", 0))
+        if (time.time() - at) > LOCK_STALE_SECONDS:
+            return False
+        if isinstance(pid, int) and not agy_launcher._pid_alive(pid):
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def auto_save_active_account(pdir=None, acc_dir=None, keyring=None):
+    """
+    Automatically snapshot any newly connected Antigravity account and keep
+    already-saved profiles synced with updated tokens, files, app_storage, and DBs.
+
+    Skips safely when an interactive add-account wizard or switch is in progress.
+    """
+    adir = acc_dir or accounts_dir(pdir)
+    if _pending_add_is_active(adir) or _lock_is_active(adir):
+        return {"action": "skipped", "profile_name": None, "email": ""}
+
+    status = get_active_status(pdir=pdir, acc_dir=adir, keyring=keyring)
+    if not status.get("signed_in"):
+        return {"action": "none", "profile_name": None, "email": status.get("email", "")}
+
+    if status.get("profile_name"):
+        return {
+            "action": "synced" if status.get("synced") else "none",
+            "profile_name": status["profile_name"],
+            "email": status.get("email", ""),
+        }
+
+    prof = save_current_account(None, pdir=pdir, acc_dir=adir, keyring=keyring)
+    return {
+        "action": "saved",
+        "profile_name": prof["name"],
+        "email": prof.get("email", ""),
+    }
 
 
 def _relaunch_antigravity(pdir, attach_proxy=True, port=None):
@@ -941,7 +1152,7 @@ def switch_account(name, restart=True, attach_proxy=True, pdir=None, acc_dir=Non
         raise AccountSwitcherError(f"Profile '{name}' does not exist.")
 
     target = _load_profile(path)
-    if not target.get("keyring") and not target.get("files"):
+    if not _has_session_credentials(target):
         raise AccountSwitcherError(f"Profile '{name}' contains no usable tokens.")
 
     kr = keyring or KeyringBackend()
@@ -978,6 +1189,7 @@ def switch_account(name, restart=True, attach_proxy=True, pdir=None, acc_dir=Non
 
         target["last_switched_at"] = _utc_now_iso()
         _save_profile_file(target, adir)
+        _clear_pending_add_snapshot(adir)
 
     launch_warning = None
     if restart:
@@ -1006,28 +1218,48 @@ def begin_add_account(pdir=None, acc_dir=None, keyring=None, attach_proxy=True):
 
     with switch_lock(adir):
         previous = capture_live_state(keyring=kr)
+        snapshot_data = dict(previous)
+        snapshot_data["started_pid"] = os.getpid()
         snapshot_path = os.path.join(adir, ".pending_add_rollback.json")
-        _write_secure_text(snapshot_path, json.dumps(previous, indent=2, ensure_ascii=False))
+        _write_secure_text(snapshot_path, json.dumps(snapshot_data, indent=2, ensure_ascii=False))
 
-        # Auto-save/refresh current account if it has an email so it's never lost
-        if previous.get("email") and (previous.get("keyring") or previous.get("files")):
-            auto_name = sanitize_profile_name(previous["email"])
-            if auto_name and not os.path.isfile(_profile_path(auto_name, adir)):
-                _save_profile_file(
-                    {
-                        "schema_version": SCHEMA_VERSION,
-                        "name": auto_name,
-                        "email": previous["email"],
-                        "fingerprint": previous.get("fingerprint", ""),
-                        "saved_at": _utc_now_iso(),
-                        "last_switched_at": _utc_now_iso(),
-                        "keyring": previous.get("keyring"),
-                        "files": previous.get("files") or {},
-                        "app_storage": previous.get("app_storage") or {},
-                        "dbs": previous.get("dbs") or {},
-                    },
-                    adir,
-                )
+        # Auto-save/refresh current account if it has active credentials so it's never lost
+        if _has_session_credentials(previous):
+            prev_email = previous.get("email", "")
+            prev_fp = previous.get("fingerprint", "")
+            # Update matched existing profile or create a disambiguated one
+            matched_existing = False
+            if os.path.isdir(adir):
+                for fname in sorted(os.listdir(adir)):
+                    if not fname.endswith(".json") or fname.startswith("."):
+                        continue
+                    try:
+                        prof = _load_profile(os.path.join(adir, fname))
+                    except Exception:
+                        continue
+                    if _is_same_account_profile(prof, normalize_email(prev_email), prev_fp):
+                        if _merge_profile_from_live(prof, previous):
+                            _save_profile_file(prof, adir)
+                        matched_existing = True
+                        break
+            if not matched_existing:
+                auto_name = _choose_auto_profile_name(normalize_email(prev_email), prev_fp, adir)
+                if auto_name:
+                    _save_profile_file(
+                        {
+                            "schema_version": SCHEMA_VERSION,
+                            "name": auto_name,
+                            "email": prev_email,
+                            "fingerprint": prev_fp,
+                            "saved_at": _utc_now_iso(),
+                            "last_switched_at": _utc_now_iso(),
+                            "keyring": previous.get("keyring"),
+                            "files": previous.get("files") or {},
+                            "app_storage": previous.get("app_storage") or {},
+                            "dbs": previous.get("dbs") or {},
+                        },
+                        adir,
+                    )
 
         if agy_launcher._is_antigravity_running():
             if not agy_launcher._quit_antigravity(timeout=8.0):

@@ -11,6 +11,7 @@ Works on macOS, Linux, and Windows using only the Python standard library:
 """
 import argparse
 import atexit
+import concurrent.futures
 import dataclasses
 import datetime
 import html
@@ -38,11 +39,11 @@ class DiagnosticIssue:
     """Structured problem + actionable OS-specific solution for the user."""
     code: str
     title_en: str
-    title_fa: str
-    problem_en: str
-    problem_fa: str
-    solutions_en: list
-    solutions_fa: list
+    title_fa: str = ""
+    problem_en: str = ""
+    problem_fa: str = ""
+    solutions_en: list = dataclasses.field(default_factory=list)
+    solutions_fa: list = dataclasses.field(default_factory=list)
     details: str = ""
     commands: list = dataclasses.field(default_factory=list)
 
@@ -99,16 +100,21 @@ def find_openssl():
         return found
     if sys.platform == "win32":
         candidates = []
-        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "SystemDrive"):
             root = os.environ.get(env_var)
             if not root:
                 continue
+            if env_var == "SystemDrive" and not root.endswith("\\"):
+                root = root + "\\"
             candidates.extend([
                 os.path.join(root, "Git", "usr", "bin", "openssl.exe"),
                 os.path.join(root, "Git", "mingw64", "bin", "openssl.exe"),
                 os.path.join(root, "OpenSSL-Win64", "bin", "openssl.exe"),
                 os.path.join(root, "OpenSSL-Win32", "bin", "openssl.exe"),
                 os.path.join(root, "Programs", "Git", "usr", "bin", "openssl.exe"),
+                os.path.join(root, "Programs", "Git", "mingw64", "bin", "openssl.exe"),
+                os.path.join(root, "Programs", "OpenSSL-Win64", "bin", "openssl.exe"),
+                os.path.join(root, "FireDaemon OpenSSL 3", "bin", "openssl.exe"),
             ])
         for path in candidates:
             if os.path.isfile(path):
@@ -116,7 +122,7 @@ def find_openssl():
     return None
 
 
-def is_proxy_healthy(port, host=DEFAULT_HOST, timeout=0.8):
+def is_proxy_healthy(port, host=DEFAULT_HOST, timeout=0.25):
     """Return True if agy-proxy responds cleanly on /_agy_proxy_health."""
     try:
         with socket.create_connection((host, int(port)), timeout=timeout) as sock:
@@ -133,7 +139,7 @@ def is_proxy_healthy(port, host=DEFAULT_HOST, timeout=0.8):
         return False
 
 
-def is_port_in_use(port, host=DEFAULT_HOST, timeout=0.4):
+def is_port_in_use(port, host=DEFAULT_HOST, timeout=0.2):
     """Return True if anything is accepting TCP connections on host:port."""
     try:
         with socket.create_connection((host, int(port)), timeout=timeout):
@@ -161,18 +167,26 @@ def read_port_file(proxy_dir=None):
 
 def find_healthy_port(preferred_port=DEFAULT_PORT, proxy_dir=None, check_fallbacks=True):
     """Find a running healthy agy-proxy port, checking port file first."""
-    seen = []
+    primary = []
     pf_port = read_port_file(proxy_dir)
     if pf_port is not None:
-        seen.append(pf_port)
-    if preferred_port not in seen:
-        seen.append(preferred_port)
-    if check_fallbacks:
-        for p in FALLBACK_PORTS:
-            if p not in seen:
-                seen.append(p)
-    for port in seen:
+        primary.append(pf_port)
+    if preferred_port not in primary:
+        primary.append(preferred_port)
+    for port in primary:
         if is_proxy_healthy(port):
+            return port
+    if not check_fallbacks:
+        return None
+    fallbacks = [p for p in FALLBACK_PORTS if p not in primary]
+    if not fallbacks:
+        return None
+    # Probe fallback ports concurrently so closed Windows loopback ports don't
+    # serialize into an ~8-second wait.
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(fallbacks)) as ex:
+        results = list(ex.map(is_proxy_healthy, fallbacks))
+    for port, ok in zip(fallbacks, results):
+        if ok:
             return port
     return None
 
@@ -218,6 +232,9 @@ def _is_loopback_host(host):
 
 def _builtin_vpn_upstream_check(proxy_dir):
     """Return CheckResult if Built-in VPN is enabled in `proxy_dir`, else None."""
+    maint_raw = (os.environ.get("AGY_VPN_MAINTENANCE") or "0").strip().lower()
+    if maint_raw not in ("0", "false", "off", "no", "disabled"):
+        return None
     pdir = proxy_dir or _proxy_dir()
     state_path = os.path.join(pdir, "vpn_state.json")
     if not os.path.isfile(state_path):
@@ -280,16 +297,10 @@ def check_upstream_proxy(preferred_port=DEFAULT_PORT, proxy_dir=None):
             DiagnosticIssue(
                 code="UPSTREAM_INVALID",
                 title_en="Invalid upstream proxy configuration",
-                title_fa="تنظیمات پروکسی بالادستی (Upstream) نامعتبر است",
                 problem_en=f"The configured upstream proxy '{raw}' is not a valid HTTP/HTTPS proxy URL.",
-                problem_fa=f"آدرس پروکسی بالادستی '{raw}' فرمت معتبری ندارد.",
                 solutions_en=[
                     "Check your VPN / system proxy settings or AGY_UPSTREAM_PROXY.",
                     "Use format http://127.0.0.1:PORT or unset AGY_UPSTREAM_PROXY if not needed.",
-                ],
-                solutions_fa=[
-                    "تنظیمات VPN یا متغیر AGY_UPSTREAM_PROXY را بررسی کنید.",
-                    "از فرمت http://127.0.0.1:PORT استفاده کنید یا اگر نیازی نیست آن را خالی بگذارید.",
                 ],
                 details=str(exc),
             ),
@@ -313,16 +324,10 @@ def check_upstream_proxy(preferred_port=DEFAULT_PORT, proxy_dir=None):
             DiagnosticIssue(
                 code="UPSTREAM_SELF_LOOP",
                 title_en="Proxy loop detected",
-                title_fa="حلقه پروکسی (Loop) تشخیص داده شد",
                 problem_en=f"AGY_UPSTREAM_PROXY ({norm}) points to agy-proxy's own port ({port}).",
-                problem_fa=f"متغیر AGY_UPSTREAM_PROXY ({norm}) به پورت خود agy-proxy ({port}) اشاره می‌کند.",
                 solutions_en=[
                     "Set AGY_UPSTREAM_PROXY to your VPN's local proxy port (for example http://127.0.0.1:10809), not 8899.",
                     "Or unset AGY_UPSTREAM_PROXY if your VPN works at the system/TUN level.",
-                ],
-                solutions_fa=[
-                    "مقدار AGY_UPSTREAM_PROXY را روی پورت VPN خودتان بگذارید (مثلاً http://127.0.0.1:10809)، نه 8899.",
-                    "یا اگر VPN روی کل سیستم (TUN) فعال است، AGY_UPSTREAM_PROXY را پاک کنید.",
                 ],
                 details=f"Configured: {norm}",
             ),
@@ -343,16 +348,10 @@ def check_upstream_proxy(preferred_port=DEFAULT_PORT, proxy_dir=None):
             DiagnosticIssue(
                 code="UPSTREAM_UNREACHABLE",
                 title_en="Cannot connect to your VPN / upstream proxy",
-                title_fa="اتصال به VPN / پروکسی بالادستی برقرار نشد",
                 problem_en=f"AGY_UPSTREAM_PROXY is set to {norm}, but nothing is listening on {host}:{port}.",
-                problem_fa=f"متغیر AGY_UPSTREAM_PROXY روی {norm} تنظیم شده، اما پورت {host}:{port} پاسخ نمی‌دهد.",
                 solutions_en=[
                     "Start your VPN / local proxy client first, or check its listening port.",
                     "If you don't use an upstream HTTP proxy, unset AGY_UPSTREAM_PROXY.",
-                ],
-                solutions_fa=[
-                    "ابتدا نرم‌افزار VPN یا پروکسی خود را روشن کنید و پورت آن را چک کنید.",
-                    "اگر از پروکسی HTTP بالادستی استفاده نمی‌کنید، متغیر AGY_UPSTREAM_PROXY را حذف کنید.",
                 ],
                 details=f"{norm} -> {exc}",
             ),
@@ -366,19 +365,11 @@ def _openssl_install_issue():
             "Install OpenSSL for Windows (or Git for Windows which includes openssl.exe).",
             "Run one of the commands below in PowerShell/CMD, then reopen this app:",
         ]
-        sol_fa = [
-            "ابزار OpenSSL (یا Git for Windows که شامل openssl.exe است) را نصب کنید.",
-            "یکی از دستورات زیر را در PowerShell یا CMD اجرا کرده و دوباره برنامه را باز کنید:",
-        ]
     elif sys.platform == "darwin":
         cmds = ["xcode-select --install", "brew install openssl"]
         sol_en = [
             "Install Apple Command Line Tools or Homebrew OpenSSL in Terminal:",
             "Then double-click Antigravity (Proxy) again.",
-        ]
-        sol_fa = [
-            "ابزار Command Line Tools اپل یا OpenSSL را در ترمینال نصب کنید:",
-            "سپس دوباره برنامه را اجرا کنید.",
         ]
     else:
         cmds = ["sudo apt update && sudo apt install -y openssl", "sudo dnf install -y openssl"]
@@ -386,18 +377,11 @@ def _openssl_install_issue():
             "Install the openssl package using your Linux package manager:",
             "Then click the launcher again.",
         ]
-        sol_fa = [
-            "بسته openssl را با مدیریت بسته لینوکس خود نصب کنید:",
-            "سپس دوباره لانچر را اجرا کنید.",
-        ]
     return DiagnosticIssue(
         code="MISSING_OPENSSL",
         title_en="OpenSSL is not installed",
-        title_fa="ابزار OpenSSL نصب نیست",
         problem_en="agy-proxy needs the 'openssl' tool to generate its local HTTPS certificate.",
-        problem_fa="برنامه برای ساخت گواهی امنیتی محلی (CA) به ابزار openssl نیاز دارد که پیدا نشد.",
         solutions_en=sol_en,
-        solutions_fa=sol_fa,
         details=f"Platform: {sys.platform}, PATH: {os.environ.get('PATH', '')}",
         commands=cmds,
     )
@@ -487,30 +471,21 @@ def find_antigravity_app():
 def _app_not_found_issue():
     if sys.platform == "darwin":
         hint = "Install Antigravity.app into /Applications (or set AGY_APP_PATH)."
-        hint_fa = "برنامه Antigravity.app را در پوشه Applications نصب کنید (یا مسیرش را در AGY_APP_PATH بدهید)."
         cmds = ["ls -la /Applications/Antigravity.app"]
     elif sys.platform == "win32":
         hint = r"Install Antigravity (usually %LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe) or set AGY_APP_PATH."
-        hint_fa = r"برنامه Antigravity را نصب کنید (معمولاً در %LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe) یا AGY_APP_PATH را تنظیم کنید."
         cmds = [r'dir "%LOCALAPPDATA%\Programs\Antigravity\Antigravity.exe"']
     else:
         hint = "Install Antigravity so 'antigravity' is in PATH (or /opt/Antigravity/antigravity), or set AGY_APP_PATH."
-        hint_fa = "برنامه Antigravity را طوری نصب کنید که دستور antigravity در PATH باشد (یا AGY_APP_PATH را تنظیم کنید)."
         cmds = ["which antigravity || find /opt /usr -maxdepth 3 -iname '*antigravity*' 2>/dev/null"]
 
     return DiagnosticIssue(
         code="APP_NOT_FOUND",
         title_en="Antigravity app not found",
-        title_fa="برنامه Antigravity پیدا نشد",
         problem_en="Could not find the Antigravity desktop application on this computer.",
-        problem_fa="برنامه دسکتاپ Antigravity روی این سیستم پیدا نشد.",
         solutions_en=[
             hint,
             "If Antigravity is installed in a custom folder, set the AGY_APP_PATH environment variable to its full path.",
-        ],
-        solutions_fa=[
-            hint_fa,
-            "اگر برنامه را در مسیر دلخواه نصب کرده‌اید، متغیر محیطی AGY_APP_PATH را برابر مسیر کامل فایل اجرایی بگذارید.",
         ],
         details=f"OS: {sys.platform}, AGY_APP_PATH={os.environ.get('AGY_APP_PATH', '<unset>')}",
         commands=cmds,
@@ -519,6 +494,33 @@ def _app_not_found_issue():
 
 def _is_antigravity_running():
     return bool(_list_antigravity_pids())
+
+
+def _list_win32_antigravity_pairs():
+    """Return list of (pid, ppid) tuples for running Antigravity.exe processes on Windows."""
+    ps_cmd = (
+        "Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" | "
+        "ForEach-Object { \"$($_.ProcessId):$($_.ParentProcessId)\" }"
+    )
+    try:
+        r = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", ps_cmd],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            **_subprocess_flags(),
+        )
+    except Exception:
+        return []
+    pairs = []
+    for line in (r.stdout or "").splitlines():
+        line = line.strip()
+        if ":" not in line:
+            continue
+        a, b = line.split(":", 1)
+        if a.strip().isdigit() and b.strip().isdigit():
+            pairs.append((int(a.strip()), int(b.strip())))
+    return pairs
 
 
 def _list_antigravity_pids():
@@ -530,27 +532,10 @@ def _list_antigravity_pids():
         return [int(line.strip()) for line in (r.stdout or "").splitlines() if line.strip().isdigit()]
 
     if sys.platform == "win32":
-        ps_cmd = (
-            "Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" | "
-            "ForEach-Object { \"$($_.ProcessId):$($_.ParentProcessId)\" }"
-        )
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_cmd],
-            capture_output=True,
-            text=True,
-            **_subprocess_flags(),
-        )
-        pairs = []
-        all_pids = set()
-        for line in (r.stdout or "").splitlines():
-            line = line.strip()
-            if ":" not in line:
-                continue
-            a, b = line.split(":", 1)
-            if a.strip().isdigit() and b.strip().isdigit():
-                pid, ppid = int(a.strip()), int(b.strip())
-                pairs.append((pid, ppid))
-                all_pids.add(pid)
+        pairs = _list_win32_antigravity_pairs()
+        if not pairs:
+            return []
+        all_pids = {pid for pid, _ in pairs}
         roots = [pid for pid, ppid in pairs if ppid not in all_pids]
         return roots or list(all_pids)
 
@@ -565,13 +550,30 @@ def _pid_alive(pid):
     if not pid or pid <= 0:
         return False
     if sys.platform == "win32":
-        r = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-            **_subprocess_flags(),
-        )
-        return f'"{pid}"' in (r.stdout or "")
+        try:
+            import ctypes
+            from ctypes import wintypes
+            kernel32 = ctypes.windll.kernel32
+            PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+            STILL_ACTIVE = 259
+            handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+            if not handle:
+                return ctypes.get_last_error() == 5 or kernel32.GetLastError() == 5
+            try:
+                code = wintypes.DWORD()
+                if kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    return code.value == STILL_ACTIVE
+                return True
+            finally:
+                kernel32.CloseHandle(handle)
+        except Exception:
+            r = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+                capture_output=True,
+                text=True,
+                **_subprocess_flags(),
+            )
+            return f'"{pid}"' in (r.stdout or "")
     try:
         os.kill(pid, 0)
         return True
@@ -645,6 +647,21 @@ def is_process_attached(pid, proxy_dir=None):
 def find_unattached_antigravity(proxy_dir=None):
     """Return list of running Antigravity root PIDs that do NOT have proxy env."""
     pdir = proxy_dir or _proxy_dir()
+    if sys.platform == "win32":
+        pairs = _list_win32_antigravity_pairs()
+        if not pairs:
+            return []
+        all_pids = {pid for pid, _ in pairs}
+        attached = _read_attached_pids(pdir)
+        # Electron on Windows spawns child/helper/updater processes after launch and
+        # may hand off single-instance launches to an already-attached session.
+        # If any running Antigravity.exe or its parent is already recorded as attached,
+        # record the live tree and do not kill/relaunch the IDE.
+        if any(p in attached for p in all_pids) or any(ppid in attached for _, ppid in pairs):
+            _record_attached_pids(pdir, all_pids)
+            return []
+        roots = [pid for pid, ppid in pairs if ppid not in all_pids]
+        return roots or list(all_pids)
     pids = _list_antigravity_pids()
     return [p for p in pids if not is_process_attached(p, pdir)]
 
@@ -695,16 +712,10 @@ def _check_ca_files(proxy_dir):
         return None, None, DiagnosticIssue(
             code="CA_MISSING",
             title_en="Local proxy certificate is missing",
-            title_fa="گواهی امنیتی محلی پروکسی ساخته نشده است",
             problem_en=f"Expected CA file at {ca_only}, but it is missing or empty.",
-            problem_fa=f"فایل گواهی در مسیر {ca_only} وجود ندارد یا خالی است.",
             solutions_en=[
                 "Delete the 'ca' folder inside the agy-proxy config directory and launch again so it regenerates.",
                 "Make sure 'openssl' works and your user has write permission to the config directory.",
-            ],
-            solutions_fa=[
-                "پوشه ca داخل مسیر تنظیمات agy-proxy را پاک کرده و دوباره برنامه را اجرا کنید تا مجدداً ساخته شود.",
-                "مطمئن شوید دستور openssl کار می‌کند و دسترسی نوشتن در پوشه تنظیمات دارید.",
             ],
             details=_tail_file(os.path.join(proxy_dir, "proxy.log")),
         )
@@ -756,14 +767,9 @@ def start_proxy_if_needed(proxy_script, preferred_port=DEFAULT_PORT, proxy_dir=N
             return None, DiagnosticIssue(
                 code="PORT_CONFLICT",
                 title_en=f"Ports {preferred_port}-{FALLBACK_PORTS[-1]} are all busy",
-                title_fa=f"پورت‌های {preferred_port} تا {FALLBACK_PORTS[-1]} همگی اشغال هستند",
                 problem_en=f"Another program is using port {preferred_port} (and fallback ports 8900-8909).",
-                problem_fa=f"برنامه دیگری پورت {preferred_port} و پورت‌های جایگزین (8900-8909) را اشغال کرده است.",
                 solutions_en=[
                     "Close the program using port 8899, or set AGY_PROXY_PORT=8920 before launching.",
-                ],
-                solutions_fa=[
-                    "برنامه‌ای که پورت 8899 را گرفته ببندید، یا متغیر AGY_PROXY_PORT=8920 را تنظیم کنید.",
                 ],
                 commands=cmds,
             )
@@ -797,14 +803,9 @@ def start_proxy_if_needed(proxy_script, preferred_port=DEFAULT_PORT, proxy_dir=N
         return None, DiagnosticIssue(
             code="PROXY_SPAWN_FAILED",
             title_en="Failed to start proxy process",
-            title_fa="اجرای پروسه پروکسی ناموفق بود",
             problem_en=f"Could not launch {proxy_script}: {exc}",
-            problem_fa=f"اجرای فایل {proxy_script} با خطا مواجه شد: {exc}",
             solutions_en=[
                 "Verify Python 3 is installed correctly and agy_proxy.py is readable.",
-            ],
-            solutions_fa=[
-                "مطمئن شوید Python 3 به‌درستی نصب است و فایل agy_proxy.py قابل خواندن است.",
             ],
             details=str(exc),
         )
@@ -825,16 +826,10 @@ def start_proxy_if_needed(proxy_script, preferred_port=DEFAULT_PORT, proxy_dir=N
     return None, DiagnosticIssue(
         code="PROXY_START_FAILED",
         title_en="agy-proxy failed to start",
-        title_fa="پروکسی agy-proxy روشن نشد",
         problem_en=f"The background proxy did not become healthy on 127.0.0.1:{preferred_port}.",
-        problem_fa=f"پروکسی پس‌زمینه روی پورت {preferred_port} آماده به کار نشد.",
         solutions_en=[
             "Check your firewall/antivirus — make sure local connections to 127.0.0.1 are allowed.",
             "Inspect the error details below or run diagnostic mode (--doctor) for more info.",
-        ],
-        solutions_fa=[
-            "فایروال یا آنتی‌ویروس را بررسی کنید تا اتصال محلی به 127.0.0.1 مسدود نباشد.",
-            "جزئیات خطا در پایین یا گزارش تشخیصی را بررسی کنید.",
         ],
         details=details or f"Exit code: {proc.poll()}",
         commands=[f'"{sys.executable}" "{proxy_script}" --port {preferred_port}'],
@@ -849,28 +844,18 @@ def launch_antigravity_app(app_path, port, ca_only, cert_file, keep_running=Fals
             return DiagnosticIssue(
                 code="APP_ALREADY_RUNNING",
                 title_en="Antigravity is already running",
-                title_fa="برنامه Antigravity از قبل باز است",
                 problem_en="Antigravity is already running (possibly without proxy settings) and --keep was passed.",
-                problem_fa="برنامه Antigravity هم‌اکنون باز است و به‌خاطر گزینه --keep بسته نشد.",
                 solutions_en=[
                     "Quit Antigravity completely and click the launcher again.",
-                ],
-                solutions_fa=[
-                    "ابتدا Antigravity را کامل ببندید و دوباره لانچر را اجرا کنید.",
                 ],
             )
         if not _quit_antigravity():
             return DiagnosticIssue(
                 code="APP_QUIT_FAILED",
                 title_en="Could not close running Antigravity",
-                title_fa="بستن نسخه قبلی Antigravity ممکن نشد",
                 problem_en="Antigravity is running without the proxy and did not exit cleanly.",
-                problem_fa="نسخه فعلی Antigravity بسته نشد تا بتوانیم آن را با پروکسی باز کنیم.",
                 solutions_en=[
                     "Manually quit Antigravity (check system tray / menu bar / Task Manager), then try again.",
-                ],
-                solutions_fa=[
-                    "برنامه Antigravity را به‌صورت دستی کامل ببندید (حتی از کنار ساعت / Task Manager) و دوباره تلاش کنید.",
                 ],
             )
 
@@ -901,14 +886,9 @@ def launch_antigravity_app(app_path, port, ca_only, cert_file, keep_running=Fals
                 return DiagnosticIssue(
                     code="APP_LAUNCH_FAILED",
                     title_en="macOS failed to open Antigravity",
-                    title_fa="اجرای Antigravity در مک با خطا مواجه شد",
                     problem_en=f"Command 'open' returned code {res.returncode}.",
-                    problem_fa=f"دستور باز کردن برنامه با کد خطای {res.returncode} متوقف شد.",
                     solutions_en=[
                         "Try opening Antigravity.app once manually to clear any macOS Gatekeeper prompt, then retry.",
-                    ],
-                    solutions_fa=[
-                        "یک‌بار Antigravity.app را دستی باز کنید (اگر هشدار امنیتی macOS دارد تأیید کنید) و دوباره تلاش کنید.",
                     ],
                     details=(res.stderr or res.stdout or "").strip(),
                 )
@@ -930,20 +910,21 @@ def launch_antigravity_app(app_path, port, ca_only, cert_file, keep_running=Fals
             stderr=subprocess.DEVNULL,
             **_detached_flags(),
         )
-        _record_attached_pids(pdir, [proc.pid])
+        pids_to_record = [proc.pid]
+        if sys.platform == "win32":
+            time.sleep(0.4)
+            for lp, _ in _list_win32_antigravity_pairs():
+                if lp not in pids_to_record:
+                    pids_to_record.append(lp)
+        _record_attached_pids(pdir, pids_to_record)
         return None
     except OSError as exc:
         return DiagnosticIssue(
             code="APP_LAUNCH_FAILED",
             title_en="Failed to launch Antigravity",
-            title_fa="اجرای برنامه Antigravity ناموفق بود",
             problem_en=f"Could not start {app_path}: {exc}",
-            problem_fa=f"خطا در اجرای فایل {app_path}: {exc}",
             solutions_en=[
                 "Check that the Antigravity executable exists and has run permissions.",
-            ],
-            solutions_fa=[
-                "بررسی کنید فایل اجرایی Antigravity سالم باشد و مجوز اجرا داشته باشد.",
             ],
             details=str(exc),
         )
@@ -993,14 +974,9 @@ def check_conflicting_unlockers(preferred_port=DEFAULT_PORT, proxy_dir=None):
         DiagnosticIssue(
             code="CONFLICTING_PROXY",
             title_en="Another Antigravity proxy/watchdog is active",
-            title_fa="یک ابزار پروکسی/نگهبان دیگر همزمان فعال است",
             problem_en="Another Antigravity unlocker (agunlocker / AG_LS_PROXY) is installed alongside agy-proxy, which can cause login location flashes or process restarts.",
-            problem_fa="یک ابزار دیگر (agunlocker / AG_LS_PROXY) همزمان در پس‌زمینه فعال است که می‌تواند باعث تداخل و خطای لحظه‌ای لوکیشن هنگام لاگین شود.",
             solutions_en=[
                 "Disable the conflicting LaunchAgents/service if you want agy-proxy to manage Antigravity cleanly.",
-            ],
-            solutions_fa=[
-                "برای جلوگیری از تداخل و خطای لحظه‌ای لاگین، سرویس‌های agunlocker را غیرفعال کنید.",
             ],
             details="\n".join(conflicts),
             commands=cmds,
@@ -1022,11 +998,8 @@ def run_diagnostics(preferred_port=DEFAULT_PORT, proxy_dir=None, start_if_needed
         None if py_ok else DiagnosticIssue(
             code="PYTHON_OLD",
             title_en="Python 3.8 or newer is required",
-            title_fa="نیاز به پایتون نسخه 3.8 یا جدیدتر است",
             problem_en=f"Found Python {sys.version.split()[0]}.",
-            problem_fa=f"نسخه فعلی پایتون {sys.version.split()[0]} قدیمی است.",
             solutions_en=["Install Python 3.10+ from https://www.python.org/downloads/"],
-            solutions_fa=["پایتون نسخه 3.10 یا جدیدتر را از python.org نصب کنید."],
         ),
     ))
 
@@ -1048,11 +1021,8 @@ def run_diagnostics(preferred_port=DEFAULT_PORT, proxy_dir=None, start_if_needed
         None if proxy_script else DiagnosticIssue(
             code="MISSING_PROXY_SCRIPT",
             title_en="agy_proxy.py is missing",
-            title_fa="فایل agy_proxy.py پیدا نشد",
             problem_en=f"Could not find agy_proxy.py in {pdir} or {_script_dir()}.",
-            problem_fa=f"فایل اصلی پروکسی (agy_proxy.py) در {pdir} یا کنار لانچر وجود ندارد.",
             solutions_en=["Re-run the starter (Start-Mac.command / Start-Linux.sh / Start-Windows.bat) from the AgyConnect folder."],
-            solutions_fa=["فایل راه‌انداز (Start-Mac.command در مک، Start-Linux.sh در لینوکس یا Start-Windows.bat در ویندوز) را دوباره اجرا کنید."],
         ),
     ))
 
@@ -1078,11 +1048,8 @@ def run_diagnostics(preferred_port=DEFAULT_PORT, proxy_dir=None, start_if_needed
             None if port is not None else DiagnosticIssue(
                 code="PROXY_NOT_RUNNING",
                 title_en="Proxy is not running yet",
-                title_fa="پروکسی هنوز روشن نیست",
                 problem_en="Click the Antigravity (Proxy) launcher to start it automatically.",
-                problem_fa="پروکسی در حال حاضر روشن نیست؛ با اجرای لانچر به‌صورت خودکار روشن می‌شود.",
                 solutions_en=["Run the 1-click launcher without --doctor to start the proxy and open Antigravity."],
-                solutions_fa=["لانچر را بدون --doctor اجرا کنید تا پروکسی روشن شود و Antigravity باز شود."],
             ),
         ))
 
@@ -1157,7 +1124,6 @@ def write_diagnostic_report(results, primary_issue=None, proxy_dir=None, lang="e
     issue_block = ""
     if primary_issue is not None:
         sol_en_li = "".join(f"<li>{html.escape(s)}</li>" for s in primary_issue.solutions_en)
-        sol_fa_li = "".join(f"<li>{html.escape(s)}</li>" for s in primary_issue.solutions_fa)
         cmds_html = "".join(
             f'<pre class="cmd">{html.escape(c)}</pre>' for c in primary_issue.commands
         )
@@ -1174,18 +1140,11 @@ def write_diagnostic_report(results, primary_issue=None, proxy_dir=None, lang="e
             <h3>How to fix</h3>
             <ol>{sol_en_li}</ol>
           </div>
-          <div class="lang-fa" dir="rtl">
-            <h2>مشکل: {html.escape(primary_issue.title_fa)}</h2>
-            <p>{html.escape(primary_issue.problem_fa)}</p>
-            <h3>راه‌حل</h3>
-            <ol>{sol_fa_li}</ol>
-          </div>
           {cmds_html}
           {details_html}
         </div>
         """
 
-    default_fa_class = "fa-active" if lang == "fa" else ""
     combined_logs = (err_tail + "\n" + log_tail).strip() or "(no log entries yet)"
     doc = f"""<!doctype html>
 <html lang="en">
@@ -1208,16 +1167,12 @@ def write_diagnostic_report(results, primary_issue=None, proxy_dir=None, lang="e
   .fail {{ background: #7f1d1d; color: #fca5a5; padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 12px; }}
   pre {{ background: #0b1220; padding: 12px; border-radius: 8px; overflow-x: auto; border: 1px solid #334155; font-size: 13px; }}
   code {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }}
-  .lang-fa {{ display: none; }}
-  body.fa-active .lang-en {{ display: none; }}
-  body.fa-active .lang-fa {{ display: block; }}
 </style>
 </head>
-<body class="{default_fa_class}">
+<body>
 <div class="wrap">
   <div class="header">
     <h1>agy-proxy Diagnostics</h1>
-    <button onclick="document.body.classList.toggle('fa-active')">English / فارسی</button>
   </div>
   {issue_block}
   <div class="card">
@@ -1246,12 +1201,8 @@ def write_diagnostic_report(results, primary_issue=None, proxy_dir=None, lang="e
 
 def format_issue_text(issue, lang="en"):
     """Format a DiagnosticIssue as readable plain text for native dialogs."""
-    if lang == "fa":
-        parts = [f"مشکل: {issue.problem_fa}", "", "راه‌حل:"]
-        parts.extend(f"{i}. {s}" for i, s in enumerate(issue.solutions_fa, 1))
-    else:
-        parts = [f"Problem: {issue.problem_en}", "", "How to fix:"]
-        parts.extend(f"{i}. {s}" for i, s in enumerate(issue.solutions_en, 1))
+    parts = [f"Problem: {issue.problem_en}", "", "How to fix:"]
+    parts.extend(f"{i}. {s}" for i, s in enumerate(issue.solutions_en, 1))
     if issue.commands:
         parts.append("")
         parts.extend(issue.commands)
@@ -1342,9 +1293,9 @@ def show_native_dialog(title, message, is_error=True, report_path=None):
     return False
 
 
-def _report_failure(issue, results, proxy_dir, lang, no_gui=False):
+def _report_failure(issue, results, proxy_dir, lang="en", no_gui=False):
     report_path = write_diagnostic_report(results, primary_issue=issue, proxy_dir=proxy_dir, lang=lang)
-    title = issue.title_fa if lang == "fa" else issue.title_en
+    title = issue.title_en
     body = format_issue_text(issue, lang=lang)
     if no_gui:
         print(f"[ERROR] {title}\n{body}", file=sys.stderr)
@@ -1352,6 +1303,18 @@ def _report_failure(issue, results, proxy_dir, lang, no_gui=False):
             print(f"Report: {report_path}", file=sys.stderr)
     else:
         show_native_dialog(title, body, is_error=True, report_path=report_path)
+
+
+def _auto_save_connected_account(proxy_dir=None):
+    """Best-effort auto-save/sync of any connected Antigravity account."""
+    try:
+        sdir = _script_dir()
+        if sdir not in sys.path:
+            sys.path.insert(0, sdir)
+        import agy_accounts
+        return agy_accounts.auto_save_active_account(pdir=proxy_dir or _proxy_dir())
+    except Exception:
+        return None
 
 
 def run_one_click(args):
@@ -1392,11 +1355,14 @@ def run_one_click(args):
         _report_failure(ca_issue, run_diagnostics(args.port, pdir), pdir, lang, no_gui=args.no_gui)
         return 1
 
+    _auto_save_connected_account(pdir)
+
     launch_issue = launch_antigravity_app(app_path, port, ca_only, cert_file, keep_running=args.keep)
     if launch_issue is not None:
         _report_failure(launch_issue, run_diagnostics(args.port, pdir), pdir, lang, no_gui=args.no_gui)
         return 1
 
+    _auto_save_connected_account(pdir)
     return 0
 
 
@@ -1481,8 +1447,8 @@ def watch_step(preferred_port=DEFAULT_PORT, proxy_dir=None, lang="en", no_gui=Fa
     return True, None
 
 
-def run_watch(args, poll_interval=1.0, max_iterations=None):
-    """Background daemon: keeps proxy ready and auto-attaches when Antigravity opens."""
+def run_watch(args, poll_interval=1.0, max_iterations=None, account_sync_interval=5.0):
+    """Background daemon: keeps proxy ready, auto-attaches Antigravity, and auto-saves connected accounts."""
     pdir = _proxy_dir()
     if not _acquire_watch_pid(pdir):
         return 0
@@ -1491,13 +1457,18 @@ def run_watch(args, poll_interval=1.0, max_iterations=None):
     if proxy_script and find_openssl():
         start_proxy_if_needed(proxy_script, preferred_port=args.port, proxy_dir=pdir)
 
+    _auto_save_connected_account(pdir)
     last_err_code = None
     last_relaunch_at = 0.0
+    relaunch_times = []
+    last_account_sync_at = time.monotonic()
     iters = 0
     while max_iterations is None or iters < max_iterations:
         iters += 1
         now = time.monotonic()
-        if (now - last_relaunch_at) >= 4.0:
+        relaunch_times = [t for t in relaunch_times if (now - t) < 60.0]
+        cooldown = 60.0 if len(relaunch_times) >= 3 else 4.0
+        if (now - last_relaunch_at) >= cooldown:
             action, last_err_code = watch_step(
                 preferred_port=args.port,
                 proxy_dir=pdir,
@@ -1507,6 +1478,12 @@ def run_watch(args, poll_interval=1.0, max_iterations=None):
             )
             if action is True:
                 last_relaunch_at = time.monotonic()
+                relaunch_times.append(last_relaunch_at)
+                _auto_save_connected_account(pdir)
+                last_account_sync_at = time.monotonic()
+        if (time.monotonic() - last_account_sync_at) >= account_sync_interval:
+            _auto_save_connected_account(pdir)
+            last_account_sync_at = time.monotonic()
         if max_iterations is not None and iters >= max_iterations:
             break
         time.sleep(poll_interval)
@@ -1530,13 +1507,28 @@ def run_doctor(args):
         if primary is not None:
             _report_failure(primary, results, pdir, args.lang, no_gui=False)
         else:
-            msg = (
-                "همه بررسی‌ها موفق بود! برنامه آماده اجرا است."
-                if args.lang == "fa"
-                else "All checks passed! agy-proxy and Antigravity are ready to run."
-            )
+            msg = "All checks passed! agy-proxy and Antigravity are ready to run."
             show_native_dialog("agy-proxy Doctor", msg, is_error=False, report_path=report_path)
     return 1 if failed else 0
+
+
+def run_ensure_proxy(args):
+    """Ensure agy-proxy is running and print its active port (used by agy.cmd)."""
+    pdir = _proxy_dir()
+    if not find_openssl():
+        print("agy: OpenSSL not found; cannot generate local CA.", file=sys.stderr)
+        return 1
+    proxy_script = find_proxy_script(pdir)
+    if not proxy_script:
+        print("agy: agy_proxy.py not found.", file=sys.stderr)
+        return 1
+    port, issue = start_proxy_if_needed(proxy_script, preferred_port=args.port, proxy_dir=pdir)
+    if issue is not None or port is None:
+        msg = issue.problem_en if issue is not None else "failed to start agy-proxy"
+        print(f"agy: {msg}", file=sys.stderr)
+        return 1
+    print(port)
+    return 0
 
 
 def main(argv=None):
@@ -1545,10 +1537,13 @@ def main(argv=None):
     ap.add_argument("--keep", action="store_true", help="Do not quit already-running Antigravity")
     ap.add_argument("--doctor", "--check", dest="doctor", action="store_true", help="Run full diagnostic checks")
     ap.add_argument("--watch", action="store_true", help="Run in background and auto-attach whenever Antigravity starts")
+    ap.add_argument("--ensure-proxy", action="store_true", help="Start proxy if needed and print active port")
     ap.add_argument("--no-gui", action="store_true", help="Print diagnostics to stderr instead of GUI dialog")
     ap.add_argument("--lang", choices=("en", "fa"), default=os.environ.get("AGY_LANG", "en"))
     args = ap.parse_args(argv)
 
+    if args.ensure_proxy:
+        return run_ensure_proxy(args)
     if args.doctor:
         return run_doctor(args)
     if args.watch:

@@ -4,7 +4,7 @@
 
 # 🚀 AgyConnect — Документация (Русский)
 
-🌐 **Язык / Language:** [Root README](../README.md) • [English](README.en.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
+🌐 **Язык / Language:** [Root README](../README.md) • [English](README.en.md) • [Русский](README.ru.md)
 
 **Лаунчер в 1 клик, прокси для обхода региональных ограничений, встроенный V2Ray VPN, чекер конфигов и менеджер аккаунтов для Google Antigravity**
 

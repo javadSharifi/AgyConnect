@@ -13,6 +13,7 @@ import atexit
 import base64
 import datetime
 import gzip
+import http.client
 import ipaddress
 import json
 import os
@@ -171,16 +172,21 @@ def _find_openssl():
         return found
     if sys.platform == "win32":
         win_candidates = []
-        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "SystemDrive"):
             root = os.environ.get(env_var)
             if not root:
                 continue
+            if env_var == "SystemDrive" and not root.endswith("\\"):
+                root = root + "\\"
             win_candidates.extend([
                 os.path.join(root, "Git", "usr", "bin", "openssl.exe"),
                 os.path.join(root, "Git", "mingw64", "bin", "openssl.exe"),
                 os.path.join(root, "OpenSSL-Win64", "bin", "openssl.exe"),
                 os.path.join(root, "OpenSSL-Win32", "bin", "openssl.exe"),
                 os.path.join(root, "Programs", "Git", "usr", "bin", "openssl.exe"),
+                os.path.join(root, "Programs", "Git", "mingw64", "bin", "openssl.exe"),
+                os.path.join(root, "Programs", "OpenSSL-Win64", "bin", "openssl.exe"),
+                os.path.join(root, "FireDaemon OpenSSL 3", "bin", "openssl.exe"),
             ])
         for p in win_candidates:
             if os.path.isfile(p):
@@ -347,27 +353,78 @@ def _write_ca_bundle():
                 pass
 
 
+_VALIDATED_CA_CERT = None
+
+
+def _ca_cert_is_valid(openssl_bin, sp_flags):
+    """Verify CA_CERT self-signs cleanly (catches older Windows CAs with duplicate BasicConstraints)."""
+    global _VALIDATED_CA_CERT
+    if _VALIDATED_CA_CERT == CA_CERT:
+        return True
+    try:
+        res = subprocess.run(
+            [openssl_bin, "verify", "-CAfile", CA_CERT, CA_CERT],
+            capture_output=True,
+            **sp_flags,
+        )
+    except OSError:
+        return True
+    if res.returncode == 0:
+        _VALIDATED_CA_CERT = CA_CERT
+        return True
+    return False
+
+
 def _ensure_ca_unlocked():
+    global _VALIDATED_CA_CERT
     os.makedirs(CA_DIR, exist_ok=True)
     os.makedirs(LEAF_DIR, exist_ok=True)
+    openssl_bin = _find_openssl()
+    sp_flags = _subprocess_flags()
     need_gen = not (os.path.exists(CA_CERT) and os.path.exists(CA_KEY))
+    if not need_gen and not _ca_cert_is_valid(openssl_bin, sp_flags):
+        log("[ca] existing local CA failed self-verification; regenerating")
+        need_gen = True
+        LEAF_CTX_CACHE.clear()
+        try:
+            for fname in os.listdir(LEAF_DIR):
+                try:
+                    os.remove(os.path.join(LEAF_DIR, fname))
+                except OSError:
+                    pass
+        except OSError:
+            pass
     if need_gen:
         uid = uuid.uuid4().hex[:8]
         tmp_key = os.path.join(CA_DIR, f".ca.{uid}.key")
         tmp_crt = os.path.join(CA_DIR, f".ca.{uid}.pem")
+        tmp_cfg = os.path.join(CA_DIR, f".ca.{uid}.cnf")
+        ca_cfg = (
+            "[req]\n"
+            "distinguished_name=dn\n"
+            "x509_extensions=v3_ca\n"
+            "prompt=no\n"
+            "[dn]\n"
+            "CN=agy-proxy local CA\n"
+            "[v3_ca]\n"
+            "subjectKeyIdentifier=hash\n"
+            "basicConstraints=critical,CA:TRUE\n"
+            "keyUsage=critical,keyCertSign,cRLSign\n"
+        )
         try:
+            with open(tmp_cfg, "w", encoding="ascii") as f:
+                f.write(ca_cfg)
             subprocess.run(
-                [_find_openssl(), "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                [openssl_bin, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                  "-keyout", tmp_key, "-out", tmp_crt, "-days", "3650",
-                 "-subj", "/CN=agy-proxy local CA",
-                 "-addext", "basicConstraints=critical,CA:TRUE",
-                 "-addext", "keyUsage=critical,keyCertSign,cRLSign"],
-                check=True, capture_output=True, **_subprocess_flags())
+                 "-config", tmp_cfg],
+                check=True, capture_output=True, **sp_flags)
             os.chmod(tmp_key, 0o600)
             os.replace(tmp_key, CA_KEY)
             os.replace(tmp_crt, CA_CERT)
+            _VALIDATED_CA_CERT = CA_CERT
         finally:
-            for p in (tmp_key, tmp_crt):
+            for p in (tmp_key, tmp_crt, tmp_cfg):
                 if os.path.exists(p):
                     try:
                         os.remove(p)
@@ -409,6 +466,7 @@ def gen_leaf(host):
     host = host.rstrip(".").lower()
     san = _san_entry(host)
     cn = host if len(host) <= 64 else "agy-proxy-leaf"
+    cn_safe = re.sub(r"[^A-Za-z0-9._:-]", "_", cn)
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", host)
     uid = uuid.uuid4().hex[:8]
     os.makedirs(LEAF_DIR, exist_ok=True)
@@ -416,8 +474,16 @@ def gen_leaf(host):
     tmp_csr = os.path.join(LEAF_DIR, f".{safe}.{uid}.csr")
     tmp_crt = os.path.join(LEAF_DIR, f".{safe}.{uid}.crt")
     tmp_ext = os.path.join(LEAF_DIR, f".{safe}.{uid}.ext")
+    tmp_cfg = os.path.join(LEAF_DIR, f".{safe}.{uid}.cnf")
     key = os.path.join(LEAF_DIR, f"{safe}.key")
     crt = os.path.join(LEAF_DIR, f"{safe}.crt")
+    req_cfg = (
+        "[req]\n"
+        "distinguished_name=dn\n"
+        "prompt=no\n"
+        "[dn]\n"
+        f"CN={cn_safe}\n"
+    )
     ext_cfg = (
         f"subjectAltName={san}\n"
         "basicConstraints=CA:FALSE\n"
@@ -427,11 +493,13 @@ def gen_leaf(host):
     openssl_bin = _find_openssl()
     sp_flags = _subprocess_flags()
     try:
+        with open(tmp_cfg, "w", encoding="ascii") as f:
+            f.write(req_cfg)
         with open(tmp_ext, "w", encoding="ascii") as f:
             f.write(ext_cfg)
         subprocess.run([openssl_bin, "req", "-new", "-newkey", "rsa:2048", "-nodes",
                         "-keyout", tmp_key, "-out", tmp_csr,
-                        "-subj", f"/CN={cn}"],
+                        "-config", tmp_cfg],
                        check=True, capture_output=True, **sp_flags)
         os.chmod(tmp_key, 0o600)
         subprocess.run([openssl_bin, "x509", "-req", "-in", tmp_csr, "-CA", CA_CERT,
@@ -443,7 +511,7 @@ def gen_leaf(host):
         os.replace(tmp_key, key)
         os.replace(tmp_crt, crt)
     finally:
-        for p in (tmp_key, tmp_csr, tmp_crt, tmp_ext):
+        for p in (tmp_key, tmp_csr, tmp_crt, tmp_ext, tmp_cfg):
             if os.path.exists(p):
                 try:
                     os.remove(p)
@@ -817,9 +885,105 @@ def _is_loopback_target(host):
         return False
 
 
+_DOH_CACHE = {}
+_DOH_LOCK = threading.Lock()
+_DOH_ENDPOINTS = (
+    ("1.1.1.1", "/dns-query"),
+    ("8.8.8.8", "/resolve"),
+)
+
+
+def _resolve_doh_infos(host, port, timeout=3.0):
+    """Fallback DoH lookup (1.1.1.1 / 8.8.8.8) returning getaddrinfo-style tuples."""
+    h = (host or "").strip("[]").rstrip(".")
+    if not h or h.lower() == "localhost" or "." not in h:
+        return []
+    try:
+        ipaddress.ip_address(h)
+        return []
+    except ValueError:
+        pass
+
+    key = h.lower()
+    now = time.monotonic()
+    with _DOH_LOCK:
+        cached = _DOH_CACHE.get(key)
+        if cached and cached[0] > now:
+            ips = list(cached[1])
+            return [
+                (
+                    socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                    socket.SOCK_STREAM,
+                    0,
+                    "",
+                    (ip, int(port), 0, 0) if ":" in ip else (ip, int(port)),
+                )
+                for ip in ips
+            ]
+
+    qname = urllib.parse.quote(key, safe="")
+    ctx = ssl.create_default_context()
+    per_try = max(1.0, min(float(timeout), 3.0))
+    for rtype, rcode in (("A", 1), ("AAAA", 28)):
+        for doh_ip, path_prefix in _DOH_ENDPOINTS:
+            conn = None
+            try:
+                conn = http.client.HTTPSConnection(doh_ip, 443, timeout=per_try, context=ctx)
+                conn.request(
+                    "GET",
+                    f"{path_prefix}?name={qname}&type={rtype}",
+                    headers={"Accept": "application/dns-json", "User-Agent": "AgyConnect/1.0"},
+                )
+                resp = conn.getresponse()
+                if resp.status != 200:
+                    continue
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+                ips = []
+                ttls = []
+                for ans in data.get("Answer") or []:
+                    if ans.get("type") != rcode:
+                        continue
+                    val = str(ans.get("data") or "").strip()
+                    try:
+                        ip_obj = ipaddress.ip_address(val)
+                        ips.append(str(ip_obj))
+                        if isinstance(ans.get("TTL"), (int, float)):
+                            ttls.append(int(ans["TTL"]))
+                    except ValueError:
+                        continue
+                if ips:
+                    ttl = min(max(min(ttls) if ttls else 60, 30), 300)
+                    with _DOH_LOCK:
+                        _DOH_CACHE[key] = (time.monotonic() + ttl, list(ips))
+                    return [
+                        (
+                            socket.AF_INET6 if ":" in ip else socket.AF_INET,
+                            socket.SOCK_STREAM,
+                            0,
+                            "",
+                            (ip, int(port), 0, 0) if ":" in ip else (ip, int(port)),
+                        )
+                        for ip in ips
+                    ]
+            except Exception:
+                continue
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+    return []
+
+
 def connect_addrs(host, port, budget=CONNECT_TIMEOUT):
     """Connect to `host:port` within `budget`, interleaving IPv4 and IPv6."""
-    infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as orig_err:
+        infos = _resolve_doh_infos(host, port, timeout=min(3.0, float(budget)))
+        if not infos:
+            raise orig_err
     v4 = []
     v6 = []
     seen = set()
@@ -2459,17 +2623,25 @@ def cleanup_leaves():
 
 def bind_listener(preferred_port=8899, strict=False):
     """Bind loopback listener on `preferred_port` or first free fallback port."""
-    candidates = [preferred_port] if strict else (
-        [preferred_port] + [p for p in FALLBACK_PORTS if p != preferred_port]
-    )
+    if strict:
+        candidates = [preferred_port]
+    else:
+        candidates = [preferred_port] + [p for p in FALLBACK_PORTS if p != preferred_port]
+        for extra in (18899, 28899, 0):
+            if extra != preferred_port and extra not in candidates:
+                candidates.append(extra)
     last_exc = None
     for port in candidates:
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             srv.bind(("127.0.0.1", port))
             srv.listen(64)
-            return srv, port
+            actual_port = srv.getsockname()[1] if port == 0 else port
+            return srv, actual_port
         except OSError as exc:
             last_exc = exc
             try:

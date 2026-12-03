@@ -119,7 +119,10 @@ class TestCAAndContext(unittest.TestCase):
             "import os, ssl, agy_proxy\n"
             "ctx = agy_proxy.get_leaf_context('daily-cloudcode-pa.googleapis.com')\n"
             "assert isinstance(ctx, ssl.SSLContext)\n"
-            "assert (os.stat(agy_proxy.CA_KEY).st_mode & 0o777) == 0o600\n"
+            "if os.name != 'nt':\n"
+            "    assert (os.stat(agy_proxy.CA_KEY).st_mode & 0o777) == 0o600\n"
+            "else:\n"
+            "    assert os.path.getsize(agy_proxy.CA_KEY) > 0\n"
             "bundle = os.path.join(agy_proxy.CA_DIR, 'ca-bundle.pem')\n"
             "assert os.path.exists(bundle), 'missing ca-bundle.pem'\n"
             "with open(agy_proxy.CA_CERT, 'rb') as f: ca = f.read().strip()\n"
@@ -139,6 +142,43 @@ class TestCAAndContext(unittest.TestCase):
         except subprocess.TimeoutExpired:
             self.fail("get_leaf_context deadlocked (timed out after 6s)")
         self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
+
+    def test_broken_ca_with_duplicate_basic_constraints_is_regenerated(self):
+        openssl = agy_proxy._find_openssl()
+        if not openssl:
+            self.skipTest("openssl not found")
+        code = (
+            "import os, ssl, subprocess, agy_proxy\n"
+            "os.makedirs(agy_proxy.CA_DIR, exist_ok=True)\n"
+            "os.makedirs(agy_proxy.LEAF_DIR, exist_ok=True)\n"
+            "with open(os.path.join(agy_proxy.LEAF_DIR, 'stale.pem'), 'w') as f: f.write('stale')\n"
+            "# Generate a legacy broken CA (with -addext on top of default openssl.cnf v3_ca)\n"
+            "subprocess.run([agy_proxy._find_openssl(), 'genrsa', '-out', agy_proxy.CA_KEY, '2048'], check=True)\n"
+            "subprocess.run([\n"
+            "    agy_proxy._find_openssl(), 'req', '-x509', '-new', '-nodes',\n"
+            "    '-key', agy_proxy.CA_KEY, '-sha256', '-days', '30',\n"
+            "    '-subj', '/CN=BrokenCA',\n"
+            "    '-addext', 'basicConstraints=critical,CA:TRUE',\n"
+            "    '-out', agy_proxy.CA_CERT,\n"
+            "], check=True)\n"
+            "agy_proxy.ensure_ca()\n"
+            "assert agy_proxy._ca_cert_is_valid(agy_proxy._find_openssl(), {}), 'regenerated CA should pass verify'\n"
+            "assert not os.path.exists(os.path.join(agy_proxy.LEAF_DIR, 'stale.pem'))\n"
+            "ctx = agy_proxy.get_leaf_context('daily-cloudcode-pa.googleapis.com')\n"
+            "assert isinstance(ctx, ssl.SSLContext)\n"
+        )
+        with tempfile.TemporaryDirectory(prefix="agy_ca_repair_") as td:
+            env = dict(os.environ)
+            env["AGY_PROXY_DIR"] = td
+            env["PYTHONPATH"] = os.path.dirname(os.path.abspath(__file__))
+            proc = subprocess.run(
+                [sys.executable, "-c", code],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
 
 class TestProxyHandshakeAndFraming(unittest.TestCase):
@@ -262,7 +302,7 @@ class TestProxyHandshakeAndFraming(unittest.TestCase):
                 f"CONNECT 127.0.0.1:{closed_port} HTTP/1.1\r\n"
                 f"Host: 127.0.0.1:{closed_port}\r\n\r\n".encode()
             )
-            data = _read_until_eof(s, timeout=5.0)
+            data = _read_until_eof(s, timeout=12.0 if sys.platform == "win32" else 5.0)
         self.assertTrue(
             data.startswith(b"HTTP/1.1 502 "),
             f"Expected 502 Bad Gateway before 200, got: {data!r}",

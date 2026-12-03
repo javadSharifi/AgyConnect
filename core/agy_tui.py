@@ -12,6 +12,7 @@ Provides a clean, non-confusing, animated dashboard with:
 import atexit
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -29,7 +30,7 @@ from rich.text import Text
 from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.containers import Container, Horizontal, ItemGrid, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import (
     Button,
@@ -59,14 +60,16 @@ Screen {
     background: #0f111a;
     color: #c0caf5;
     scrollbar-size: 1 1;
-    scrollbar-color: #3d59a1 #141724;
-    scrollbar-color-hover: #7aa2f7 #1c2033;
+    scrollbar-color: #5b7ce6 #161a2b;
+    scrollbar-color-hover: #89b4fa #242b47;
+    scrollbar-color-active: #7dcfff #2d375c;
 }
 
 VerticalScroll {
     scrollbar-size: 1 1;
-    scrollbar-color: #3d59a1 #141724;
-    scrollbar-color-hover: #7aa2f7 #1c2033;
+    scrollbar-color: #5b7ce6 #161a2b;
+    scrollbar-color-hover: #89b4fa #242b47;
+    scrollbar-color-active: #7dcfff #2d375c;
 }
 
 /* Dedicated Startup Gate (runs before dashboard appears) */
@@ -128,12 +131,18 @@ VerticalScroll {
 
 /* Top Header Bar */
 #top-bar {
-    height: 3;
+    height: auto;
+    min-height: 3;
     background: #161926;
     border-bottom: solid #292e42;
     padding: 0 2;
     layout: horizontal;
     align: left middle;
+}
+
+#top-bar.compact {
+    layout: vertical;
+    padding: 0 1;
 }
 
 #brand-title {
@@ -144,9 +153,34 @@ VerticalScroll {
     height: 3;
 }
 
+#top-bar.compact #brand-title {
+    width: 100%;
+    height: 1;
+}
+
+#top-actions {
+    width: auto;
+    height: auto;
+    layout: horizontal;
+    align: right middle;
+}
+
+#top-bar.compact #top-actions {
+    width: 100%;
+    layout: grid;
+    grid-size: 2;
+    grid-gutter: 0 1;
+}
+
+#top-bar.compact #top-actions > * {
+    width: 1fr;
+    min-width: 0;
+    margin-right: 0;
+}
+
 .top-pill-btn {
     width: auto;
-    min-width: 12;
+    min-width: 10;
     height: 3;
     margin-right: 1;
     padding: 0 1;
@@ -173,10 +207,10 @@ VerticalScroll {
 
 #update-pill {
     width: auto;
-    min-width: 18;
+    min-width: 14;
     height: 3;
     margin-right: 1;
-    padding: 0 2;
+    padding: 0 1;
     background: #473614;
     color: #ffd580;
     border: round #e0af68;
@@ -202,7 +236,7 @@ VerticalScroll {
 
 #status-pill {
     width: auto;
-    padding: 0 2;
+    padding: 0 1;
     height: 3;
     background: #1e2336;
     color: #a9b1d6;
@@ -239,6 +273,13 @@ VerticalScroll {
     align: left middle;
 }
 
+#nav-bar.compact {
+    layout: grid;
+    grid-size: 2;
+    grid-gutter: 0 1;
+    padding: 0 1;
+}
+
 .nav-btn {
     width: 1fr;
     height: 3;
@@ -248,6 +289,10 @@ VerticalScroll {
     border: round #2e3652;
     text-style: bold;
     transition: background 150ms, border 150ms, color 150ms;
+}
+
+#nav-bar.compact .nav-btn {
+    margin: 0;
 }
 
 .nav-btn:hover {
@@ -327,15 +372,18 @@ VerticalScroll {
 
 /* Tactile Action Bars & Buttons */
 .action-bar {
-    layout: horizontal;
+    layout: grid;
+    grid-gutter: 0 1;
+    width: 1fr;
     height: auto;
     margin-bottom: 1;
-    align: left middle;
 }
 
 .action-bar Button {
-    margin-right: 1;
-    min-width: 16;
+    width: 1fr;
+    min-width: 0;
+    margin-right: 0;
+    padding: 0 1;
 }
 
 Button {
@@ -429,6 +477,11 @@ Button.compact-btn {
     height: auto;
 }
 
+#autofix-banner.compact {
+    layout: vertical;
+    padding: 1 1;
+}
+
 #autofix-banner.hidden {
     display: none;
 }
@@ -436,6 +489,11 @@ Button.compact-btn {
 #autofix-text {
     width: 1fr;
     color: #f6d594;
+}
+
+#autofix-banner.compact #autofix-text {
+    width: 100%;
+    margin-bottom: 1;
 }
 
 /* Dashboard Bottom 2-Column Grid (Quick VPN + Quick Account Switcher) */
@@ -454,7 +512,7 @@ Button.compact-btn {
 #dash-vpn-box {
     background: #171b2b;
     border: round #2b324b;
-    padding: 1 2;
+    padding: 0 2;
     height: auto;
 }
 
@@ -462,7 +520,7 @@ Button.compact-btn {
     width: 100%;
     height: auto;
     align: center middle;
-    margin-bottom: 1;
+    margin-bottom: 0;
 }
 
 #btn-dash-vpn-power {
@@ -499,11 +557,37 @@ Button.compact-btn {
     color: #ffd580;
 }
 
+#btn-dash-vpn-power.vpn-repair {
+    background: #3a2411;
+    border: heavy #e0af68;
+    color: #ffd580;
+}
+
+.maint-banner {
+    width: 100%;
+    height: auto;
+    background: #33240f;
+    border: round #e0af68;
+    color: #ffd580;
+    padding: 0 1;
+    margin-bottom: 1;
+}
+
+.maint-banner.hidden {
+    display: none;
+}
+
+#vpn-health-line {
+    width: 100%;
+    height: auto;
+    margin-bottom: 1;
+}
+
 #dash-vpn-status {
     width: 100%;
     text-align: center;
     color: #a9b1d6;
-    margin-bottom: 1;
+    margin-bottom: 0;
 }
 
 #dash-vpn-progress-box {
@@ -519,20 +603,17 @@ Button.compact-btn {
 }
 
 #dash-vpn-sources {
-    layout: horizontal;
+    layout: grid;
+    grid-gutter: 0 1;
     height: auto;
-    width: 100%;
-    align: center middle;
+    width: 1fr;
 }
 
 #dash-vpn-sources Button {
     width: 1fr;
-    margin-right: 1;
-    padding: 0 1;
-}
-
-#dash-vpn-sources #btn-dash-vpn-file {
+    min-width: 0;
     margin-right: 0;
+    padding: 0 1;
 }
 
 /* Dashboard Quick Account Box */
@@ -581,8 +662,18 @@ Button.compact-btn {
     margin-bottom: 1;
 }
 
+#vpn-status-strip.compact {
+    layout: vertical;
+    padding: 1 1;
+}
+
 #vpn-status-text {
     width: 1fr;
+}
+
+#vpn-status-strip.compact #vpn-status-text {
+    width: 100%;
+    margin-bottom: 1;
 }
 
 #vpn-dpi-wrap {
@@ -590,6 +681,11 @@ Button.compact-btn {
     layout: horizontal;
     align: right middle;
     height: auto;
+}
+
+#vpn-status-strip.compact #vpn-dpi-wrap {
+    width: 100%;
+    align: left middle;
 }
 
 #vpn-dpi-label {
@@ -622,6 +718,10 @@ Button.compact-btn {
     align: left middle;
 }
 
+#vpn-view-toggle.compact {
+    layout: vertical;
+}
+
 #vpn-view-toggle.hidden {
     display: none;
 }
@@ -637,15 +737,24 @@ Button.compact-btn {
     height: 3;
 }
 
+#vpn-view-toggle.compact #vpn-view-hint {
+    width: 100%;
+    height: auto;
+    content-align: left middle;
+    margin-top: 1;
+}
+
 /* DataTable */
 DataTable {
     background: #131624;
     border: round #292e42;
-    height: 1fr;
-    min-height: 10;
+    height: auto;
+    min-height: 8;
+    max-height: 22;
     margin-bottom: 1;
     scrollbar-size: 1 1;
-    scrollbar-color: #3d59a1 #141724;
+    scrollbar-color: #5b7ce6 #161a2b;
+    scrollbar-color-hover: #89b4fa #242b47;
 }
 
 DataTable > .datatable--header {
@@ -700,13 +809,33 @@ ModalScreen {
 }
 
 .modal-box {
-    width: 72;
-    max-width: 92%;
+    width: 74;
+    max-width: 94%;
     height: auto;
-    max-height: 88%;
+    max-height: 92%;
     background: #191d2e;
     border: round #7aa2f7;
     padding: 1 2;
+}
+
+.modal-body-scroll {
+    height: auto;
+    max-height: 1fr;
+    width: 100%;
+}
+
+.modal-scroll-hint {
+    width: 100%;
+    height: 1;
+    background: #1e2640;
+    color: #7dcfff;
+    text-align: center;
+    text-style: bold;
+    margin-top: 1;
+}
+
+.modal-scroll-hint.hidden {
+    display: none;
 }
 
 .modal-title {
@@ -721,14 +850,18 @@ ModalScreen {
 }
 
 .modal-buttons {
-    layout: horizontal;
+    layout: grid;
+    grid-gutter: 0 1;
+    width: 1fr;
     height: auto;
     margin-top: 1;
-    align: right middle;
 }
 
 .modal-buttons Button {
-    margin-left: 1;
+    width: 1fr;
+    min-width: 0;
+    margin-left: 0;
+    padding: 0 1;
 }
 
 .field-row {
@@ -739,7 +872,7 @@ ModalScreen {
 }
 
 .field-label {
-    width: 24;
+    width: 22;
     color: #a9b1d6;
     content-align: left middle;
     height: 3;
@@ -750,7 +883,8 @@ ModalScreen {
 }
 
 TextArea {
-    height: 10;
+    height: 8;
+    min-height: 5;
     background: #111420;
     border: round #323b5c;
     margin-bottom: 1;
@@ -764,6 +898,30 @@ Input {
 
 Input:focus {
     border: round #7aa2f7;
+}
+
+/* Scroll Indicator Bar */
+#scroll-hint-bar {
+    width: 100%;
+    height: 1;
+    background: #1b233b;
+    color: #7dcfff;
+    text-align: center;
+    text-style: bold;
+}
+
+#scroll-hint-bar.at-bottom {
+    background: #161b2e;
+    color: #9ece6a;
+}
+
+#scroll-hint-bar:hover {
+    background: #263152;
+    color: #ffffff;
+}
+
+#scroll-hint-bar.hidden {
+    display: none;
 }
 
 Footer {
@@ -789,16 +947,120 @@ _NAV_BTN_MAP = {
     "tab-diag": "#nav-diag",
 }
 
+STARTUP_HARD_TIMEOUT_SEC = 22.0
+
 
 def _safe_str(val, fallback="-"):
     txt = str(val).strip() if val is not None else ""
     return txt if txt else fallback
 
 
-class ConfirmModal(ModalScreen):
+class HintVerticalScroll(VerticalScroll):
+    """VerticalScroll that notifies its active screen/app on scroll or size changes."""
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        super().watch_scroll_y(old_value, new_value)
+        self._notify_scroll_changed()
+
+    def watch_virtual_size(self, old_value, new_value) -> None:
+        self._notify_scroll_changed()
+
+    def on_resize(self, event) -> None:
+        self._notify_scroll_changed()
+
+    def _notify_scroll_changed(self) -> None:
+        def _emit() -> None:
+            for target in (getattr(self, "screen", None), getattr(self, "app", None)):
+                cb = getattr(target, "_on_scroll_changed", None)
+                if callable(cb):
+                    try:
+                        cb(self)
+                    except Exception:
+                        pass
+
+        try:
+            self.call_after_refresh(_emit)
+        except Exception:
+            pass
+
+
+class ScrollHintBar(Static):
+    """Clickable bottom hint bar that tells users when more content is below/above."""
+
+    def on_click(self) -> None:
+        app = getattr(self, "app", None)
+        if app and hasattr(app, "action_scroll_hint_click"):
+            app.action_scroll_hint_click()
+
+
+class BaseModal(ModalScreen):
+    """ModalScreen base with PgUp/PgDn body scrolling and an automatic scroll indicator."""
+
+    BINDINGS = [
+        Binding("escape", "cancel", "Cancel"),
+        Binding("pagedown", "scroll_modal_down", "Scroll ↓", show=False),
+        Binding("pageup", "scroll_modal_up", "Scroll ↑", show=False),
+    ]
+
+    def on_mount(self) -> None:
+        self._fit_modal_body()
+        self.call_after_refresh(self._update_modal_scroll_hint)
+        self.set_timer(0.06, self._update_modal_scroll_hint)
+
+    def on_resize(self, event) -> None:
+        self._fit_modal_body()
+        self.call_after_refresh(self._update_modal_scroll_hint)
+
+    def _fit_modal_body(self) -> None:
+        vs = self._get_modal_scroller()
+        if vs is None:
+            return
+        try:
+            screen_h = self.app.size.height or 24
+        except Exception:
+            screen_h = 24
+        vs.styles.max_height = max(5, screen_h - 14)
+
+    def _on_scroll_changed(self, _widget=None) -> None:
+        self._update_modal_scroll_hint()
+
+    def _get_modal_scroller(self):
+        try:
+            return self.query_one(".modal-body-scroll", VerticalScroll)
+        except Exception:
+            return None
+
+    def action_scroll_modal_down(self) -> None:
+        vs = self._get_modal_scroller()
+        if vs is not None and vs.max_scroll_y > 0:
+            vs.scroll_page_down(animate=False)
+
+    def action_scroll_modal_up(self) -> None:
+        vs = self._get_modal_scroller()
+        if vs is not None and vs.max_scroll_y > 0:
+            vs.scroll_page_up(animate=False)
+
+    def _update_modal_scroll_hint(self) -> None:
+        try:
+            hint = self.query_one(".modal-scroll-hint", Static)
+        except Exception:
+            return
+        vs = self._get_modal_scroller()
+        if vs is None or vs.max_scroll_y <= 0:
+            hint.add_class("hidden")
+            return
+        hint.remove_class("hidden")
+        if vs.scroll_y < vs.max_scroll_y:
+            pct = int(round((vs.scroll_y / max(1, vs.max_scroll_y)) * 100))
+            hint.update(f"↓ More options below — Scroll / PgDn ({pct}%)")
+        else:
+            hint.update("↑ End of dialog — Scroll / PgUp to go up")
+
+
+class ConfirmModal(BaseModal):
     """Reusable Yes/No confirmation modal."""
 
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    BINDINGS = BaseModal.BINDINGS
 
     def __init__(self, title, body, confirm_label="Confirm", confirm_variant="primary"):
         super().__init__()
@@ -810,8 +1072,10 @@ class ConfirmModal(ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical(classes="modal-box"):
             yield Label(self._title, classes="modal-title")
-            yield Static(self._body, classes="modal-desc")
-            with Horizontal(classes="modal-buttons"):
+            with HintVerticalScroll(classes="modal-body-scroll"):
+                yield Static(self._body, classes="modal-desc")
+            yield Static("", classes="modal-scroll-hint hidden")
+            with ItemGrid(classes="modal-buttons", min_column_width=16):
                 yield Button("Cancel", id="btn-cancel")
                 yield Button(self._confirm_label, variant=self._confirm_variant, id="btn-ok")
 
@@ -824,47 +1088,332 @@ class ConfirmModal(ModalScreen):
         self.dismiss(True)
 
 
-class PasteConfigsModal(ModalScreen):
-    """Modal for pasting V2Ray links, Base64, file path, or subscription URL."""
+class SafePasteArea(TextArea):
+    """TextArea that tolerates very large pasted config lists without crashing.
 
-    BINDINGS = [Binding("escape", "cancel", "Cancel")]
+    - Disables soft-wrapping so long single-line Base64 / VLESS links cannot
+      hang Textual's line wrapper.
+    - Very large pastes (>= PASTE_PREVIEW_THRESHOLD, > PASTE_MAX_PREVIEW_LINES,
+      or containing huge single lines) are stored safely in ``_buffered_text``
+      while the widget renders only a lightweight preview.
+    """
+
+    PASTE_LOAD_THRESHOLD = 4_000
+    PASTE_PREVIEW_THRESHOLD = 20_000
+    PASTE_MAX_PREVIEW_LINES = 100
+    PASTE_MAX_LINE_LEN = 1_500
+    PASTE_MAX_CHARS = 4_000_000
+
+    def __init__(self, text: str = "", **kwargs) -> None:
+        kwargs.setdefault("soft_wrap", False)
+        super().__init__(text, **kwargs)
+        self._buffered_text = None
+        self._preview_text = None
+
+    def _clamp_paste(self, text: str) -> str:
+        text = text or ""
+        if len(text) > self.PASTE_MAX_CHARS:
+            try:
+                self.app.notify(
+                    "Pasted text was very large; only the first portion was kept.",
+                    severity="warning",
+                    timeout=4.0,
+                )
+            except Exception:
+                pass
+            text = text[: self.PASTE_MAX_CHARS]
+        return text
+
+    def _needs_buffered_preview(self, text: str) -> bool:
+        if len(text) >= self.PASTE_PREVIEW_THRESHOLD:
+            return True
+        lines = text.splitlines()
+        if len(lines) > self.PASTE_MAX_PREVIEW_LINES:
+            return True
+        return any(len(ln) > self.PASTE_MAX_LINE_LEN for ln in lines[:40])
+
+    def _build_preview(self, text: str) -> str:
+        lines = text.splitlines()
+        head = [
+            (ln[:120] + "..." if len(ln) > 120 else ln)
+            for ln in lines[:20]
+        ]
+        kb = len(text) / 1024.0
+        extra = max(0, len(lines) - len(head))
+        footer = (
+            f"\n--- [Safely buffered {len(lines)} lines ({kb:.1f} KB) in memory. "
+            f"{extra} more line(s) hidden to prevent terminal crash — click Scan Only to test all] ---"
+        )
+        return "\n".join(head) + footer
+
+    def _apply_large_text(self, text: str) -> None:
+        existing_full = self.get_full_text()
+        if existing_full.strip() and not self._buffered_text:
+            combined = existing_full.rstrip("\n") + "\n" + text
+        elif self._buffered_text and self.text == self._preview_text:
+            combined = self._buffered_text.rstrip("\n") + "\n" + text
+        else:
+            combined = text
+        combined = self._clamp_paste(combined)
+        if self._needs_buffered_preview(combined):
+            self._buffered_text = combined
+            preview = self._build_preview(combined)
+            self._preview_text = preview
+            self.load_text(preview)
+            try:
+                self.app.notify(
+                    f"Large paste ({len(combined.splitlines())} lines) buffered safely for scanning.",
+                    timeout=3.5,
+                )
+            except Exception:
+                pass
+        else:
+            self._buffered_text = None
+            self._preview_text = None
+            self.load_text(combined)
+        self.move_cursor(self.document.end)
+        self.focus()
+
+    def get_full_text(self) -> str:
+        if self._buffered_text is not None:
+            if self.text == self._preview_text:
+                return self._buffered_text
+            if not self.text.strip():
+                self._buffered_text = None
+                self._preview_text = None
+                return ""
+            return self._buffered_text
+        return self.text
+
+    async def _on_paste(self, event) -> None:
+        try:
+            text = self._clamp_paste(getattr(event, "text", "") or "")
+            if (
+                self._buffered_text is not None
+                or len(text) >= self.PASTE_LOAD_THRESHOLD
+                or self._needs_buffered_preview(text)
+            ):
+                event.stop()
+                event.prevent_default()
+                self._apply_large_text(text)
+                return
+            event.text = text
+            await super()._on_paste(event)
+        except Exception:
+            try:
+                event.stop()
+                event.prevent_default()
+            except Exception:
+                pass
+            try:
+                self._apply_large_text(self._clamp_paste(getattr(event, "text", "") or ""))
+            except Exception:
+                pass
+
+    def action_paste(self) -> None:
+        try:
+            text = self._clamp_paste(self.app.clipboard or "")
+            if (
+                self._buffered_text is not None
+                or len(text) >= self.PASTE_LOAD_THRESHOLD
+                or self._needs_buffered_preview(text)
+            ):
+                self._apply_large_text(text)
+                return
+            super().action_paste()
+        except Exception:
+            try:
+                self._apply_large_text(self._clamp_paste(self.app.clipboard or ""))
+            except Exception:
+                pass
+
+
+class ImportConfigsModal(BaseModal):
+    """Import configs from a local file into configs.txt."""
+
+    BINDINGS = BaseModal.BINDINGS
+
+    def __init__(self, target_path: str = ""):
+        super().__init__()
+        self._target_path = target_path
 
     def compose(self) -> ComposeResult:
+        dest_hint = f"\nTarget configs file: {self._target_path}" if self._target_path else ""
         with Vertical(classes="modal-box"):
-            yield Label("Paste Configs or Subscription URL", classes="modal-title")
-            yield Static(
-                "Paste vless://, vmess://, trojan://, ss:// links, Base64 text, "
-                "a local file path, or an https:// subscription URL.",
-                classes="modal-desc",
-            )
-            yield TextArea("", id="paste-area")
-            with Horizontal(classes="modal-buttons"):
-                yield Button("Cancel", id="btn-cancel")
-                yield Button("Scan Only", id="btn-scan-only")
-                yield Button("Scan & Connect", variant="success", id="btn-scan-connect")
+            yield Label("Import Configs From File", classes="modal-title")
+            with HintVerticalScroll(classes="modal-body-scroll"):
+                yield Static(
+                    "Choose a .txt / .json file containing vless://, vmess://, trojan://, ss:// links "
+                    "or subscription text. Valid links are saved into configs.txt and tested from there."
+                    + dest_hint,
+                    classes="modal-desc",
+                )
+                with Horizontal(classes="field-row"):
+                    yield Label("File path:", classes="field-label")
+                    yield Input(placeholder=r"e.g. C:\Users\me\Downloads\configs.txt", id="import-path")
+            yield Static("", classes="modal-scroll-hint hidden")
+            with ItemGrid(classes="modal-buttons", min_column_width=16):
+                yield Button("Browse...", id="btn-import-browse")
+                yield Button("Cancel", id="btn-cancel-import")
+                yield Button("Import & Test", variant="success", id="btn-import-run")
 
     def on_mount(self) -> None:
-        self.query_one("#paste-area", TextArea).focus()
+        super().on_mount()
+        self.query_one("#import-path", Input).focus()
+
+    @on(Button.Pressed, "#btn-cancel-import")
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    @on(Button.Pressed, "#btn-import-browse")
+    def _on_browse(self) -> None:
+        btn = self.query_one("#btn-import-browse", Button)
+        btn.disabled = True
+        btn.label = "Opening..."
+        self._browse_worker()
+
+    @work(thread=True)
+    def _browse_worker(self) -> None:
+        path = _pick_configs_file()
+        self.app.call_from_thread(self._after_browse, path)
+
+    def _after_browse(self, path: str) -> None:
+        try:
+            btn = self.query_one("#btn-import-browse", Button)
+            btn.disabled = False
+            btn.label = "Browse..."
+        except Exception:
+            pass
+        if path:
+            try:
+                self.query_one("#import-path", Input).value = path
+            except Exception:
+                pass
+        else:
+            try:
+                self.app.notify(
+                    "File picker cancelled or unavailable. You can type or paste the file path manually.",
+                    severity="warning",
+                )
+            except Exception:
+                pass
+
+    @on(Button.Pressed, "#btn-import-run")
+    def _on_import(self) -> None:
+        path = self.query_one("#import-path", Input).value.strip()
+        self.dismiss({"path": path} if path else None)
+
+
+def _pick_configs_file():
+    """Best-effort native file picker in an isolated subprocess; returns '' if unavailable."""
+    script = (
+        "import tkinter as tk\n"
+        "from tkinter import filedialog\n"
+        "root = tk.Tk()\n"
+        "root.withdraw()\n"
+        "try:\n"
+        "    root.attributes('-topmost', True)\n"
+        "except Exception:\n"
+        "    pass\n"
+        "path = filedialog.askopenfilename(\n"
+        "    title='Select a configs file',\n"
+        "    filetypes=[('Config files', '*.txt *.json *.conf *.list'), ('All files', '*.*')],\n"
+        ")\n"
+        "root.destroy()\n"
+        "print(path or '')\n"
+    )
+    try:
+        r = subprocess.run(
+            [sys.executable, "-c", script],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            **agy_launcher._subprocess_flags(),
+        )
+        if r.returncode == 0:
+            return (r.stdout or "").strip()
+    except Exception:
+        pass
+    return ""
+
+
+class PasteConfigsModal(BaseModal):
+    """Modal for pasting V2Ray links, Base64, file path, or subscription URL."""
+
+    BINDINGS = BaseModal.BINDINGS
+
+    def __init__(self, configs_path: str = "", configs_count: int = 0):
+        super().__init__()
+        self._configs_path = configs_path
+        self._configs_count = configs_count
+
+    def compose(self) -> ComposeResult:
+        maint = agy_vpn.maintenance_mode()
+        cfg_hint = (
+            f"Tip: Pasting large lists in a terminal can be unstable. Put your configs in:\n"
+            f"  {self._configs_path or 'configs.txt'}\n"
+            "or click Import File / Test configs.txt below to read and test directly from file."
+        )
+        with Vertical(classes="modal-box"):
+            yield Label("Paste Configs or Subscription URL", classes="modal-title")
+            with HintVerticalScroll(classes="modal-body-scroll"):
+                yield Static(
+                    "Paste vless://, vmess://, trojan://, ss:// links, Base64 text, "
+                    "a local file path, or an https:// subscription URL.",
+                    classes="modal-desc",
+                )
+                if maint:
+                    yield Static(
+                        f"[#e0af68]{agy_vpn.MAINTENANCE_LABEL}[/#e0af68] — Built-in VPN connection is disabled. "
+                        "Configs will only be scanned and tested.",
+                        classes="maint-banner",
+                    )
+                yield SafePasteArea("", id="paste-area")
+                yield Static(cfg_hint, classes="modal-desc")
+            yield Static("", classes="modal-scroll-hint hidden")
+            with ItemGrid(classes="modal-buttons", min_column_width=15):
+                yield Button(f"📄 Test configs.txt ({self._configs_count})", id="btn-paste-use-file")
+                yield Button("📥 Import File", id="btn-paste-import")
+                yield Button("Cancel", id="btn-cancel")
+                yield Button("Scan Only", variant="primary", id="btn-scan-only")
+                yield Button(
+                    "Scan & Connect" if not maint else "VPN Maint.",
+                    variant="success" if not maint else "default",
+                    id="btn-scan-connect",
+                    disabled=maint,
+                )
+
+    def on_mount(self) -> None:
+        super().on_mount()
+        self.query_one("#paste-area", SafePasteArea).focus()
 
     @on(Button.Pressed, "#btn-cancel")
     def action_cancel(self) -> None:
         self.dismiss(None)
 
+    @on(Button.Pressed, "#btn-paste-use-file")
+    def _on_use_file(self) -> None:
+        self.dismiss({"action": "use_file"})
+
+    @on(Button.Pressed, "#btn-paste-import")
+    def _on_import_file(self) -> None:
+        self.dismiss({"action": "import_file"})
+
     @on(Button.Pressed, "#btn-scan-only")
     def _on_scan_only(self) -> None:
-        txt = self.query_one("#paste-area", TextArea).text.strip()
+        txt = self.query_one("#paste-area", SafePasteArea).get_full_text().strip()
         self.dismiss({"text": txt, "connect": False} if txt else None)
 
     @on(Button.Pressed, "#btn-scan-connect")
     def _on_scan_connect(self) -> None:
-        txt = self.query_one("#paste-area", TextArea).text.strip()
+        txt = self.query_one("#paste-area", SafePasteArea).get_full_text().strip()
         self.dismiss({"text": txt, "connect": True} if txt else None)
 
 
-class ScannerSettingsModal(ModalScreen):
+class ScannerSettingsModal(BaseModal):
     """Modal for Anti-DPI, Base/Clean-IP, Free List limit, Xray, and Browser Session."""
 
-    BINDINGS = [Binding("escape", "cancel", "Close")]
+    BINDINGS = BaseModal.BINDINGS
 
     def __init__(self, cfg, pdir):
         super().__init__()
@@ -876,40 +1425,42 @@ class ScannerSettingsModal(ModalScreen):
         xray_path = agy_checker.find_xray_binary(self._pdir)
         with Vertical(classes="modal-box"):
             yield Label("VPN & Scanner Settings", classes="modal-title")
-            with Horizontal(classes="field-row"):
-                yield Label("Anti-DPI TLS Fragment:", classes="field-label")
-                yield Switch(value=bool(self._cfg.get("anti_dpi")), id="set-dpi")
-            with Horizontal(classes="field-row"):
-                yield Label("Base / Clean IP Link:", classes="field-label")
-                yield Input(
-                    value=self._cfg.get("base", ""),
-                    placeholder="Optional vless://... or file path",
-                    id="set-base",
+            with HintVerticalScroll(classes="modal-body-scroll"):
+                with Horizontal(classes="field-row"):
+                    yield Label("Anti-DPI TLS Fragment:", classes="field-label")
+                    yield Switch(value=bool(self._cfg.get("anti_dpi")), id="set-dpi")
+                with Horizontal(classes="field-row"):
+                    yield Label("Base / Clean IP Link:", classes="field-label")
+                    yield Input(
+                        value=self._cfg.get("base", ""),
+                        placeholder="Optional vless://... or file path",
+                        id="set-base",
+                    )
+                with Horizontal(classes="field-row"):
+                    yield Label("Free List Source:", classes="field-label")
+                    source_opts = [(s, s) for s in agy_checker.FREE_SOURCES]
+                    yield Select(source_opts, value=self._cfg.get("source", "top100"), allow_blank=False, id="set-source")
+                with Horizontal(classes="field-row"):
+                    yield Label("Free List Limit:", classes="field-label")
+                    yield Input(
+                        value=str(self._cfg.get("free_limit", 40)),
+                        placeholder="40",
+                        id="set-limit",
+                    )
+                yield Static(
+                    f"Xray-core: {'Installed (' + xray_path + ')' if xray_path else 'Not installed'}\n"
+                    f"Google Browser Session: {'Signed in (Full check active)' if br_signed else 'Not signed in (Fast API mode)'}",
+                    classes="modal-desc",
+                    id="set-tools-info",
                 )
-            with Horizontal(classes="field-row"):
-                yield Label("Free List Source:", classes="field-label")
-                source_opts = [(s, s) for s in agy_checker.FREE_SOURCES]
-                yield Select(source_opts, value=self._cfg.get("source", "top100"), allow_blank=False, id="set-source")
-            with Horizontal(classes="field-row"):
-                yield Label("Free List Limit:", classes="field-label")
-                yield Input(
-                    value=str(self._cfg.get("free_limit", 40)),
-                    placeholder="40",
-                    id="set-limit",
-                )
-            yield Static(
-                f"Xray-core: {'Installed (' + xray_path + ')' if xray_path else 'Not installed'}\n"
-                f"Google Browser Session: {'Signed in (Full check active)' if br_signed else 'Not signed in (Fast API mode)'}",
-                classes="modal-desc",
-                id="set-tools-info",
-            )
-            with Horizontal(classes="action-bar"):
-                yield Button("Install / Update Xray", id="btn-xray")
-                if br_signed:
-                    yield Button("Logout Browser Session", variant="warning", id="btn-br-logout")
-                else:
-                    yield Button("Browser Sign-In", id="btn-br-login")
-            with Horizontal(classes="modal-buttons"):
+                with ItemGrid(classes="action-bar", min_column_width=22):
+                    yield Button("Install / Update Xray", id="btn-xray")
+                    if br_signed:
+                        yield Button("Logout Browser Session", variant="warning", id="btn-br-logout")
+                    else:
+                        yield Button("Browser Sign-In", id="btn-br-login")
+            yield Static("", classes="modal-scroll-hint hidden")
+            with ItemGrid(classes="modal-buttons", min_column_width=16):
                 yield Button("Cancel", id="btn-cancel")
                 yield Button("Save Settings", variant="primary", id="btn-save")
 
@@ -943,10 +1494,14 @@ class ScannerSettingsModal(ModalScreen):
         self.dismiss({"action": "browser_logout"})
 
 
-class AddAccountModal(ModalScreen):
+class AddAccountModal(BaseModal):
     """Cancel-safe 2-step wizard for adding a new Google account to Antigravity."""
 
-    BINDINGS = [Binding("escape", "cancel_wizard", "Cancel")]
+    BINDINGS = [
+        Binding("escape", "cancel_wizard", "Cancel"),
+        Binding("pagedown", "scroll_modal_down", "Scroll ↓", show=False),
+        Binding("pageup", "scroll_modal_up", "Scroll ↑", show=False),
+    ]
 
     def __init__(self, pdir, attach_proxy):
         super().__init__()
@@ -958,21 +1513,24 @@ class AddAccountModal(ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical(classes="modal-box"):
             yield Label("Add New Antigravity Account", classes="modal-title")
-            yield Static(
-                "Preparing clean sign-in window (your current account is safely backed up)...",
-                classes="modal-desc",
-                id="add-acc-msg",
-            )
-            yield Input(
-                value="",
-                placeholder="Profile name (e.g. work, personal)",
-                id="add-acc-name",
-            )
-            with Horizontal(classes="modal-buttons"):
+            with HintVerticalScroll(classes="modal-body-scroll"):
+                yield Static(
+                    "Preparing clean sign-in window (your current account is safely backed up)...",
+                    classes="modal-desc",
+                    id="add-acc-msg",
+                )
+                yield Input(
+                    value="",
+                    placeholder="Profile name (e.g. work, personal)",
+                    id="add-acc-name",
+                )
+            yield Static("", classes="modal-scroll-hint hidden")
+            with ItemGrid(classes="modal-buttons", min_column_width=18):
                 yield Button("Cancel & Restore", variant="warning", id="btn-cancel")
                 yield Button("I Signed In → Next", variant="primary", id="btn-next")
 
     def on_mount(self) -> None:
+        super().on_mount()
         self.query_one("#add-acc-name", Input).display = False
         self.query_one("#btn-next", Button).disabled = True
         self._start_begin()
@@ -1039,7 +1597,7 @@ class AddAccountModal(ModalScreen):
     def _detect_live_login(self) -> None:
         try:
             live = agy_accounts.capture_live_state()
-            if not live.get("keyring") and not live.get("files"):
+            if not agy_accounts._has_session_credentials(live):
                 agy_accounts.cancel_add_account(
                     pdir=self._pdir,
                     attach_proxy=self._attach_proxy,
@@ -1093,12 +1651,15 @@ class AgyConnectTUI(App):
     ALLOW_SELECT = False
 
     BINDINGS = [
-        Binding("1", "switch_tab('tab-dashboard')", "Dashboard"),
-        Binding("2", "switch_tab('tab-vpn')", "VPN & Scanner"),
-        Binding("3", "switch_tab('tab-accounts')", "Accounts"),
-        Binding("4", "switch_tab('tab-diag')", "Diagnostics"),
+        Binding("1", "switch_tab('tab-dashboard')", "Tabs", key_display="1-4"),
+        Binding("2", "switch_tab('tab-vpn')", "VPN", show=False),
+        Binding("3", "switch_tab('tab-accounts')", "Accounts", show=False),
+        Binding("4", "switch_tab('tab-diag')", "Diag", show=False),
         Binding("r", "refresh_all", "Refresh"),
-        Binding("c", "toggle_proxy", "Proxy On/Off"),
+        Binding("c", "toggle_proxy", "Proxy"),
+        Binding("l", "launch_antigravity", "Launch"),
+        Binding("pagedown", "scroll_page_down", "Scroll ↓"),
+        Binding("pageup", "scroll_page_up", "Scroll ↑"),
         Binding("q", "quit", "Quit"),
     ]
 
@@ -1116,6 +1677,16 @@ class AgyConnectTUI(App):
         self.last_scan_results = []
         self.vpn_table_mode = "pool"  # "pool" | "scan"
         self.scan_busy = False
+        self._launch_busy = False
+        self._refresh_busy = False
+        self._acc_poll_busy = False
+        self.vpn_maintenance = agy_vpn.maintenance_mode()
+        self.health_verdict = None
+        if self.vpn_maintenance:
+            try:
+                agy_vpn.disable_for_maintenance(self.pdir)
+            except Exception:
+                pass
         self._startup_dismissed = bool(skip_startup)
         self._blink_state = False
         self._spin_idx = 0
@@ -1143,12 +1714,13 @@ class AgyConnectTUI(App):
         ]
 
     def compose(self) -> ComposeResult:
-        with Horizontal(id="top-bar"):
+        with Container(id="top-bar"):
             yield Label(f"◆ AgyConnect  [dim]v{agy_version.VERSION}[/dim]", id="brand-title")
-            yield Button("💬 Telegram", id="btn-top-tg", classes="top-pill-btn")
-            yield Button("⭐ Star GitHub", id="btn-top-gh", classes="top-pill-btn")
-            yield Button("🔔 Update!", id="update-pill", classes="hidden")
-            yield Static("● CHECKING...", id="status-pill")
+            with Horizontal(id="top-actions"):
+                yield Button("💬 Telegram", id="btn-top-tg", classes="top-pill-btn")
+                yield Button("⭐ Star GitHub", id="btn-top-gh", classes="top-pill-btn")
+                yield Button("🔔 Update!", id="update-pill", classes="hidden")
+                yield Static("● CHECKING...", id="status-pill")
 
         # Dedicated Startup Gate (shown exclusively until startup finishes)
         with Container(id="startup-gate", classes="hidden" if self.skip_startup else ""):
@@ -1160,7 +1732,7 @@ class AgyConnectTUI(App):
 
         # Main Control Center Shell (hidden while startup runs)
         with Vertical(id="app-shell", classes="" if self.skip_startup else "hidden"):
-            with Horizontal(id="nav-bar"):
+            with Container(id="nav-bar"):
                 yield Button("1 · Dashboard", id="nav-dashboard", classes="nav-btn nav-active")
                 yield Button("2 · VPN & Scanner", id="nav-vpn", classes="nav-btn")
                 yield Button("3 · Accounts", id="nav-accounts", classes="nav-btn")
@@ -1169,8 +1741,14 @@ class AgyConnectTUI(App):
             with ContentSwitcher(initial="tab-dashboard", id="main-switcher"):
                 # ---------------- TAB 1: DASHBOARD ----------------
                 with Vertical(id="tab-dashboard", classes="tab-page"):
-                    with VerticalScroll(classes="section-scroll"):
-                        with Horizontal(id="autofix-banner", classes="hidden"):
+                    with HintVerticalScroll(classes="section-scroll", id="scroll-tab-dashboard"):
+                        yield Static(
+                            f"🛠 [bold]{agy_vpn.MAINTENANCE_LABEL}[/bold] — Built-in VPN is temporarily disabled. "
+                            "Config Checker stays active: drop your config file into configs.txt (or Import File) to test.",
+                            id="dash-maint-banner",
+                            classes="maint-banner" + ("" if self.vpn_maintenance else " hidden"),
+                        )
+                        with Container(id="autofix-banner", classes="hidden"):
                             yield Static("", id="autofix-text")
                             yield Button("⚡ Auto-Fix VPN", variant="warning", id="btn-banner-autofix")
 
@@ -1185,24 +1763,33 @@ class AgyConnectTUI(App):
                                 yield Label("👤 Active Account", classes="card-title")
                                 yield Static("Loading...", classes="card-body", id="card-account-body")
 
-                        with Horizontal(classes="action-bar"):
+                        with ItemGrid(classes="action-bar", min_column_width=22):
+                            yield Button("🚀 Launch Antigravity", variant="primary", id="btn-dash-launch")
                             yield Button("▶ Enable Proxy", variant="success", id="btn-dash-proxy")
                             yield Button("🔍 Check IP", id="btn-dash-ip")
                             yield Button("↻ Refresh", id="btn-dash-refresh")
 
                         with Container(id="dash-bottom-grid"):
                             with Vertical(id="dash-vpn-box"):
-                                yield Label("🛡 Quick VPN (Top 5 Auto-Connect)", classes="card-title")
+                                yield Label(
+                                    "🛡 Built-in VPN (Under Maintenance) & Checker"
+                                    if self.vpn_maintenance
+                                    else "🛡 Quick VPN (Top 5 Auto-Connect)",
+                                    id="dash-vpn-title",
+                                    classes="card-title",
+                                )
                                 with Container(id="vpn-power-wrap"):
                                     yield Button("⏻\nOFF", id="btn-dash-vpn-power")
                                 yield Static("Click ⏻ or pick a source below to find Top 5 & connect", id="dash-vpn-status")
                                 with Vertical(id="dash-vpn-progress-box", classes="hidden"):
                                     yield Static("Scanning...", id="dash-vpn-progress-lbl")
                                     yield ProgressBar(total=100, show_eta=False, id="dash-vpn-progress-bar")
-                                with Horizontal(id="dash-vpn-sources"):
-                                    yield Button("🌐 Free", id="btn-dash-vpn-free", classes="compact-btn")
+                                with ItemGrid(id="dash-vpn-sources", min_column_width=17):
+                                    yield Button("🌐 Test Free" if self.vpn_maintenance else "🌐 Free", id="btn-dash-vpn-free", classes="compact-btn")
                                     yield Button("📋 Sub / Manual", id="btn-dash-vpn-paste", classes="compact-btn")
                                     yield Button("📄 configs.txt", id="btn-dash-vpn-file", classes="compact-btn")
+                                    yield Button("📥 Import File", id="btn-dash-vpn-import", classes="compact-btn")
+                                    yield Button("📝 Open File", id="btn-dash-vpn-edit", classes="compact-btn")
 
                             with Vertical(id="dash-account-box"):
                                 with Horizontal(id="dash-account-head"):
@@ -1213,50 +1800,64 @@ class AgyConnectTUI(App):
 
                 # ---------------- TAB 2: VPN & SCANNER ----------------
                 with Vertical(id="tab-vpn", classes="tab-page"):
-                    with Horizontal(id="vpn-status-strip"):
-                        yield Static("Built-in VPN: Loading...", id="vpn-status-text")
-                        with Horizontal(id="vpn-dpi-wrap"):
-                            yield Label("Anti-DPI:", id="vpn-dpi-label")
-                            yield Switch(value=self.scanner_cfg["anti_dpi"], id="switch-dpi")
-                            yield Button("⚙ Settings", id="btn-scan-settings", classes="compact-btn")
+                    with HintVerticalScroll(classes="section-scroll", id="scroll-tab-vpn"):
+                        yield Static(
+                            f"🛠 [bold]{agy_vpn.MAINTENANCE_LABEL}[/bold] — Built-in VPN connection is disabled. "
+                            "Config Checker is active: put your configs in configs.txt (or click Import File) and click Test configs.txt.",
+                            id="vpn-maint-banner",
+                            classes="maint-banner" + ("" if self.vpn_maintenance else " hidden"),
+                        )
+                        with Container(id="vpn-status-strip"):
+                            yield Static("Built-in VPN: Loading...", id="vpn-status-text")
+                            with Horizontal(id="vpn-dpi-wrap"):
+                                yield Label("Anti-DPI:", id="vpn-dpi-label")
+                                yield Switch(value=self.scanner_cfg["anti_dpi"], id="switch-dpi")
+                                yield Button("⚙ Settings", id="btn-scan-settings", classes="compact-btn")
 
-                    with Horizontal(classes="action-bar"):
-                        yield Button("▶ Connect VPN", variant="success", id="btn-vpn-toggle")
-                        yield Button("⚡ Re-Test Top 5", variant="primary", id="btn-vpn-bench")
-                        yield Button("📋 Paste / Sub", id="btn-scan-paste")
-                        yield Button("🌐 Free Top 5", id="btn-scan-free")
-                        yield Button("🗑 Clear", variant="error", id="btn-vpn-clear")
+                        yield Static("Health: checking...", id="vpn-health-line")
+                        yield Static("", id="vpn-configs-info", classes="modal-desc")
 
-                    with Vertical(id="scan-progress-box", classes="hidden"):
-                        yield Static("Preparing...", id="scan-progress-label")
-                        yield ProgressBar(total=100, show_eta=False, id="scan-progress-bar")
+                        with ItemGrid(classes="action-bar", min_column_width=22):
+                            yield Button("▶ Connect VPN", variant="success", id="btn-vpn-toggle")
+                            yield Button("⚡ Re-Test Top 5", variant="primary", id="btn-vpn-bench")
+                            yield Button("📄 Test configs.txt", variant="primary", id="btn-scan-file")
+                            yield Button("📥 Import File", id="btn-scan-import")
+                            yield Button("📝 Open configs.txt", id="btn-scan-edit")
+                            yield Button("📋 Paste / Sub", id="btn-scan-paste")
+                            yield Button("🌐 Test Free List" if self.vpn_maintenance else "🌐 Free Top 5", id="btn-scan-free")
+                            yield Button("🗑 Clear", variant="error", id="btn-vpn-clear")
 
-                    with Horizontal(id="vpn-view-toggle", classes="hidden"):
-                        yield Button("Saved Top 5 Pool", variant="primary", id="btn-view-pool", classes="compact-btn")
-                        yield Button("Last Scan Results", id="btn-view-scan", classes="compact-btn")
-                        yield Static("Click row to connect", id="vpn-view-hint")
+                        with Vertical(id="scan-progress-box", classes="hidden"):
+                            yield Static("Preparing...", id="scan-progress-label")
+                            yield ProgressBar(total=100, show_eta=False, id="scan-progress-bar")
 
-                    yield DataTable(id="vpn-table", cursor_type="row")
+                        with Container(id="vpn-view-toggle", classes="hidden"):
+                            yield Button("Saved Top 5 Pool", variant="primary", id="btn-view-pool", classes="compact-btn")
+                            yield Button("Last Scan Results", id="btn-view-scan", classes="compact-btn")
+                            yield Static("Click row to connect", id="vpn-view-hint")
+
+                        yield DataTable(id="vpn-table", cursor_type="row")
 
                 # ---------------- TAB 3: ACCOUNTS ----------------
                 with Vertical(id="tab-accounts", classes="tab-page"):
-                    yield Static("Loading account status...", id="acc-header-strip")
-                    yield Static("", id="acc-conflict-banner", classes="hidden")
-                    yield DataTable(id="acc-table", cursor_type="row")
-                    with Horizontal(classes="action-bar"):
-                        yield Button("⇄ Switch Selected", variant="primary", id="btn-acc-switch")
-                        yield Button("+ Add Account", variant="success", id="btn-acc-add")
-                        yield Button("🗑 Delete Selected", variant="error", id="btn-acc-delete")
-                        yield Button("↻ Refresh", id="btn-acc-refresh")
+                    with HintVerticalScroll(classes="section-scroll", id="scroll-tab-accounts"):
+                        yield Static("Loading account status...", id="acc-header-strip")
+                        yield Static("", id="acc-conflict-banner", classes="hidden")
+                        yield DataTable(id="acc-table", cursor_type="row")
+                        with ItemGrid(classes="action-bar", min_column_width=22):
+                            yield Button("⇄ Switch Selected", variant="primary", id="btn-acc-switch")
+                            yield Button("+ Add Account", variant="success", id="btn-acc-add")
+                            yield Button("🗑 Delete Selected", variant="error", id="btn-acc-delete")
+                            yield Button("↻ Refresh", id="btn-acc-refresh")
 
                 # ---------------- TAB 4: DIAGNOSTICS ----------------
                 with Vertical(id="tab-diag", classes="tab-page"):
-                    with VerticalScroll(classes="section-scroll"):
+                    with HintVerticalScroll(classes="section-scroll", id="scroll-tab-diag"):
                         with Container(id="diag-grid"):
                             with Vertical(classes="panel-box"):
                                 yield Label("🌐 Outbound IP & Endpoint Health", classes="card-title")
                                 yield Static("Run a deep check to inspect Exit IP, Gemini API, and Antigravity endpoints.", id="diag-ip-body")
-                                with Horizontal(classes="action-bar"):
+                                with ItemGrid(classes="action-bar", min_column_width=22):
                                     yield Button("🔍 Run Deep Check", variant="primary", id="btn-diag-ip")
                                     yield Button("🌐 Browser Check", id="btn-diag-browser")
                                     yield Button("🔧 Install Xray", id="btn-diag-xray")
@@ -1264,8 +1865,10 @@ class AgyConnectTUI(App):
                             with Vertical(classes="panel-box"):
                                 yield Label("⚙ System & Updates", classes="card-title")
                                 yield Static("Loading system details...", id="diag-sys-body")
-                                with Horizontal(classes="action-bar"):
+                                with ItemGrid(classes="action-bar", min_column_width=26):
                                     yield Button("🔄 Check & Apply Update", variant="primary", id="btn-diag-update")
+
+            yield ScrollHintBar("", id="scroll-hint-bar", classes="hidden")
 
         yield Footer()
 
@@ -1285,21 +1888,129 @@ class AgyConnectTUI(App):
         self._render_startup_steps()
         self.set_interval(0.15, self._tick_animations)
         self.set_interval(0.65, self._tick_update_blink)
+        self.set_interval(5.0, self._poll_account_autosave)
         self._refresh_status_worker(check_update=True)
         if not self.skip_startup:
+            self.set_timer(STARTUP_HARD_TIMEOUT_SEC, self._startup_hard_timeout)
             self._run_startup_worker()
+        self.call_after_refresh(self._update_scroll_hint)
 
     def on_resize(self, event) -> None:
         self._apply_responsive_layout(event.size.width)
+        self.call_after_refresh(self._update_scroll_hint)
 
     def _apply_responsive_layout(self, width: int) -> None:
         compact = width < 96
-        for cid in ("#cards-row", "#dash-bottom-grid"):
-            w = self.query_one(cid)
-            if compact:
-                w.add_class("compact")
+        narrow_top = width < 108
+        for cid in (
+            "#cards-row",
+            "#dash-bottom-grid",
+            "#nav-bar",
+            "#autofix-banner",
+            "#vpn-status-strip",
+            "#vpn-view-toggle",
+        ):
+            try:
+                w = self.query_one(cid)
+                if compact:
+                    w.add_class("compact")
+                else:
+                    w.remove_class("compact")
+            except Exception:
+                pass
+        try:
+            top_bar = self.query_one("#top-bar")
+            if narrow_top:
+                top_bar.add_class("compact")
             else:
-                w.remove_class("compact")
+                top_bar.remove_class("compact")
+        except Exception:
+            pass
+        try:
+            self.query_one(Footer).compact = width < 100
+        except Exception:
+            pass
+
+    def _active_scroller(self):
+        try:
+            return self.query_one(f"#scroll-{self.active_tab}", VerticalScroll)
+        except Exception:
+            return None
+
+    def _active_table(self):
+        tbl_id = {
+            "tab-vpn": "#vpn-table",
+            "tab-accounts": "#acc-table",
+            "tab-dashboard": "#dash-acc-table",
+        }.get(self.active_tab)
+        if not tbl_id:
+            return None
+        try:
+            return self.query_one(tbl_id, DataTable)
+        except Exception:
+            return None
+
+    def _on_scroll_changed(self, _widget=None) -> None:
+        self._update_scroll_hint()
+
+    def _update_scroll_hint(self) -> None:
+        try:
+            bar = self.query_one("#scroll-hint-bar", ScrollHintBar)
+        except Exception:
+            return
+        if not self._startup_dismissed:
+            bar.add_class("hidden")
+            return
+        vs = self._active_scroller()
+        tbl = self._active_table()
+        if vs is not None and vs.max_scroll_y > 0:
+            bar.remove_class("hidden")
+            if vs.scroll_y < vs.max_scroll_y:
+                pct = int(round((vs.scroll_y / max(1, vs.max_scroll_y)) * 100))
+                bar.remove_class("at-bottom")
+                bar.update(
+                    f"↓ More content below — Scroll / PgDn or click here to see more ({pct}%)"
+                )
+            else:
+                bar.add_class("at-bottom")
+                bar.update("↑ End of page — Scroll / PgUp or click here to return to top")
+            return
+        if tbl is not None and tbl.max_scroll_y > 0:
+            bar.remove_class("hidden")
+            if tbl.scroll_y < tbl.max_scroll_y:
+                bar.remove_class("at-bottom")
+                bar.update(
+                    f"↓ More table rows ({tbl.row_count} total) — Use ↑↓ / PgDn or scroll to view"
+                )
+            else:
+                bar.add_class("at-bottom")
+                bar.update("↑ End of table — Use ↑↓ / PgUp to scroll up")
+            return
+        bar.add_class("hidden")
+
+    def _scroll_active_target(self, mode: str) -> None:
+        """Scroll the active tab's VerticalScroll (or DataTable fallback) cleanly."""
+        for target in (self._active_scroller(), self._active_table()):
+            if target is not None and target.max_scroll_y > 0:
+                if mode == "down":
+                    target.scroll_page_down(animate=False)
+                elif mode == "up":
+                    target.scroll_page_up(animate=False)
+                elif target.scroll_y < target.max_scroll_y:
+                    target.scroll_page_down(animate=False)
+                else:
+                    target.scroll_home(animate=False)
+                self.call_after_refresh(self._update_scroll_hint)
+                return
+
+    def action_scroll_page_down(self) -> None:
+        self._scroll_active_target("down")
+
+    def action_scroll_page_up(self) -> None:
+        self._scroll_active_target("up")
+
+    def action_scroll_hint_click(self) -> None:
+        self._scroll_active_target("toggle")
 
     def _tick_animations(self) -> None:
         if not self._startup_dismissed:
@@ -1310,7 +2021,11 @@ class AgyConnectTUI(App):
     def _tick_update_blink(self) -> None:
         if self.update_info and self.update_info.get("update_available"):
             self._blink_state = not self._blink_state
-            btn = self.query_one("#update-pill", Button)
+            try:
+                base_screen = self.screen_stack[0] if self.screen_stack else self
+                btn = base_screen.query_one("#update-pill", Button)
+            except Exception:
+                return
             if self._blink_state:
                 btn.add_class("blink-on")
             else:
@@ -1327,6 +2042,7 @@ class AgyConnectTUI(App):
                 btn.add_class("nav-active")
             else:
                 btn.remove_class("nav-active")
+        self.call_after_refresh(self._update_scroll_hint)
 
     @on(Button.Pressed, "#nav-dashboard")
     def _nav_dash(self) -> None:
@@ -1345,11 +2061,37 @@ class AgyConnectTUI(App):
         self.action_switch_tab("tab-diag")
 
     def action_refresh_all(self) -> None:
-        self.notify("Refreshing status...", timeout=1.5)
-        self._refresh_status_worker(check_update=False)
+        if self._refresh_busy:
+            self.notify("VPN & status check already in progress...", timeout=2.0)
+            return
+        self._refresh_busy = True
+        for bid in ("#btn-dash-refresh", "#btn-acc-refresh"):
+            try:
+                btn = self.query_one(bid, Button)
+                btn.disabled = True
+                btn.label = "↻ Checking..."
+            except Exception:
+                pass
+        try:
+            self.query_one("#vpn-health-line", Static).update(
+                "[#7dcfff]Health: Checking current VPN / network route...[/#7dcfff]"
+            )
+        except Exception:
+            pass
+        try:
+            pill = self.query_one("#status-pill", Static)
+            pill.remove_class("ok", "warn", "err")
+            pill.update("● CHECKING VPN...")
+        except Exception:
+            pass
+        self.notify("Checking current VPN / route & refreshing status...", timeout=2.5)
+        self._refresh_status_worker(check_update=False, health=True)
 
     def action_toggle_proxy(self) -> None:
         self._toggle_proxy_action()
+
+    def action_launch_antigravity(self) -> None:
+        self._start_launch_antigravity()
 
     # ------------------------------------------------------------------
     # Dedicated Startup Gate & Auto-Hide Transition
@@ -1387,10 +2129,31 @@ class AgyConnectTUI(App):
         self.query_one("#app-shell").remove_class("hidden")
         self._refresh_all_views()
 
+    def _startup_hard_timeout(self) -> None:
+        """Never let a slow/third-party VPN check block the dashboard forever."""
+        if self._startup_dismissed:
+            return
+        for idx, (state, label) in enumerate(list(self._startup_steps)):
+            if state in ("pending", "run"):
+                self._startup_steps[idx] = ("warn", f"{label} (timed out — continuing)")
+        self._render_startup_steps()
+        try:
+            self.query_one("#startup-subtitle", Static).update(
+                "[#e0af68]Some checks took too long — opening Control Center anyway...[/#e0af68]"
+            )
+        except Exception:
+            pass
+        self._finish_startup_gate()
+        if self.sys_status is None:
+            self._refresh_status_worker(check_update=False, health=False)
+
     @work(thread=True)
     def _run_startup_worker(self) -> None:
         try:
-            agy_vpn.disable_if_previous_boot(self.pdir)
+            if agy_vpn.maintenance_mode():
+                agy_vpn.disable_for_maintenance(self.pdir)
+            else:
+                agy_vpn.disable_if_previous_boot(self.pdir)
         except Exception:
             pass
 
@@ -1431,17 +2194,18 @@ class AgyConnectTUI(App):
                     pids = agy_launcher._list_antigravity_pids()
                     app_running = bool(pids)
                     attached = bool(pids) and all(agy_launcher.is_process_attached(p, self.pdir) for p in pids)
-                    if not app_running or not attached:
-                        action = "Re-attached Antigravity" if app_running else "Launched Antigravity"
+                    if app_running and not attached:
                         args = types.SimpleNamespace(port=self.preferred_port, keep=False, lang="en", no_gui=True)
                         rc = agy_launcher.run_one_click(args)
                         if rc != 0:
                             ok_att = False
                             msg_att = f"Proxy active (:{port}), Antigravity not attached"
                         else:
-                            msg_att = f"{action} on 127.0.0.1:{port}"
-                    else:
+                            msg_att = f"Re-attached Antigravity on 127.0.0.1:{port}"
+                    elif app_running:
                         msg_att = f"Antigravity attached (127.0.0.1:{port})"
+                    else:
+                        msg_att = f"Proxy ready on 127.0.0.1:{port} (Antigravity not running)"
                 except Exception as exc:
                     ok_att = False
                     msg_att = str(exc)
@@ -1469,7 +2233,10 @@ class AgyConnectTUI(App):
 
                 try:
                     vst = agy_vpn.load_vpn_state(self.pdir)
-                    if vst.get("servers") and not vst.get("enabled"):
+                    if agy_vpn.maintenance_mode():
+                        agy_vpn.disable_for_maintenance(self.pdir)
+                        ip_lbl += f" | Built-in VPN: {agy_vpn.MAINTENANCE_LABEL} (disabled)"
+                    elif vst.get("servers") and not vst.get("enabled"):
                         ps = agy_vpn.quick_verify_saved_pool(
                             pdir=self.pdir, max_items=5, verify_antigravity=False, timeout=4.0
                         )
@@ -1500,6 +2267,10 @@ class AgyConnectTUI(App):
         except Exception:
             pass
         try:
+            self.health_verdict = self._health_verdict(self.sys_status, self.ip_rep)
+        except Exception:
+            self.health_verdict = None
+        try:
             self.doctor_rep = agy_accounts.doctor_accounts(pdir=self.pdir)
         except Exception:
             pass
@@ -1515,31 +2286,187 @@ class AgyConnectTUI(App):
     # ------------------------------------------------------------------
     # Refresh Data & Render Views
     # ------------------------------------------------------------------
-    @work(thread=True)
-    def _refresh_status_worker(self, check_update: bool = False) -> None:
+    def _poll_account_autosave(self) -> None:
+        if not self._startup_dismissed or self._refresh_busy or self._acc_poll_busy:
+            return
         try:
-            agy_panel._auto_save_active_if_needed(self.pdir)
+            if isinstance(self.screen, AddAccountModal):
+                return
         except Exception:
             pass
+        self._acc_poll_busy = True
+        self._poll_account_autosave_worker()
+
+    @work(thread=True)
+    def _poll_account_autosave_worker(self) -> None:
         try:
+            res = agy_panel._auto_save_active_if_needed(self.pdir)
+            saved_new = isinstance(res, dict) and res.get("action") == "saved"
+            synced = isinstance(res, dict) and res.get("action") == "synced"
             st = agy_panel.collect_system_status(self.preferred_port, self.pdir)
+            prev = self.sys_status or {}
+            prev_acc = prev.get("active_account") or {}
+            curr_acc = st.get("active_account") or {}
+            changed = (
+                saved_new
+                or synced
+                or prev_acc.get("signed_in") != curr_acc.get("signed_in")
+                or prev_acc.get("email") != curr_acc.get("email")
+                or prev_acc.get("fingerprint") != curr_acc.get("fingerprint")
+                or prev_acc.get("profile_name") != curr_acc.get("profile_name")
+                or len(prev.get("saved_accounts") or []) != len(st.get("saved_accounts") or [])
+            )
+            if changed:
+                try:
+                    doc = agy_accounts.doctor_accounts(pdir=self.pdir)
+                except Exception:
+                    doc = self.doctor_rep
+                self.sys_status = st
+                self.doctor_rep = doc
+                self.call_from_thread(self._refresh_all_views)
+                if saved_new:
+                    label = res.get("email") or res.get("profile_name") or "account"
+                    self.call_from_thread(
+                        self.notify,
+                        f"Auto-saved account '{res.get('profile_name')}' ({label}).",
+                        severity="information",
+                        timeout=4.0,
+                    )
         except Exception:
-            st = None
+            pass
+        finally:
+            self._acc_poll_busy = False
+
+    @work(thread=True)
+    def _refresh_status_worker(self, check_update: bool = False, health: bool = False) -> None:
         try:
-            doc = agy_accounts.doctor_accounts(pdir=self.pdir)
-        except Exception:
-            doc = None
-        up = self.update_info
-        if check_update:
             try:
-                proxy_up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
-                up = agy_version.check_for_updates(pdir=self.pdir, proxy_url=proxy_up, timeout=2.5)
+                agy_panel._auto_save_active_if_needed(self.pdir)
             except Exception:
-                up = None
-        self.sys_status = st
-        self.doctor_rep = doc
-        self.update_info = up
-        self.call_from_thread(self._refresh_all_views)
+                pass
+            if health:
+                try:
+                    rep = agy_panel.check_ip_deep(timeout=6.0, pdir=self.pdir)
+                except Exception as exc:
+                    rep = {
+                        "ok": False,
+                        "geo": {},
+                        "antigravity_status": "error",
+                        "antigravity_error": str(exc),
+                        "google_error": str(exc),
+                        "warnings": [str(exc)],
+                    }
+                self.ip_rep = rep
+            try:
+                st = agy_panel.collect_system_status(self.preferred_port, self.pdir)
+            except Exception:
+                st = None
+            try:
+                doc = agy_accounts.doctor_accounts(pdir=self.pdir)
+            except Exception:
+                doc = None
+            up = self.update_info
+            if check_update:
+                try:
+                    proxy_up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+                    up = agy_version.check_for_updates(pdir=self.pdir, proxy_url=proxy_up, timeout=2.5)
+                except Exception:
+                    up = None
+            self.sys_status = st
+            self.doctor_rep = doc
+            self.update_info = up
+            try:
+                self.health_verdict = self._health_verdict(st, self.ip_rep)
+            except Exception:
+                self.health_verdict = None
+            if health and self.health_verdict:
+                verdict = self.health_verdict
+                self.call_from_thread(
+                    self.notify,
+                    verdict["text"],
+                    severity=verdict["severity"],
+                    timeout=6.0,
+                )
+        finally:
+            if health:
+                self._refresh_busy = False
+            self.call_from_thread(self._refresh_all_views)
+
+    def _health_verdict(self, st, rep):
+        """Return a clear human verdict on whether the current VPN/route is good or not."""
+        if not st:
+            return None
+        if rep is None:
+            return {
+                "state": "unknown",
+                "severity": "warning",
+                "text": "VPN / Route: not checked yet — press Refresh to test your VPN.",
+            }
+        geo = rep.get("geo") or {}
+        ip_s = geo.get("ip") or "?"
+        cc_s = geo.get("country_code") or "?"
+        ip_cc = f"{ip_s} ({cc_s})" if ip_s != "?" else "IP unknown"
+        ms_s = f", {rep['google_ms']}ms" if rep.get("google_ms") is not None else ""
+        route_used = rep.get("proxy_used") or "direct"
+        if "System Proxy" in route_used:
+            route_tag = "System Proxy"
+        elif "Built-in VPN" in route_used:
+            route_tag = "Built-in VPN"
+        else:
+            route_tag = "Current VPN / Network"
+        route_ok = bool(rep.get("ok"))
+        warnings = rep.get("warnings") or []
+
+        vst = st.get("vpn_state") or {}
+        vrt = st.get("vpn_runtime") or {}
+        enabled = bool(vst.get("enabled"))
+        connected = vrt.get("status") == "connected"
+        name = vrt.get("active_name") or ""
+
+        if not agy_vpn.maintenance_mode() and enabled:
+            if not connected:
+                return {
+                    "state": "err",
+                    "severity": "error",
+                    "text": f"VPN NOT GOOD ✖ — enabled but tunnel is disconnected ({ip_cc}).",
+                }
+            if not route_ok:
+                reason = rep.get("antigravity_error") or rep.get("google_error") or (warnings[0] if warnings else "blocked")
+                return {
+                    "state": "warn",
+                    "severity": "warning",
+                    "text": f"VPN NOT GOOD ✖ — {name or 'server'} ({ip_cc}) · {reason}",
+                }
+            return {
+                "state": "ok",
+                "severity": "information",
+                "text": f"VPN GOOD ✔ — {name or 'connected'} ({ip_cc}{ms_s}) · Antigravity & Gemini OK",
+            }
+
+        if route_ok:
+            if warnings:
+                return {
+                    "state": "warn",
+                    "severity": "warning",
+                    "text": f"{route_tag}: USABLE ✔ — {ip_cc}{ms_s} · Antigravity OK ({warnings[0]})",
+                }
+            return {
+                "state": "ok",
+                "severity": "information",
+                "text": f"{route_tag}: GOOD ✔ — {ip_cc}{ms_s} · Antigravity & Gemini OK",
+            }
+
+        reason = (
+            rep.get("antigravity_error")
+            or rep.get("google_error")
+            or (warnings[0] if warnings else "")
+            or "blocked or unreachable"
+        )
+        return {
+            "state": "err",
+            "severity": "error",
+            "text": f"{route_tag}: NOT GOOD ✖ — {ip_cc} · {reason}",
+        }
 
     def _refresh_all_views(self) -> None:
         st = self.sys_status
@@ -1549,15 +2476,26 @@ class AgyConnectTUI(App):
         # Top pill & blinking update badge
         pill = self.query_one("#status-pill", Static)
         pill.remove_class("ok", "warn", "err")
-        if st["proxy_running"] and (self.ip_rep is None or self.ip_rep.get("ok")):
+        if st["proxy_running"] and self.ip_rep is None:
             pill.update(f"● ONLINE :{st['proxy_port']}")
             pill.add_class("ok")
+        elif st["proxy_running"] and self.ip_rep.get("ok"):
+            pill.update(f"● VPN GOOD :{st['proxy_port']}")
+            pill.add_class("ok")
         elif st["proxy_running"]:
-            pill.update("● NEEDS VPN ROUTE")
-            pill.add_class("warn")
+            pill.update("● NEEDS VPN / BAD ROUTE")
+            pill.add_class("err")
         else:
             pill.update("● STOPPED")
             pill.add_class("err")
+
+        for bid in ("#btn-dash-refresh", "#btn-acc-refresh"):
+            try:
+                btn = self.query_one(bid, Button)
+                btn.disabled = self._refresh_busy
+                btn.label = "↻ Checking..." if self._refresh_busy else "↻ Refresh"
+            except Exception:
+                pass
 
         up_btn = self.query_one("#update-pill", Button)
         if self.update_info and self.update_info.get("update_available"):
@@ -1569,14 +2507,30 @@ class AgyConnectTUI(App):
 
         # Nav Bar live badges
         vst = st.get("vpn_state") or {}
-        vpn_badge = "ON" if vst.get("enabled") else "OFF"
+        if self.vpn_maintenance:
+            self.query_one("#nav-vpn", Button).label = "2 · Config Checker (VPN: Maint.)"
+        else:
+            vpn_badge = "ON" if vst.get("enabled") else "OFF"
+            self.query_one("#nav-vpn", Button).label = f"2 · VPN & Scanner ({vpn_badge})"
         acc_n = len(st.get("saved_accounts") or [])
-        self.query_one("#nav-vpn", Button).label = f"2 · VPN & Scanner ({vpn_badge})"
         self.query_one("#nav-accounts", Button).label = f"3 · Accounts ({acc_n})"
 
-        # Auto-fix banner
+        # Maintenance banners are controlled by the current mode
+        for banner_id in ("#dash-maint-banner", "#vpn-maint-banner"):
+            try:
+                banner_el = self.query_one(banner_id)
+                if agy_vpn.maintenance_mode():
+                    banner_el.remove_class("hidden")
+                else:
+                    banner_el.add_class("hidden")
+            except Exception:
+                pass
+
+        # Auto-fix banner (never offer VPN auto-connect while under repair)
         banner = self.query_one("#autofix-banner")
-        if self.ip_rep is not None and not self.ip_rep.get("ok"):
+        if agy_vpn.maintenance_mode():
+            banner.add_class("hidden")
+        elif self.ip_rep is not None and not self.ip_rep.get("ok"):
             geo = self.ip_rep.get("geo") or {}
             reason = (
                 self.ip_rep.get("antigravity_error")
@@ -1615,7 +2569,10 @@ class AgyConnectTUI(App):
         # VPN & IP Card
         vrt = st.get("vpn_runtime") or {}
         v_servers = vst.get("servers") or []
-        if vst.get("enabled"):
+        maint_now = agy_vpn.maintenance_mode()
+        if maint_now:
+            vpn_line = f"[#e0af68]{agy_vpn.MAINTENANCE_LABEL}[/#e0af68] (Built-in VPN disabled)"
+        elif vst.get("enabled"):
             v_idx = int(vst.get("active_index") or 0)
             asrv = v_servers[v_idx] if 0 <= v_idx < len(v_servers) else {}
             v_name = vrt.get("active_name") or asrv.get("name") or "Active"
@@ -1629,19 +2586,29 @@ class AgyConnectTUI(App):
             vpn_line = "[#565f89]OFF (not configured)[/#565f89]"
 
         if self.ip_rep is None:
-            ip_line = "[#565f89]Not checked yet[/#565f89]"
+            ip_line = "[#565f89]Not checked yet (press Refresh)[/#565f89]"
         else:
             geo = self.ip_rep.get("geo") or {}
             ip_s = geo.get("ip") or "-"
             cc_s = geo.get("country_code") or "-"
             if self.ip_rep.get("ok"):
                 ms_s = f"{self.ip_rep['google_ms']}ms" if self.ip_rep.get("google_ms") is not None else "-"
-                ip_line = f"[#9ece6a]{ip_s} ({cc_s}) · OK ({ms_s})[/#9ece6a]"
+                ip_line = f"[#9ece6a]{ip_s} ({cc_s}) · GOOD ({ms_s})[/#9ece6a]"
             else:
-                ip_line = f"[#e0af68]{ip_s} ({cc_s}) · Restricted[/#e0af68]"
+                bad_why = (
+                    self.ip_rep.get("antigravity_error")
+                    or self.ip_rep.get("google_error")
+                    or "Restricted"
+                )
+                ip_line = f"[#f7768e]{ip_s} ({cc_s}) · NOT GOOD ({bad_why[:28]})[/#f7768e]"
         bkp_n = max(0, len(v_servers) - 1) if v_servers else 0
+        route_note = (
+            f"Backups: {bkp_n} failover server(s)"
+            if not maint_now
+            else "Status: Config Checker active"
+        )
         self.query_one("#card-vpn-body", Static).update(
-            f"VPN: {vpn_line}\nExit IP: {ip_line}\nBackups: {bkp_n} failover server(s)"
+            f"VPN: {vpn_line}\nExit IP: {ip_line}\n{route_note}"
         )
 
         # Account Card
@@ -1674,31 +2641,62 @@ class AgyConnectTUI(App):
 
         # Dashboard Quick VPN Power Circle & Status
         pwr_btn = self.query_one("#btn-dash-vpn-power", Button)
-        pwr_btn.remove_class("vpn-on", "vpn-busy")
+        pwr_btn.remove_class("vpn-on", "vpn-busy", "vpn-repair")
+        health_txt = (self.health_verdict or {}).get("text") or ""
         if self.scan_busy:
             pwr_btn.label = "⟳\nWORKING"
             pwr_btn.add_class("vpn-busy")
-            self.query_one("#dash-vpn-status", Static).update("Scanning & testing Top 5 servers...")
+            self.query_one("#dash-vpn-status", Static).update("Scanning & testing configs (VPN connection disabled)...")
+        elif maint_now:
+            pwr_btn.label = "🛠\nUNDER\nMAINT."
+            pwr_btn.add_class("vpn-repair")
+            pwr_btn.disabled = True
+            self.query_one("#dash-vpn-status", Static).update(
+                f"[#e0af68]🛠 {agy_vpn.MAINTENANCE_LABEL}[/#e0af68] — VPN disabled.\n"
+                + (health_txt or "Put configs in configs.txt or Import File to test.")
+            )
         elif vst.get("enabled"):
+            pwr_btn.disabled = False
             pwr_btn.label = "⏻\nON"
             pwr_btn.add_class("vpn-on")
             self.query_one("#dash-vpn-status", Static).update(
                 f"[#9ece6a]● Connected:[/#9ece6a] {v_name} ({v_cc}) · {v_spd}"
                 + (f", {v_ms}ms" if v_ms else "")
+                + (f"\n{health_txt}" if health_txt else "")
             )
         elif v_servers:
+            pwr_btn.disabled = False
             pwr_btn.label = "⏻\nOFF"
             self.query_one("#dash-vpn-status", Static).update(
                 f"[#e0af68]● Standby:[/#e0af68] {len(v_servers)} server(s) ready · Click ⏻ to connect"
+                + (f"\n{health_txt}" if health_txt else "")
             )
         else:
+            pwr_btn.disabled = False
             pwr_btn.label = "⏻\nOFF"
             self.query_one("#dash-vpn-status", Static).update(
                 "Click ⏻ or choose Free / Sub / configs.txt below"
+                + (f"\n{health_txt}" if health_txt else "")
             )
 
         _, cfg_count_d, _ = agy_panel._resolve_configs_file(self.pdir)
         self.query_one("#btn-dash-vpn-file", Button).label = f"📄 configs.txt ({cfg_count_d})"
+
+        # Dashboard Launch Antigravity Button
+        lbtn = self.query_one("#btn-dash-launch", Button)
+        lbtn.disabled = self._launch_busy
+        if self._launch_busy:
+            lbtn.label = "⟳ Launching..."
+            lbtn.variant = "primary"
+        elif st["app_running"] and not st["app_attached"]:
+            lbtn.label = "🚀 Attach & Relaunch"
+            lbtn.variant = "warning"
+        elif st["app_running"]:
+            lbtn.label = "↻ Relaunch Antigravity"
+            lbtn.variant = "primary"
+        else:
+            lbtn.label = "🚀 Launch Antigravity"
+            lbtn.variant = "primary"
 
         # Dashboard Proxy Button
         is_on = st["proxy_running"] or st["service_enabled"]
@@ -1713,6 +2711,7 @@ class AgyConnectTUI(App):
         self._render_vpn_tab(st)
         self._render_accounts_tab(st)
         self._render_diagnostics_tab(st)
+        self.call_after_refresh(self._update_scroll_hint)
 
     def _render_vpn_tab(self, st) -> None:
         vst = st.get("vpn_state") or {}
@@ -1720,10 +2719,16 @@ class AgyConnectTUI(App):
         servers = vst.get("servers") or []
         active_idx = int(vst.get("active_index") or 0)
         vpn_enabled = bool(vst.get("enabled"))
+        maint_now = agy_vpn.maintenance_mode()
 
         asrv = servers[active_idx] if 0 <= active_idx < len(servers) else {}
         aname = vrt.get("active_name") or asrv.get("name") or (f"#{active_idx + 1}" if servers else "")
-        if vpn_enabled:
+        if maint_now:
+            v_txt = (
+                f"[#e0af68]🛠 {agy_vpn.MAINTENANCE_LABEL}[/#e0af68] — Built-in VPN disabled "
+                f"({len(servers)} saved server(s); scanner active)"
+            )
+        elif vpn_enabled:
             v_txt = f"[#9ece6a]● ON[/#9ece6a] — [bold]{aname}[/bold]"
             sw_c = int(vrt.get("switch_count") or 0)
             if sw_c > 0:
@@ -1735,8 +2740,21 @@ class AgyConnectTUI(App):
 
         self.query_one("#vpn-status-text", Static).update(v_txt)
 
+        verdict = self.health_verdict or {}
+        if verdict.get("text"):
+            color = {"ok": "#9ece6a", "warn": "#e0af68", "err": "#f7768e"}.get(verdict.get("state"), "#a9b1d6")
+            self.query_one("#vpn-health-line", Static).update(f"[{color}]Health: {verdict['text']}[/{color}]")
+        else:
+            self.query_one("#vpn-health-line", Static).update(
+                "[#565f89]Health: not checked yet — press Refresh or Check IP.[/#565f89]"
+            )
+
         tbtn = self.query_one("#btn-vpn-toggle", Button)
-        if vpn_enabled:
+        if maint_now:
+            tbtn.label = f"🛠 {agy_vpn.MAINTENANCE_LABEL}"
+            tbtn.variant = "default"
+            tbtn.disabled = True
+        elif vpn_enabled:
             tbtn.label = "■ Turn OFF"
             tbtn.variant = "error"
             tbtn.disabled = False
@@ -1749,8 +2767,20 @@ class AgyConnectTUI(App):
             tbtn.variant = "success"
             tbtn.disabled = True
 
-        self.query_one("#btn-vpn-bench", Button).disabled = not bool(servers)
+        self.query_one("#btn-vpn-bench", Button).disabled = maint_now or not bool(servers)
         self.query_one("#btn-vpn-clear", Button).disabled = not bool(servers)
+        active_cfg_t, cfg_count_t, _ = agy_panel._resolve_configs_file(self.pdir)
+        try:
+            self.query_one("#btn-scan-file", Button).label = f"📄 Test configs.txt ({cfg_count_t})"
+        except Exception:
+            pass
+        try:
+            self.query_one("#vpn-configs-info", Static).update(
+                f"Configs File: [bold]{active_cfg_t}[/bold] ({cfg_count_t} link(s)) — "
+                "Drop/save configs here or use Import File to test directly from file."
+            )
+        except Exception:
+            pass
 
         toggle_bar = self.query_one("#vpn-view-toggle")
         if self.last_scan_results:
@@ -1764,7 +2794,8 @@ class AgyConnectTUI(App):
             btn_pool.variant = "default"
             btn_scan.variant = "primary"
             self.query_one("#vpn-view-hint", Static).update(
-                f"Showing {len(self.last_scan_results)} scan result(s) · Click row to connect"
+                f"Showing {len(self.last_scan_results)} scan result(s) · "
+                + ("Test only (VPN Under Maintenance)" if maint_now else "Click row to connect")
             )
             self._populate_scan_table()
         else:
@@ -1772,7 +2803,8 @@ class AgyConnectTUI(App):
             btn_pool.variant = "primary"
             btn_scan.variant = "default"
             self.query_one("#vpn-view-hint", Static).update(
-                f"Showing {len(servers)} saved server(s) · Click row to switch"
+                f"Showing {len(servers)} saved server(s) · "
+                + ("Switch disabled (VPN Under Maintenance)" if maint_now else "Click row to switch")
             )
             self._populate_pool_table(servers, active_idx, vpn_enabled)
 
@@ -1922,6 +2954,35 @@ class AgyConnectTUI(App):
     def _on_dash_refresh(self) -> None:
         self.action_refresh_all()
 
+    @on(Button.Pressed, "#btn-dash-launch")
+    def _on_dash_launch(self) -> None:
+        self._start_launch_antigravity()
+
+    def _start_launch_antigravity(self) -> None:
+        if self._launch_busy:
+            self.notify("Antigravity is already launching...", severity="warning")
+            return
+        self._launch_busy = True
+        try:
+            lbtn = self.query_one("#btn-dash-launch", Button)
+            lbtn.disabled = True
+            lbtn.label = "⟳ Launching..."
+        except Exception:
+            pass
+        self.notify("Launching Antigravity with proxy...", timeout=2.5)
+        self._launch_antigravity_action()
+
+    @work(thread=True)
+    def _launch_antigravity_action(self) -> None:
+        try:
+            ok, msg = agy_panel.launch_antigravity_with_proxy(self.preferred_port, pdir=self.pdir)
+            self.call_from_thread(self.notify, msg, severity="information" if ok else "error", timeout=4.5)
+        except Exception as exc:
+            self.call_from_thread(self.notify, f"Launch failed: {exc}", severity="error", timeout=4.5)
+        finally:
+            self._launch_busy = False
+            self.call_from_thread(self._refresh_status_worker, False)
+
     @on(Button.Pressed, "#btn-dash-proxy")
     def _on_dash_proxy(self) -> None:
         self._toggle_proxy_action()
@@ -1945,12 +3006,27 @@ class AgyConnectTUI(App):
 
     @on(Button.Pressed, "#btn-banner-autofix")
     def _on_dash_autofix(self) -> None:
+        if self._block_if_maintenance():
+            return
         self._run_autofix_worker()
+
+    def _block_if_maintenance(self, action: str = "connect") -> bool:
+        if not agy_vpn.maintenance_mode():
+            return False
+        self.notify(
+            f"Built-in VPN {agy_vpn.MAINTENANCE_LABEL} — {action} is disabled. "
+            "Scanning/testing configs still works.",
+            severity="warning",
+            timeout=4.5,
+        )
+        return True
 
     @on(Button.Pressed, "#btn-dash-vpn-power")
     def _on_dash_vpn_power(self) -> None:
         if self.scan_busy:
             self.notify("VPN scan already in progress...", severity="warning")
+            return
+        if self._block_if_maintenance("VPN connect"):
             return
         vst = agy_vpn.load_vpn_state(self.pdir)
         if vst.get("enabled") or (vst.get("servers") or []):
@@ -1969,6 +3045,14 @@ class AgyConnectTUI(App):
     @on(Button.Pressed, "#btn-dash-vpn-file")
     def _on_dash_vpn_file(self) -> None:
         self._scan_configs_file_action()
+
+    @on(Button.Pressed, "#btn-dash-vpn-import")
+    def _on_dash_vpn_import(self) -> None:
+        self._import_configs_file_action()
+
+    @on(Button.Pressed, "#btn-dash-vpn-edit")
+    def _on_dash_vpn_edit(self) -> None:
+        self._open_configs_file_action()
 
     @on(Button.Pressed, "#btn-dash-acc-switch")
     def _on_dash_acc_switch(self) -> None:
@@ -1994,16 +3078,26 @@ class AgyConnectTUI(App):
             rep = agy_panel.check_ip_deep(check_browser=check_browser, pdir=self.pdir)
             self.ip_rep = rep
             geo = rep.get("geo") or {}
+            ip_s = geo.get("ip") or "-"
+            cc_s = geo.get("country_code") or "?"
             if rep.get("ok"):
-                msg = f"Healthy: {geo.get('ip', '-')} ({geo.get('country_code', '?')}) · Antigravity OK"
+                msg = f"VPN / Route GOOD ✔ — {ip_s} ({cc_s}) · Antigravity & Gemini OK"
                 sev = "information"
             else:
                 reason = rep.get("antigravity_error") or rep.get("google_error") or "Restricted"
-                msg = f"Route issue ({geo.get('ip', '-')}): {reason}"
-                sev = "warning"
-            self.call_from_thread(self.notify, msg, severity=sev, timeout=4.0)
+                msg = f"VPN / Route NOT GOOD ✖ — {ip_s} ({cc_s}) · {reason}"
+                sev = "error"
+            self.call_from_thread(self.notify, msg, severity=sev, timeout=5.0)
         except Exception as exc:
-            self.call_from_thread(self.notify, f"IP check failed: {exc}", severity="error")
+            self.ip_rep = {
+                "ok": False,
+                "geo": {},
+                "antigravity_status": "error",
+                "antigravity_error": str(exc),
+                "google_error": str(exc),
+                "warnings": [str(exc)],
+            }
+            self.call_from_thread(self.notify, f"VPN / IP check failed: {exc}", severity="error", timeout=5.0)
         self.call_from_thread(self._refresh_status_worker, False)
 
     # ------------------------------------------------------------------
@@ -2038,7 +3132,7 @@ class AgyConnectTUI(App):
             if vst.get("anti_dpi") != self.scanner_cfg["anti_dpi"]:
                 vst["anti_dpi"] = self.scanner_cfg["anti_dpi"]
                 agy_vpn.save_vpn_state(vst, pdir=self.pdir)
-                if vst.get("enabled"):
+                if vst.get("enabled") and not agy_vpn.maintenance_mode():
                     agy_vpn.sync_proxy_daemon(preferred_port=self.preferred_port, pdir=self.pdir)
         except Exception:
             pass
@@ -2060,10 +3154,15 @@ class AgyConnectTUI(App):
 
     @on(Button.Pressed, "#btn-vpn-toggle")
     def _on_vpn_toggle(self) -> None:
+        if self._block_if_maintenance("VPN connect"):
+            return
         self._toggle_vpn_worker()
 
     @work(thread=True)
     def _toggle_vpn_worker(self) -> None:
+        if agy_vpn.maintenance_mode():
+            self.call_from_thread(self.notify, agy_vpn.MAINTENANCE_MESSAGE_EN, severity="warning")
+            return
         vst = agy_vpn.load_vpn_state(self.pdir)
         servers = vst.get("servers") or []
         if vst.get("enabled"):
@@ -2088,10 +3187,15 @@ class AgyConnectTUI(App):
         if self.scan_busy:
             self.notify("A scan or benchmark is already running.", severity="warning")
             return
+        if self._block_if_maintenance("Re-test & connect"):
+            return
         self._bench_pool_worker()
 
     @work(thread=True)
     def _bench_pool_worker(self) -> None:
+        if agy_vpn.maintenance_mode():
+            self.call_from_thread(self.notify, agy_vpn.MAINTENANCE_MESSAGE_EN, severity="warning")
+            return
         self.scan_busy = True
         try:
             vst = agy_vpn.load_vpn_state(self.pdir)
@@ -2172,19 +3276,105 @@ class AgyConnectTUI(App):
             return
         with open(active_cfg, encoding="utf-8", errors="replace") as fh:
             raw_text = fh.read()
-        self._scan_and_optionally_connect(raw_text=raw_text, connect_after=True, label="configs.txt")
+        self._scan_and_optionally_connect(
+            raw_text=raw_text,
+            connect_after=not agy_vpn.maintenance_mode(),
+            label="configs.txt",
+        )
+
+    def _import_configs_file_action(self) -> None:
+        if self.scan_busy:
+            self.notify("Scan already running. Wait for it to finish first.", severity="warning")
+            return
+
+        active_cfg, _, _ = agy_panel._resolve_configs_file(self.pdir)
+
+        def _on_done(res) -> None:
+            if not res or not res.get("path"):
+                return
+            path = res["path"]
+            try:
+                cur_cfg, _, _ = agy_panel._resolve_configs_file(self.pdir)
+                added, msg, target = agy_panel._merge_configs_into_file(path, cur_cfg, self.pdir)
+            except Exception as exc:
+                agy_checker.log_kit_event(
+                    "ERROR", "tui-config-import", str(exc), exc=exc, pdir=self.pdir
+                )
+                self.notify(f"Import failed: {exc}", severity="error", timeout=5.0)
+                return
+            self.notify(msg, severity="information" if added else "warning", timeout=5.0)
+            if not added:
+                return
+            try:
+                _, raw_text = agy_panel._read_text_file_safely(target)
+            except Exception as exc:
+                self.notify(f"Imported, but could not read configs.txt: {exc}", severity="warning")
+                return
+            self.notify(
+                f"configs.txt updated at {target}. Testing imported configs now...",
+                timeout=4.0,
+            )
+            self._scan_and_optionally_connect(
+                raw_text=raw_text,
+                connect_after=not agy_vpn.maintenance_mode(),
+                label="imported configs.txt",
+            )
+
+        self.push_screen(ImportConfigsModal(target_path=active_cfg), _on_done)
+
+    def _open_configs_file_action(self) -> None:
+        try:
+            active_cfg, count, _ = agy_panel._resolve_configs_file(self.pdir)
+            agy_checker.ensure_configs_file(active_cfg)
+            if hasattr(os, "startfile"):
+                os.startfile(active_cfg)  # type: ignore[attr-defined]
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", active_cfg])
+            else:
+                subprocess.Popen(["xdg-open", active_cfg])
+            self.notify(
+                f"Opened {active_cfg} ({count} config(s)). Paste/save there, then click Test configs.txt.",
+                timeout=5.0,
+            )
+        except Exception as exc:
+            active_cfg = locals().get("active_cfg") or os.path.join(self.pdir, "configs.txt")
+            self.notify(
+                f"Could not open the editor automatically. Put your configs in: {active_cfg} ({exc})",
+                severity="warning",
+                timeout=6.0,
+            )
+
+    @on(Button.Pressed, "#btn-scan-file")
+    def _on_scan_file(self) -> None:
+        self._scan_configs_file_action()
 
     @on(Button.Pressed, "#btn-scan-paste")
     def _on_scan_paste(self) -> None:
         self._open_paste_modal()
 
+    @on(Button.Pressed, "#btn-scan-import")
+    def _on_scan_import(self) -> None:
+        self._import_configs_file_action()
+
+    @on(Button.Pressed, "#btn-scan-edit")
+    def _on_scan_edit(self) -> None:
+        self._open_configs_file_action()
+
     def _open_paste_modal(self) -> None:
         if self.scan_busy:
             self.notify("Scan already running.", severity="warning")
             return
+        active_cfg, cfg_count, _ = agy_panel._resolve_configs_file(self.pdir)
 
         def _on_done(res) -> None:
             if not res:
+                return
+            act = res.get("action")
+            if act == "use_file":
+                self._scan_configs_file_action()
+                return
+            if act == "import_file":
+                self._import_configs_file_action()
                 return
             self._scan_and_optionally_connect(
                 entered=res["text"],
@@ -2192,7 +3382,7 @@ class AgyConnectTUI(App):
                 label="pasted configs",
             )
 
-        self.push_screen(PasteConfigsModal(), _on_done)
+        self.push_screen(PasteConfigsModal(configs_path=active_cfg, configs_count=cfg_count), _on_done)
 
     @on(Button.Pressed, "#btn-scan-free")
     def _on_scan_free(self) -> None:
@@ -2231,6 +3421,9 @@ class AgyConnectTUI(App):
 
     @work(thread=True)
     def _run_autofix_worker(self) -> None:
+        if agy_vpn.maintenance_mode():
+            self.call_from_thread(self.notify, agy_vpn.MAINTENANCE_MESSAGE_EN, severity="warning")
+            return
         active_cfg, cfg_count, _ = agy_panel._resolve_configs_file(self.pdir)
         _, healthy_count = agy_panel._resolve_healthy_file(self.pdir)
         if cfg_count > 0:
@@ -2281,6 +3474,9 @@ class AgyConnectTUI(App):
         if self.scan_busy:
             return
         self.scan_busy = True
+        connect_requested = bool(connect_after)
+        if agy_vpn.maintenance_mode():
+            connect_after = False
         up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
         base_text = self.scanner_cfg.get("base", "")
         anti_dpi = bool(self.scanner_cfg.get("anti_dpi"))
@@ -2407,10 +3603,16 @@ class AgyConnectTUI(App):
                 )
             else:
                 self.vpn_table_mode = "scan"
+                note = (
+                    f" Scan/test only — Built-in VPN {agy_vpn.MAINTENANCE_LABEL}."
+                    if connect_requested and agy_vpn.maintenance_mode()
+                    else ""
+                )
                 self.call_from_thread(
                     self.notify,
-                    f"Scan complete: {len(healthy)} healthy server(s) found.",
+                    f"Scan complete: {len(healthy)} healthy server(s) found.{note}",
                     severity="information",
+                    timeout=5.0,
                 )
         except Exception as exc:
             agy_checker.log_kit_event("ERROR", "tui-scan", str(exc), exc=exc, pdir=self.pdir)
@@ -2424,9 +3626,13 @@ class AgyConnectTUI(App):
     def _on_vpn_row_selected(self, event: DataTable.RowSelected) -> None:
         key_val = str(event.row_key.value or "")
         if key_val.startswith("pool:"):
+            if self._block_if_maintenance("Server switching"):
+                return
             idx = int(key_val.split(":", 1)[1])
             self._switch_pool_server_worker(idx)
         elif key_val.startswith("scan:"):
+            if self._block_if_maintenance("Connecting to a scan result"):
+                return
             idx = int(key_val.split(":", 1)[1])
             if 0 <= idx < len(self.last_scan_results):
                 r = self.last_scan_results[idx]
@@ -2437,6 +3643,9 @@ class AgyConnectTUI(App):
 
     @work(thread=True)
     def _switch_pool_server_worker(self, idx: int) -> None:
+        if agy_vpn.maintenance_mode():
+            self.call_from_thread(self.notify, agy_vpn.MAINTENANCE_MESSAGE_EN, severity="warning")
+            return
         self.call_from_thread(self._show_scan_progress, f"Switching to server #{idx + 1}...", 50, 100)
         ok, msg, _ = agy_vpn.switch_vpn_server(idx, pdir=self.pdir, preferred_port=self.preferred_port)
         if ok:
@@ -2450,6 +3659,9 @@ class AgyConnectTUI(App):
 
     @work(thread=True)
     def _connect_scan_result_worker(self, res_obj) -> None:
+        if agy_vpn.maintenance_mode():
+            self.call_from_thread(self.notify, agy_vpn.MAINTENANCE_MESSAGE_EN, severity="warning")
+            return
         self.call_from_thread(self._show_scan_progress, f"Connecting to {res_obj.name}...", 60, 100)
         healthy = [res_obj] + [
             r for r in self.last_scan_results if r is not res_obj and r.status in ("ok", "reachable")

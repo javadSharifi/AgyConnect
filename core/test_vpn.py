@@ -21,6 +21,9 @@ _TEST_HOME = tempfile.mkdtemp(prefix="agy_vpn_home_")
 os.environ["HOME"] = _TEST_HOME
 os.environ["AGY_HOME"] = _TEST_HOME
 os.environ["AGY_PROXY_DIR"] = os.path.join(_TEST_HOME, ".config", "agy-proxy")
+# This module tests the legacy VPN flows; maintenance-mode behavior is covered
+# separately. Keep the Built-in VPN enabled here.
+os.environ["AGY_VPN_MAINTENANCE"] = "0"
 
 import agy_checker  # noqa: E402
 import agy_launcher  # noqa: E402
@@ -67,6 +70,40 @@ def _start_target_http_server(payload_bytes=32768):
     srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     return srv, hits
+
+
+def _write_vpn_probe_shim(directory):
+    """
+    Write a launcher that runs `agy_proxy.py` with its Built-in VPN health probes
+    pointed at a local test server instead of the real Gemini/Cloud Code APIs.
+
+    The failover test is about proxy plumbing, not Internet reachability, so a
+    real 403 from the user's region must not decide the outcome.
+    """
+    shim = os.path.join(directory, "vpn_probe_shim.py")
+    with open(shim, "w", encoding="utf-8") as f:
+        f.write(
+            "import os, runpy, sys\n"
+            f"sys.path.insert(0, {_HERE!r})\n"
+            "import agy_checker\n"
+            "TARGET = 'http://127.0.0.1:%s/check' % os.environ['AGY_TEST_TARGET_PORT']\n"
+            "def _probe(proxy_url=None, timeout=10.0):\n"
+            "    try:\n"
+            "        code, _, _, _, ms = agy_checker.proxy_http_request(\n"
+            "            proxy_url, 'GET', TARGET, timeout=min(timeout, 4.0)\n"
+            "        )\n"
+            "    except Exception as exc:\n"
+            "        return 'error', 0, str(exc)\n"
+            "    if code == 200:\n"
+            "        return 'ok', ms, ''\n"
+            "    return 'error', ms, 'HTTP %s' % code\n"
+            "agy_checker.probe_reach = _probe\n"
+            "agy_checker.probe_antigravity = lambda proxy_url=None, timeout=10.0: ('ok', '')\n"
+            "script = os.environ['AGY_TEST_PROXY_SCRIPT']\n"
+            "sys.argv = [script, '--port', os.environ['AGY_TEST_PROXY_PORT'], '--strict-port']\n"
+            "runpy.run_path(script, run_name='__main__')\n"
+        )
+    return shim
 
 
 def _start_mini_proxy(mode="http", delay_sec=0.0, tag="p"):
@@ -340,11 +377,15 @@ class TestManagedTunnelAndLiveFailover(unittest.TestCase):
 
         proxy_port = _free_port()
         proxy_script = os.path.join(_HERE, "agy_proxy.py")
+        probe_shim = _write_vpn_probe_shim(self.tmpdir)
         env = os.environ.copy()
         env["AGY_PROXY_DIR"] = self.tmpdir
+        env["AGY_TEST_TARGET_PORT"] = str(target_srv.server_port)
+        env["AGY_TEST_PROXY_SCRIPT"] = proxy_script
+        env["AGY_TEST_PROXY_PORT"] = str(proxy_port)
         env.pop("AGY_UPSTREAM_PROXY", None)
         proc = subprocess.Popen(
-            [sys.executable, proxy_script, "--port", str(proxy_port), "--strict-port"],
+            [sys.executable, probe_shim],
             env=env,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
@@ -850,6 +891,59 @@ class TestPanelUXAndCLIFlows(unittest.TestCase):
         self.assertIn("[9] Settings & Export", out)
         self.assertEqual(m_sw.call_count, 2)
         self.assertEqual(agy_vpn.load_vpn_state(self.tmpdir)["servers"], [])
+
+    def test_degraded_pool_backoff_prevents_tight_failover_loop(self):
+        dead_port = _free_port()
+        agy_vpn.save_vpn_state(
+            {
+                "enabled": True,
+                "active_index": 0,
+                "servers": [
+                    {
+                        "link": f"socks5://127.0.0.1:{dead_port}#dead",
+                        "name": "dead-1",
+                        "protocol": "socks5",
+                    }
+                ],
+            },
+            pdir=self.tmpdir,
+        )
+        sup = agy_vpn.VpnSupervisor(pdir=self.tmpdir, listen_port=_free_port())
+        with mock.patch.object(agy_vpn, "DEGRADED_RETRY_SEC", 10.0), \
+             mock.patch.object(agy_vpn, "detect_tun_interface_ip", return_value="172.19.0.1"), \
+             mock.patch.object(sup, "_failover", wraps=sup._failover) as m_failover:
+            sup.start(initial_wait=None)
+            try:
+                self.assertEqual(sup.status()["status"], "degraded")
+                self.assertIn("172.19.0.1", sup.status()["last_error"])
+                self.assertEqual(sup.status()["tun_conflict"], "172.19.0.1")
+                time.sleep(1.3)
+                # Must NOT enter a 1-second infinite _failover loop while degraded
+                self.assertEqual(m_failover.call_count, 0)
+            finally:
+                sup.stop()
+
+    def test_detect_tun_interface_ip_and_orphan_cleanup(self):
+        orphan = os.path.join(self.tmpdir, "agy_vpn_orphan123.json")
+        keep = os.path.join(self.tmpdir, "vpn_state.json")
+        with open(orphan, "w", encoding="utf-8") as f:
+            f.write("{}")
+        with open(keep, "w", encoding="utf-8") as f:
+            f.write("{}")
+        removed = agy_vpn.cleanup_orphan_vpn_configs(self.tmpdir)
+        self.assertEqual(removed, 1)
+        self.assertFalse(os.path.exists(orphan))
+        self.assertTrue(os.path.exists(keep))
+
+        fake_sock = mock.MagicMock()
+        fake_sock.__enter__.return_value = fake_sock
+        fake_sock.getsockname.return_value = ("172.19.0.1", 12345)
+        with mock.patch.object(socket, "socket", return_value=fake_sock):
+            self.assertEqual(agy_vpn.detect_tun_interface_ip(), "172.19.0.1")
+
+        fake_sock.getsockname.return_value = ("192.168.1.50", 12345)
+        with mock.patch.object(socket, "socket", return_value=fake_sock):
+            self.assertEqual(agy_vpn.detect_tun_interface_ip(), "")
 
 
 if __name__ == "__main__":

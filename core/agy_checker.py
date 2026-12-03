@@ -184,15 +184,16 @@ def get_kit_log_paths(pdir=None):
     return paths
 
 
-def log_kit_event(level, context, en_msg, fa_msg="", exc=None, pdir=None):
+def log_kit_event(level, context, en_msg, extra_msg="", exc=None, pdir=None, **kwargs):
     """
-    Append a timestamped bilingual log entry to agy-kit.log (rotates at 2 MB).
+    Append a timestamped log entry to agy-kit.log (rotates at 2 MB).
     Returns the primary log path written (or None).
     """
     stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     lines = [f"[{stamp}] [{level}] [{context}] {en_msg}"]
-    if fa_msg:
-        lines.append(f"  [FA] {fa_msg}")
+    note = extra_msg or kwargs.get("fa_msg") or ""
+    if note:
+        lines.append(f"  [NOTE] {note}")
     if exc is not None:
         if isinstance(exc, BaseException):
             tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__)).strip()
@@ -376,10 +377,105 @@ def _http_connect_handshake(sock, host, port, username=None, password=None):
         raise OSError(f"HTTP proxy CONNECT failed: {status_line}")
 
 
+_DOH_CACHE = {}
+_DOH_LOCK = threading.Lock()
+_DOH_ENDPOINTS = (
+    ("1.1.1.1", "/dns-query"),
+    ("8.8.8.8", "/resolve"),
+)
+
+
+def _is_resolvable_domain(host):
+    """Return True if *host* is a non-local domain name suitable for DoH lookup."""
+    h = (host or "").strip("[]").rstrip(".")
+    if not h or h.lower() == "localhost" or "." not in h:
+        return False
+    try:
+        ipaddress.ip_address(h)
+        return False
+    except ValueError:
+        return True
+
+
+def _resolve_doh(host, timeout=3.0):
+    """Resolve *host* via DoH (1.1.1.1 / 8.8.8.8) using direct IPs (no system DNS)."""
+    if not _is_resolvable_domain(host):
+        return []
+    key = host.strip("[]").rstrip(".").lower()
+    now = time.monotonic()
+    with _DOH_LOCK:
+        cached = _DOH_CACHE.get(key)
+        if cached and cached[0] > now:
+            return list(cached[1])
+
+    qname = urllib.parse.quote(key, safe="")
+    ctx = ssl.create_default_context()
+    per_try = max(1.0, min(float(timeout), 3.0))
+    for rtype, rcode in (("A", 1), ("AAAA", 28)):
+        for doh_ip, path_prefix in _DOH_ENDPOINTS:
+            conn = None
+            try:
+                conn = http.client.HTTPSConnection(doh_ip, 443, timeout=per_try, context=ctx)
+                conn.request(
+                    "GET",
+                    f"{path_prefix}?name={qname}&type={rtype}",
+                    headers={"Accept": "application/dns-json", "User-Agent": "AgyConnect/1.0"},
+                )
+                resp = conn.getresponse()
+                if resp.status != 200:
+                    continue
+                data = json.loads(resp.read(65536).decode("utf-8", "replace"))
+                ips = []
+                ttls = []
+                for ans in data.get("Answer") or []:
+                    if ans.get("type") != rcode:
+                        continue
+                    val = str(ans.get("data") or "").strip()
+                    try:
+                        ip_obj = ipaddress.ip_address(val)
+                        ips.append(str(ip_obj))
+                        if isinstance(ans.get("TTL"), (int, float)):
+                            ttls.append(int(ans["TTL"]))
+                    except ValueError:
+                        continue
+                if ips:
+                    ttl = min(max(min(ttls) if ttls else 60, 30), 300)
+                    with _DOH_LOCK:
+                        _DOH_CACHE[key] = (time.monotonic() + ttl, list(ips))
+                    return ips
+            except Exception:
+                continue
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+    return []
+
+
+def _create_connection_with_doh(host, port, timeout=10.0):
+    """Connect via system DNS first; on socket.gaierror (e.g. Errno 11001), fall back to DoH."""
+    port = int(port)
+    try:
+        return socket.create_connection((host, port), timeout=timeout)
+    except socket.gaierror as orig_err:
+        ips = _resolve_doh(host, timeout=min(3.0, max(1.0, float(timeout))))
+        if not ips:
+            raise orig_err
+        last_exc = orig_err
+        for ip in ips:
+            try:
+                return socket.create_connection((ip, port), timeout=timeout)
+            except OSError as exc:
+                last_exc = exc
+        raise last_exc
+
+
 def open_proxy_tunnel(proxy_url, target_host, target_port, timeout=10.0, tls_ctx=None):
     """Open a raw TCP socket to target_host:target_port directly or via proxy_url."""
     if not proxy_url:
-        sock = socket.create_connection((target_host, int(target_port)), timeout=timeout)
+        sock = _create_connection_with_doh(target_host, int(target_port), timeout=timeout)
         sock.settimeout(timeout)
         return sock
 
@@ -396,7 +492,7 @@ def open_proxy_tunnel(proxy_url, target_host, target_port, timeout=10.0, tls_ctx
     user = urllib.parse.unquote(u.username) if u.username is not None else None
     pw = urllib.parse.unquote(u.password) if u.password is not None else None
 
-    sock = socket.create_connection((phost, pport), timeout=timeout)
+    sock = _create_connection_with_doh(phost, pport, timeout=timeout)
     sock.settimeout(timeout)
     try:
         if scheme == "https":
@@ -427,10 +523,15 @@ def proxy_http_request(
     timeout=10.0,
     ca_file=None,
     max_redirects=5,
+    max_bytes=2 * 1024 * 1024,
 ):
     """
     Execute an HTTP/HTTPS request directly or through proxy_url without
     consulting environment HTTP_PROXY/HTTPS_PROXY variables.
+
+    ``max_bytes`` caps the response body so API probes cannot balloon memory
+    (default 2 MiB). Pass ``None`` or ``0`` for binary downloads such as the
+    Xray-core archive, which is far bigger than 2 MiB.
 
     Returns (status_code, final_url, headers_dict, body_bytes, elapsed_ms).
     """
@@ -467,7 +568,10 @@ def proxy_http_request(
                 req_headers.update(headers)
             conn.request(cur_method, path, body=cur_body, headers=req_headers)
             resp = conn.getresponse()
-            resp_body = resp.read(2 * 1024 * 1024)
+            if max_bytes is None or max_bytes <= 0:
+                resp_body = resp.read()
+            else:
+                resp_body = resp.read(max_bytes)
             resp_headers = {k.lower(): v for k, v in resp.getheaders()}
             status = resp.status
         finally:
@@ -1391,7 +1495,10 @@ class FragProxy:
 
     def start(self):
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", 0))
         srv.listen(64)
         srv.settimeout(0.5)
@@ -1413,10 +1520,13 @@ class FragProxy:
 
     def _handle(self, client):
         upstream = None
+        up_thread = None
         try:
             upstream = socket.create_connection((self.target_host, self.target_port), timeout=10.0)
-            t = threading.Thread(target=self._pipe_up_to_client, args=(upstream, client), daemon=True)
-            t.start()
+            up_thread = threading.Thread(
+                target=self._pipe_up_to_client, args=(upstream, client), daemon=True
+            )
+            up_thread.start()
 
             writer = chain_writers(self.cfgs, _SocketSink(upstream))
             # Peek first 5 bytes so an entire TLS ClientHello record is fed as one write.
@@ -1443,6 +1553,11 @@ class FragProxy:
                 if not data:
                     break
                 writer.write(data)
+            try:
+                upstream.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+            up_thread.join(timeout=15.0)
         except OSError:
             pass
         finally:
@@ -1461,9 +1576,13 @@ class FragProxy:
                 if not data:
                     break
                 client.sendall(data)
+            # Half-close write side only so buffered response bytes are not
+            # wiped by a Windows RST while the client is still reading.
+            try:
+                client.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
         except OSError:
-            pass
-        finally:
             try:
                 client.close()
             except OSError:
@@ -1718,7 +1837,11 @@ def _xray_release_asset():
     if sys.platform == "darwin":
         return "Xray-macos-arm64-v8a.zip" if mach in ("arm64", "aarch64") else "Xray-macos-64.zip"
     if sys.platform == "win32":
-        return "Xray-windows-arm64-v8a.zip" if mach in ("arm64", "aarch64") else "Xray-windows-64.zip"
+        if mach in ("arm64", "aarch64"):
+            return "Xray-windows-arm64-v8a.zip"
+        arch_w64 = (os.environ.get("PROCESSOR_ARCHITEW6432") or "").lower()
+        is_64 = mach in ("amd64", "x86_64", "x64") or arch_w64 in ("amd64", "arm64") or struct.calcsize("P") == 8
+        return "Xray-windows-64.zip" if is_64 else "Xray-windows-32.zip"
     if mach in ("arm64", "aarch64"):
         return "Xray-linux-arm64-v8a.zip"
     if mach in ("armv7l", "armv7"):
@@ -1726,7 +1849,43 @@ def _xray_release_asset():
     return "Xray-linux-64.zip"
 
 
-def install_xray(pdir=None, proxy_url=None, timeout=60.0):
+def _detect_system_proxy_url(pdir=None):
+    """Return a reachable OS/env proxy URL that is not agy-proxy itself, or None."""
+    own_ports = set(range(8899, 8910))
+    pf = os.path.join(_proxy_dir(pdir), "proxy.port")
+    if os.path.isfile(pf):
+        try:
+            raw_pf = open(pf, encoding="utf-8").read().strip()
+            if raw_pf.isdigit():
+                own_ports.add(int(raw_pf))
+        except OSError:
+            pass
+    try:
+        proxies = urllib.request.getproxies()
+    except Exception:
+        return None
+    for key in ("https", "http", "all"):
+        raw = (proxies.get(key) or "").strip()
+        if not raw:
+            continue
+        norm = raw if "://" in raw else f"http://{raw}"
+        try:
+            u = urllib.parse.urlsplit(norm)
+            host = (u.hostname or "").strip("[]").lower()
+            scheme = (u.scheme or "").lower()
+            if not host or scheme not in ("http", "https", "socks5", "socks5h", "socks4", "socks4a"):
+                continue
+            port = u.port or (443 if scheme == "https" else (1080 if scheme.startswith("socks") else 80))
+            if host in ("127.0.0.1", "localhost", "::1") and port in own_ports:
+                continue
+            with socket.create_connection((u.hostname, port), timeout=0.35):
+                return norm
+        except Exception:
+            continue
+    return None
+
+
+def install_xray(pdir=None, proxy_url=None, timeout=120.0):
     """Download the official XTLS/Xray-core binary into <pdir>/bin/xray(.exe)."""
     pdir = _proxy_dir(pdir)
     bin_dir = os.path.join(pdir, "bin")
@@ -1734,18 +1893,61 @@ def install_xray(pdir=None, proxy_url=None, timeout=60.0):
     asset = _xray_release_asset()
     url = f"https://github.com/XTLS/Xray-core/releases/latest/download/{asset}"
 
-    status, _, _, body, _ = proxy_http_request(
-        proxy_url, "GET", url, timeout=timeout, max_redirects=8
-    )
-    if status != 200 or not body:
-        raise CheckerError(f"Failed to download {asset} (HTTP {status})")
+    def _download_with(px):
+        # IMPORTANT: max_bytes=None. The release archive is ~15-20 MB, so the
+        # default 2 MiB probe cap would truncate it and make zipfile fail with
+        # "File is not a zip file".
+        st, final_u, hdrs, data, _ = proxy_http_request(
+            px, "GET", url, timeout=timeout, max_redirects=8, max_bytes=None
+        )
+        if st != 200 or not data:
+            raise CheckerError(f"Failed to download {asset} (HTTP {st})")
+        if not data.startswith(b"PK"):
+            # GitHub blocked / captive portal / proxy login page returned 200 HTML.
+            ctype = (hdrs or {}).get("content-type", "unknown")
+            preview = data[:160].decode("utf-8", "replace").strip().replace("\n", " ")
+            raise CheckerError(
+                f"Downloaded {asset} is not a ZIP archive (HTTP {st}, "
+                f"Content-Type: {ctype}). GitHub may be blocked or a proxy/login "
+                f"page was returned; retry with a working proxy. "
+                f"Response starts with: {preview!r}"
+            )
+        return final_u, data
+
+    try:
+        final_url, body = _download_with(proxy_url)
+    except Exception as first_exc:
+        if proxy_url is None:
+            sys_px = _detect_system_proxy_url(pdir)
+            if sys_px:
+                try:
+                    final_url, body = _download_with(sys_px)
+                except CheckerError:
+                    raise
+                except Exception as exc2:
+                    raise CheckerError(f"Failed to download {asset} via {sys_px}: {exc2}") from exc2
+            elif isinstance(first_exc, CheckerError):
+                raise
+            else:
+                raise CheckerError(f"Failed to download {asset}: {first_exc}") from first_exc
+        elif isinstance(first_exc, CheckerError):
+            raise
+        else:
+            raise CheckerError(f"Failed to download {asset}: {first_exc}") from first_exc
 
     exe = _xray_exe_name()
     dest = os.path.join(bin_dir, exe)
     tmp = os.path.join(bin_dir, f".{exe}.{os.getpid()}.tmp")
     found = False
     try:
-        with zipfile.ZipFile(io.BytesIO(body)) as zf:
+        try:
+            zf_ctx = zipfile.ZipFile(io.BytesIO(body))
+        except zipfile.BadZipFile as exc:
+            raise CheckerError(
+                f"Downloaded {asset} is corrupted or incomplete "
+                f"({len(body)} bytes from {final_url}): {exc}"
+            ) from exc
+        with zf_ctx as zf:
             for member in zf.namelist():
                 if os.path.basename(member) == exe and not member.endswith("/"):
                     with zf.open(member) as src, open(tmp, "wb") as dst:
@@ -1756,7 +1958,13 @@ def install_xray(pdir=None, proxy_url=None, timeout=60.0):
             raise CheckerError(f"{exe} not found inside {asset}")
         if sys.platform != "win32":
             os.chmod(tmp, 0o755)
-        os.replace(tmp, dest)
+        try:
+            os.replace(tmp, dest)
+        except PermissionError as exc:
+            raise CheckerError(
+                f"Cannot overwrite {dest} because {exe} is currently running or locked. "
+                "Close any running xray process and retry."
+            ) from exc
         return dest
     finally:
         if os.path.isfile(tmp):
@@ -1926,11 +2134,12 @@ def probe_geo(proxy_url=None, timeout=6.0):
     """
     Query exit IP, IPv4, country, city, ISP, and datacenter/IPv6 flags through proxy_url.
     """
+    per_req = min(float(timeout), 3.0)
     geo = {}
     geo_err = ""
     for url in ("https://ipwho.is/", "https://ipinfo.io/json"):
         try:
-            code, _, _, body, _ = proxy_http_request(proxy_url, "GET", url, timeout=timeout)
+            code, _, _, body, _ = proxy_http_request(proxy_url, "GET", url, timeout=per_req)
             if code != 200:
                 geo_err = f"HTTP {code}"
                 continue
@@ -1956,7 +2165,7 @@ def probe_geo(proxy_url=None, timeout=6.0):
         # Lightweight fallback via Cloudflare trace
         try:
             code, _, _, body, _ = proxy_http_request(
-                proxy_url, "GET", "https://www.cloudflare.com/cdn-cgi/trace", timeout=timeout
+                proxy_url, "GET", "https://www.cloudflare.com/cdn-cgi/trace", timeout=per_req
             )
             if code == 200:
                 kv = {}
@@ -1980,7 +2189,7 @@ def probe_geo(proxy_url=None, timeout=6.0):
     ipv4 = ""
     try:
         code, _, _, body, _ = proxy_http_request(
-            proxy_url, "GET", "https://api4.ipify.org?format=json", timeout=min(timeout, 4.0)
+            proxy_url, "GET", "https://api4.ipify.org?format=json", timeout=min(per_req, 2.5)
         )
         if code == 200:
             v4 = json.loads(body.decode("utf-8", "replace"))
@@ -2145,8 +2354,9 @@ def load_input_text(input_spec="", source="", custom="", proxy_url=None, base_te
     spec = (input_spec or "").strip()
     if spec == "-":
         return sys.stdin.read()
-    if spec and os.path.isfile(spec):
-        with open(spec, encoding="utf-8", errors="replace") as f:
+    spec_path = spec.strip('"').strip("'")
+    if spec_path and "\n" not in spec_path and os.path.isfile(os.path.expanduser(spec_path)):
+        with open(os.path.expanduser(spec_path), encoding="utf-8", errors="replace") as f:
             return f.read()
     if spec.startswith(("http://", "https://")) and "\n" not in spec and " " not in spec:
         return fetch_subscription([spec], proxy_url=proxy_url, base_text=base_text)

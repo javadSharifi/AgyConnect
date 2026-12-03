@@ -54,7 +54,6 @@ class TestDiagnosticsAndSolutions(unittest.TestCase):
         self.assertFalse(res.ok)
         self.assertEqual(res.issue.code, "UPSTREAM_SELF_LOOP")
         self.assertTrue(res.issue.solutions_en)
-        self.assertTrue(res.issue.solutions_fa)
 
     def test_upstream_unreachable_detected_with_solution(self):
         dead_port = _free_port()
@@ -80,7 +79,6 @@ class TestDiagnosticsAndSolutions(unittest.TestCase):
         issue = agy_launcher._app_not_found_issue()
         self.assertEqual(issue.code, "APP_NOT_FOUND")
         self.assertTrue(issue.solutions_en)
-        self.assertTrue(issue.solutions_fa)
 
     def test_diagnostic_report_writes_html_and_txt(self):
         pdir = os.path.join(_TEST_TMP, "report_dir")
@@ -89,18 +87,16 @@ class TestDiagnosticsAndSolutions(unittest.TestCase):
             agy_launcher.CheckResult("Python 3.8+", True, "Python 3.12"),
             agy_launcher.CheckResult("OpenSSL", False, "Not found", issue),
         ]
-        html_path = agy_launcher.write_diagnostic_report(results, primary_issue=issue, proxy_dir=pdir, lang="fa")
+        html_path = agy_launcher.write_diagnostic_report(results, primary_issue=issue, proxy_dir=pdir, lang="en")
         self.assertTrue(os.path.isfile(html_path))
         self.assertTrue(os.path.isfile(os.path.join(pdir, "last-error.txt")))
         with open(html_path, encoding="utf-8") as f:
             content = f.read()
         self.assertIn("How to fix", content)
-        self.assertIn("راه‌حل", content)
-        self.assertIn("fa-active", content)
 
-        fa_text = agy_launcher.format_issue_text(issue, lang="fa")
-        self.assertIn("مشکل:", fa_text)
-        self.assertIn("راه‌حل:", fa_text)
+        en_text = agy_launcher.format_issue_text(issue, lang="en")
+        self.assertIn("Problem:", en_text)
+        self.assertIn("How to fix:", en_text)
 
 
 class TestProxyStartupAndPortConflict(unittest.TestCase):
@@ -192,6 +188,69 @@ class TestAutoAttachWatcherAndConflicts(unittest.TestCase):
             res = agy_launcher.check_conflicting_unlockers()
         self.assertFalse(res.ok)
         self.assertEqual(res.issue.code, "CONFLICTING_PROXY")
+
+    def test_run_watch_auto_saves_connected_account(self):
+        import types
+        pdir = os.path.join(_TEST_TMP, "watch_autosave_dir")
+        args = types.SimpleNamespace(port=8899, lang="en", no_gui=True)
+        with mock.patch.dict(os.environ, {"AGY_PROXY_DIR": pdir}, clear=False), \
+             mock.patch.object(agy_launcher, "find_proxy_script", return_value=None), \
+             mock.patch.object(agy_launcher, "watch_step", return_value=(None, None)), \
+             mock.patch.object(agy_launcher, "_auto_save_connected_account") as m_autosave:
+            rc = agy_launcher.run_watch(args, poll_interval=0.0, max_iterations=1, account_sync_interval=0.0)
+        self.assertEqual(rc, 0)
+        self.assertGreaterEqual(m_autosave.call_count, 2)
+
+    def test_builtin_vpn_upstream_check_skips_in_maintenance(self):
+        pdir = os.path.join(_TEST_TMP, "maint_check_dir")
+        with mock.patch.dict(os.environ, {"AGY_VPN_MAINTENANCE": "1"}, clear=False):
+            self.assertIsNone(agy_launcher._builtin_vpn_upstream_check(pdir))
+
+    def test_win32_find_unattached_recognizes_attached_tree_and_orphaned_child(self):
+        pdir = os.path.join(_TEST_TMP, "win32_attach_tree")
+        os.makedirs(pdir, exist_ok=True)
+        # Stub/parent PID 1001 was recorded at launch; child 2002 spawned later,
+        # plus an unrelated-ppid helper 3003 running alongside live attached 1001.
+        with open(os.path.join(pdir, "attached.pids"), "w", encoding="utf-8") as f:
+            f.write("1001\n")
+
+        # Case 1: attached 1001 is still alive + new helper 3003 appeared -> should NOT relaunch
+        with mock.patch.object(agy_launcher.sys, "platform", "win32"), \
+             mock.patch.object(agy_launcher, "_pid_alive", return_value=True), \
+             mock.patch.object(agy_launcher, "_list_win32_antigravity_pairs", return_value=[(1001, 500), (3003, 999)]):
+            self.assertEqual(agy_launcher.find_unattached_antigravity(pdir), [])
+            self.assertIn(3003, agy_launcher._read_attached_pids(pdir))
+
+        # Case 2: stub 1001 exited, leaving child 2002 whose ppid is 1001 -> should NOT relaunch
+        with open(os.path.join(pdir, "attached.pids"), "w", encoding="utf-8") as f:
+            f.write("1001\n")
+        with mock.patch.object(agy_launcher.sys, "platform", "win32"), \
+             mock.patch.object(agy_launcher, "_pid_alive", side_effect=lambda p: p == 2002), \
+             mock.patch.object(agy_launcher, "_list_win32_antigravity_pairs", return_value=[(2002, 1001)]):
+            self.assertEqual(agy_launcher.find_unattached_antigravity(pdir), [])
+            self.assertIn(2002, agy_launcher._read_attached_pids(pdir))
+
+        # Case 3: genuinely unattached Antigravity 4004 -> should be detected
+        with open(os.path.join(pdir, "attached.pids"), "w", encoding="utf-8") as f:
+            f.write("1001\n")
+        with mock.patch.object(agy_launcher.sys, "platform", "win32"), \
+             mock.patch.object(agy_launcher, "_list_win32_antigravity_pairs", return_value=[(4004, 500), (4005, 4004)]):
+            self.assertEqual(agy_launcher.find_unattached_antigravity(pdir), [4004])
+
+    def test_run_watch_throttles_repeated_relaunches(self):
+        import types
+        pdir = os.path.join(_TEST_TMP, "watch_throttle_dir")
+        args = types.SimpleNamespace(port=8899, lang="en", no_gui=True)
+        # Advance 2s per monotonic() call (~6s per loop iteration, staying under 60s across 6 iterations)
+        t_values = iter([float(i * 2) for i in range(1, 40)])
+        with mock.patch.dict(os.environ, {"AGY_PROXY_DIR": pdir}, clear=False), \
+             mock.patch.object(agy_launcher, "find_proxy_script", return_value=None), \
+             mock.patch.object(agy_launcher, "watch_step", return_value=(True, None)) as m_step, \
+             mock.patch.object(agy_launcher, "_auto_save_connected_account"), \
+             mock.patch.object(agy_launcher.time, "monotonic", side_effect=lambda: next(t_values)):
+            rc = agy_launcher.run_watch(args, poll_interval=0.0, max_iterations=6, account_sync_interval=999.0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(m_step.call_count, 3)
 
 
 if __name__ == "__main__":
