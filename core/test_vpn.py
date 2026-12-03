@@ -610,6 +610,247 @@ class TestPanelUXAndCLIFlows(unittest.TestCase):
             stop_p1()
             stop_p2()
 
+    def test_quick_verify_saved_pool_removes_dead_without_speed_test(self):
+        p_ok, _, stop_ok = _start_mini_proxy(mode="http", tag="alive")
+        dead_port = _free_port()
+        try:
+            agy_vpn.save_vpn_state(
+                {
+                    "enabled": False,
+                    "active_index": 0,
+                    "servers": [
+                        {"link": f"http://127.0.0.1:{dead_port}#dead", "name": "dead", "country_code": "US", "ping_ms": 100, "speed_kbps": 1500.0},
+                        {"link": f"http://127.0.0.1:{p_ok}#alive", "name": "alive", "country_code": "DE", "ping_ms": 200, "speed_kbps": 2500.0},
+                    ],
+                },
+                pdir=self.tmpdir,
+            )
+
+            def _fake_reach(proxy_url, timeout=5.0):
+                if f":{p_ok}" in (proxy_url or ""):
+                    return "ok", 75, ""
+                return "error", 0, "unreachable"
+
+            def _fake_agy(proxy_url, timeout=5.0):
+                if f":{p_ok}" in (proxy_url or ""):
+                    return "ok", ""
+                return "blocked", "HTTP 403"
+
+            with mock.patch.object(agy_checker, "probe_reach", side_effect=_fake_reach), \
+                 mock.patch.object(agy_checker, "probe_antigravity", side_effect=_fake_agy), \
+                 mock.patch.object(agy_checker, "measure_download_speed") as m_speed:
+                summary = agy_vpn.quick_verify_saved_pool(pdir=self.tmpdir, timeout=2.0)
+
+            m_speed.assert_not_called()
+            self.assertFalse(summary["aborted"])
+            self.assertEqual(summary["checked"], 2)
+            self.assertEqual(summary["kept"], 1)
+            self.assertEqual(summary["removed"], 1)
+            st = agy_vpn.load_vpn_state(self.tmpdir)
+            self.assertEqual(len(st["servers"]), 1)
+            self.assertEqual(st["servers"][0]["name"], "alive")
+            self.assertEqual(st["servers"][0]["ping_ms"], 75)
+            self.assertEqual(st["servers"][0]["speed_kbps"], 2500.0)
+        finally:
+            stop_ok()
+
+    def test_clear_saved_vpn_pool_and_menu_option_c(self):
+        servers = [
+            {"link": "socks5://127.0.0.1:1080#s1", "name": "DE-1", "protocol": "socks5", "country_code": "DE", "ping_ms": 100, "speed_kbps": 10000.0},
+        ]
+        agy_vpn.save_vpn_state({"enabled": True, "active_index": 0, "servers": servers}, pdir=self.tmpdir)
+        healthy_file = os.path.join(self.tmpdir, "healthy_configs.txt")
+        with open(healthy_file, "w", encoding="utf-8") as f:
+            f.write("socks5://127.0.0.1:1080#s1\n")
+
+        test_port = _free_port()
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": "", "AGY_PROXY_DIR": self.tmpdir}, clear=False), \
+             mock.patch.object(agy_panel, "_service_status", return_value=("LaunchAgent", False, False)), \
+             mock.patch.object(agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+             mock.patch.object(agy_panel, "_prompt", side_effect=["c", "0"]):
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                agy_panel.config_scanner_menu(preferred_port=test_port, pdir=self.tmpdir)
+
+        st = agy_vpn.load_vpn_state(self.tmpdir)
+        self.assertFalse(st["enabled"])
+        self.assertEqual(st["servers"], [])
+        self.assertFalse(os.path.exists(healthy_file))
+
+    def test_disable_if_previous_boot_and_panel_exit_auto_disconnect(self):
+        with mock.patch.object(agy_vpn, "get_boot_epoch", return_value=2000):
+            # State saved from earlier boot (boot_time=1000) -> disabled
+            agy_vpn.save_vpn_state(
+                {
+                    "enabled": True,
+                    "active_index": 0,
+                    "boot_time": 1000,
+                    "servers": [{"link": "http://127.0.0.1:1080#s1", "name": "s1"}],
+                },
+                pdir=self.tmpdir,
+            )
+            self.assertTrue(agy_vpn.disable_if_previous_boot(self.tmpdir))
+            self.assertFalse(agy_vpn.load_vpn_state(self.tmpdir)["enabled"])
+
+            # State saved in current boot (boot_time=2000) -> preserved
+            agy_vpn.save_vpn_state(
+                {
+                    "enabled": True,
+                    "active_index": 0,
+                    "boot_time": 2000,
+                    "servers": [{"link": "http://127.0.0.1:1080#s1", "name": "s1"}],
+                },
+                pdir=self.tmpdir,
+            )
+            self.assertFalse(agy_vpn.disable_if_previous_boot(self.tmpdir))
+            self.assertTrue(agy_vpn.load_vpn_state(self.tmpdir)["enabled"])
+
+        # Panel exit disables active Built-in VPN automatically
+        fake_st = {
+            "proxy_running": True,
+            "proxy_port": 8899,
+            "service_enabled": False,
+            "service_installed": False,
+            "service_kind": "launchd",
+            "ca_ready": True,
+            "upstream_ok": True,
+            "upstream_summary": "Built-in VPN [connected]: s1",
+            "vpn_state": {"enabled": True, "active_index": 0, "servers": [{"link": "http://127.0.0.1:1080#s1", "name": "s1"}]},
+            "vpn_runtime": {"enabled": True, "status": "connected", "active_name": "s1"},
+            "app_running": False,
+            "app_attached": False,
+            "active_account": {"signed_in": False, "email": "", "fingerprint": "", "profile_name": ""},
+            "saved_accounts": [],
+        }
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": ""}, clear=False), \
+             mock.patch.object(agy_panel, "startup_with_checklist", return_value=(True, "ok", {"ok": True, "geo": {"ip": "1.1.1.1", "country_code": "DE"}})), \
+             mock.patch.object(agy_panel, "collect_system_status", return_value=fake_st), \
+             mock.patch("agy_version.check_for_updates", return_value=None), \
+             mock.patch.object(agy_panel, "_prompt", side_effect=["0"]), \
+             mock.patch.object(agy_vpn, "disable_builtin_vpn", return_value=(True, "off")) as m_dis:
+            rc = agy_panel.run_interactive_panel(pdir=self.tmpdir)
+        self.assertEqual(rc, 0)
+        m_dis.assert_called_once()
+
+    def test_clear_screen_emits_scrollback_erase(self):
+        if sys.platform == "win32":
+            self.skipTest("POSIX ANSI clear sequence test")
+        import io
+        buf = io.StringIO()
+        buf.isatty = lambda: True
+        with mock.patch.object(sys, "stdout", buf):
+            agy_panel._clear_screen()
+        emitted = buf.getvalue()
+        self.assertIn("\033[2J", emitted)
+        self.assertIn("\033[3J", emitted)
+        self.assertLess(emitted.index("\033[2J"), emitted.index("\033[3J"))
+
+    def test_single_instance_lock_prevents_duplicate_proxy_and_no_ping_pong(self):
+        p1, _, stop_p1 = _start_mini_proxy(mode="http", tag="srv1")
+        agy_vpn.save_vpn_state(
+            {
+                "enabled": True,
+                "active_index": 0,
+                "servers": [{"link": f"http://127.0.0.1:{p1}#srv1", "name": "srv1", "country_code": "DE"}],
+            },
+            pdir=self.tmpdir,
+        )
+        proxy_port = _free_port()
+        proxy_script = os.path.join(_HERE, "agy_proxy.py")
+        env = os.environ.copy()
+        env["AGY_PROXY_DIR"] = self.tmpdir
+        env.pop("AGY_UPSTREAM_PROXY", None)
+        proc1 = subprocess.Popen(
+            [sys.executable, proxy_script, "--port", str(proxy_port)],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        proc2 = None
+        try:
+            deadline = time.monotonic() + 8.0
+            while time.monotonic() < deadline and not agy_launcher.is_proxy_healthy(proxy_port):
+                if proc1.poll() is not None:
+                    self.fail(f"proc1 exited early: {proc1.stdout.read().decode('utf-8', 'replace')}")
+                time.sleep(0.1)
+            self.assertTrue(agy_launcher.is_proxy_healthy(proxy_port))
+
+            # Launching a second agy_proxy.py in the same config dir must exit cleanly instead of binding fallback port
+            proc2 = subprocess.run(
+                [sys.executable, proxy_script, "--port", str(proxy_port)],
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=8.0,
+            )
+            self.assertEqual(proc2.returncode, 0)
+            st = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+            self.assertEqual(st["status"], "connected")
+            self.assertEqual(st["active_name"], "srv1")
+        finally:
+            stop_p1()
+            proc1.terminate()
+            try:
+                proc1.wait(timeout=3.0)
+            except Exception:
+                proc1.kill()
+                proc1.wait(timeout=1.0)
+            if proc1.stdout is not None:
+                proc1.stdout.close()
+
+    def test_startup_ping_checks_top_5_saved_servers_and_warns_when_dead(self):
+        dead_port = _free_port()
+        servers = [
+            {"link": f"http://127.0.0.1:{dead_port}#s{i}", "name": f"s{i}", "country_code": "US"}
+            for i in range(6)
+        ]
+        agy_vpn.save_vpn_state({"enabled": False, "active_index": 0, "servers": servers}, pdir=self.tmpdir)
+        ok_diag = [agy_launcher.CheckResult("Python", True, "ok")]
+        fake_ip = {"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "AE"}, "antigravity_status": "ok"}
+
+        with mock.patch.object(agy_launcher, "run_diagnostics", return_value=ok_diag), \
+             mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", 8899)), \
+             mock.patch.object(agy_launcher, "_list_antigravity_pids", return_value=[123]), \
+             mock.patch.object(agy_launcher, "is_process_attached", return_value=True), \
+             mock.patch.object(agy_panel, "check_ip_deep", return_value=fake_ip), \
+             mock.patch.object(agy_checker, "probe_reach", return_value=("error", 0, "timeout")):
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                ok, msg, _ = agy_panel.startup_with_checklist(preferred_port=8899, pdir=self.tmpdir, check_ip=True)
+        out = buf.getvalue()
+        self.assertTrue(ok)
+        self.assertIn("0/5", out)
+        self.assertIn("WARN:", msg)
+        self.assertIn("0/5", msg)
+
+    def test_scanner_menu_numbered_controls_work(self):
+        servers = [
+            {"link": "socks5://127.0.0.1:1080#s1", "name": "DE-1", "protocol": "socks5", "country_code": "DE", "ping_ms": 100, "speed_kbps": 10000.0},
+            {"link": "socks5://127.0.0.1:1081#s2", "name": "NL-2", "protocol": "socks5", "country_code": "NL", "ping_ms": 120, "speed_kbps": 8000.0},
+        ]
+        agy_vpn.save_vpn_state({"enabled": False, "active_index": 0, "servers": servers}, pdir=self.tmpdir)
+        test_port = _free_port()
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": "", "AGY_PROXY_DIR": self.tmpdir}, clear=False), \
+             mock.patch.object(agy_panel, "_service_status", return_value=("LaunchAgent", False, False)), \
+             mock.patch.object(agy_checker, "find_xray_binary", return_value="/usr/bin/xray"), \
+             mock.patch.object(agy_vpn, "quick_verify_saved_pool", return_value={"checked": 2, "kept": 2, "removed": 0, "aborted": False, "removed_names": []}), \
+             mock.patch.object(agy_vpn, "switch_vpn_server", return_value=(True, "on", {})) as m_sw, \
+             mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.1.1.1", "country_code": "DE"}}), \
+             mock.patch.object(agy_panel, "_prompt", side_effect=["4", "5", "2", "8", "0"]):
+            import contextlib, io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                agy_panel.config_scanner_menu(preferred_port=test_port, pdir=self.tmpdir)
+        out = buf.getvalue()
+        self.assertIn("[4] Turn ON Built-in VPN", out)
+        self.assertIn("[8] Clear saved servers", out)
+        self.assertIn("[9] Settings & Export", out)
+        self.assertEqual(m_sw.call_count, 2)
+        self.assertEqual(agy_vpn.load_vpn_state(self.tmpdir)["servers"], [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

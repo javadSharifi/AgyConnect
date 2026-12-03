@@ -30,6 +30,89 @@ DEFAULT_MAX_POOL = 15
 WATCHDOG_INTERVAL_SEC = 25.0
 FAILURE_COOLDOWN_SEC = 45.0
 
+_BOOT_EPOCH_CACHE = None
+_POOL_MUTEX = threading.RLock()
+
+
+def get_boot_epoch():
+    """Return approximate OS boot Unix timestamp (seconds), or None if unavailable."""
+    global _BOOT_EPOCH_CACHE
+    if _BOOT_EPOCH_CACHE is not None:
+        return _BOOT_EPOCH_CACHE
+    val = None
+    try:
+        if sys.platform == "darwin":
+            r = subprocess.run(
+                ["sysctl", "-n", "kern.boottime"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            if r.returncode == 0 and r.stdout:
+                import re
+                m = re.search(r"\bsec\s*=\s*(\d+)", r.stdout)
+                if m:
+                    val = int(m.group(1))
+        elif sys.platform.startswith("linux"):
+            with open("/proc/stat", encoding="utf-8") as f:
+                for line in f:
+                    if line.startswith("btime "):
+                        tok = line.split()[1]
+                        if tok.isdigit():
+                            val = int(tok)
+                        break
+        elif sys.platform == "win32":
+            import ctypes
+            tick_ms = ctypes.windll.kernel32.GetTickCount64()
+            val = int(time.time() - (tick_ms / 1000.0))
+    except Exception:
+        val = None
+    if val is not None:
+        _BOOT_EPOCH_CACHE = val
+    return val
+
+
+def is_state_from_previous_boot(state):
+    """Return True if `state` has Built-in VPN enabled from before the current OS boot."""
+    if not isinstance(state, dict) or not state.get("enabled"):
+        return False
+    cur_boot = get_boot_epoch()
+    if cur_boot is None:
+        return False
+    saved_boot = state.get("boot_time")
+    if saved_boot is not None:
+        try:
+            return cur_boot > float(saved_boot) + 15.0
+        except (TypeError, ValueError):
+            pass
+    updated_at = state.get("updated_at")
+    if updated_at:
+        try:
+            return float(updated_at) < float(cur_boot) - 15.0
+        except (TypeError, ValueError):
+            pass
+    return False
+
+
+def disable_if_previous_boot(pdir=None):
+    """If Built-in VPN was left enabled from a previous OS boot, turn it off safely."""
+    pdir = _proxy_dir(pdir)
+    state = load_vpn_state(pdir)
+    if not is_state_from_previous_boot(state):
+        return False
+    state["enabled"] = False
+    state["last_switch_reason"] = "auto-disconnected after reboot"
+    save_vpn_state(state, pdir=pdir)
+    save_vpn_runtime(default_vpn_runtime(), pdir=pdir)
+    agy_checker.log_kit_event(
+        "INFO",
+        "vpn:reboot-reset",
+        "Built-in VPN was disabled automatically after system restart.",
+        fa_msg="VPN داخلی پس از ری‌استارت سیستم به‌صورت خودکار قطع شد تا از سرورهای قدیمی/فیلترشده استفاده نشود.",
+        pdir=pdir,
+    )
+    return True
+
 
 def _proxy_dir(pdir=None):
     return agy_checker._proxy_dir(pdir)
@@ -78,6 +161,7 @@ def default_vpn_state():
         "base_text": "",
         "servers": [],
         "last_switch_reason": "",
+        "boot_time": None,
         "updated_at": 0.0,
     }
 
@@ -125,6 +209,10 @@ def load_vpn_state(pdir=None):
 def save_vpn_state(state, pdir=None):
     clean = default_vpn_state()
     clean.update(state or {})
+    if clean.get("enabled") and not clean.get("boot_time"):
+        clean["boot_time"] = get_boot_epoch()
+    elif not clean.get("enabled"):
+        clean["boot_time"] = None
     clean["updated_at"] = time.time()
     _atomic_write_json(_state_path(pdir), clean)
     return clean
@@ -262,12 +350,13 @@ def _free_loopback_port():
 class ManagedTunnel:
     """Persistent local tunnel for one V2Ray/Clean-IP or direct proxy server."""
 
-    def __init__(self, link, base_text="", anti_dpi=False, pdir=None, startup_timeout=4.5):
+    def __init__(self, link, base_text="", anti_dpi=False, pdir=None, startup_timeout=4.5, track_pid=True):
         self.link = (link or "").strip()
         self.base_text = base_text or ""
         self.anti_dpi = bool(anti_dpi)
         self.pdir = _proxy_dir(pdir)
         self.startup_timeout = startup_timeout
+        self.track_pid = bool(track_pid)
         self.proxy_url = ""
         self.port = 0
         self.proc = None
@@ -334,12 +423,13 @@ class ManagedTunnel:
                 **agy_checker._subprocess_flags(),
             )
             self.xray_pid = self.proc.pid
-            try:
-                pid_file = os.path.join(self.pdir, "vpn_xray.pid")
-                with open(pid_file, "w", encoding="utf-8") as pf:
-                    pf.write(f"{self.xray_pid}\n")
-            except OSError:
-                pass
+            if self.track_pid:
+                try:
+                    pid_file = os.path.join(self.pdir, "vpn_xray.pid")
+                    with open(pid_file, "w", encoding="utf-8") as pf:
+                        pf.write(f"{self.xray_pid}\n")
+                except OSError:
+                    pass
             deadline = time.monotonic() + self.startup_timeout
             while time.monotonic() < deadline:
                 if self.proc.poll() is not None:
@@ -385,7 +475,7 @@ class ManagedTunnel:
                 except Exception:
                     pass
             self.proc = None
-        if self.xray_pid is not None:
+        if self.xray_pid is not None and self.track_pid:
             pid_file = os.path.join(self.pdir, "vpn_xray.pid")
             try:
                 if os.path.isfile(pid_file):
@@ -518,7 +608,7 @@ def benchmark_top_servers(
     tested_head = []
     for idx, entry in enumerate(head, 1):
         tun = ManagedTunnel(
-            entry["link"], base_text=base_text, anti_dpi=anti_dpi, pdir=pdir
+            entry["link"], base_text=base_text, anti_dpi=anti_dpi, pdir=pdir, track_pid=False
         )
         try:
             tun.start()
@@ -584,7 +674,7 @@ def apply_speed_test_to_results(
 
     for idx, r in enumerate(head, 1):
         entry = result_to_server_entry(r)
-        tun = ManagedTunnel(r.link, base_text=base_text, anti_dpi=anti_dpi, pdir=pdir)
+        tun = ManagedTunnel(r.link, base_text=base_text, anti_dpi=anti_dpi, pdir=pdir, track_pid=False)
         try:
             tun.start()
             _probe_tunnel_entry(
@@ -619,6 +709,167 @@ def apply_speed_test_to_results(
         r.index,
     ))
     return head + tail + rest
+
+
+def quick_verify_saved_pool(
+    pdir=None,
+    *,
+    base_text="",
+    anti_dpi=False,
+    timeout=5.0,
+    max_workers=6,
+    max_items=None,
+    verify_antigravity=True,
+    expected_links=None,
+    abort_fn=None,
+):
+    """
+    Quickly test saved Built-in VPN servers in parallel (ping + optional Antigravity reachability,
+    NO speed test / GeoIP), remove dead or blocked servers from `vpn_state.json`,
+    and return a summary dict.
+    """
+    pdir = _proxy_dir(pdir)
+    state = load_vpn_state(pdir)
+    servers = state.get("servers") or []
+    if not servers:
+        return {"checked": 0, "kept": 0, "removed": 0, "best_ms": 0, "total_saved": 0, "aborted": False, "removed_names": []}
+
+    orig_links = [s.get("link") or "" for s in servers]
+    if expected_links is not None and list(expected_links) != orig_links:
+        return {"checked": 0, "kept": len(servers), "removed": 0, "best_ms": 0, "total_saved": len(servers), "aborted": True, "removed_names": []}
+
+    test_count = len(servers) if max_items is None else max(1, min(len(servers), int(max_items)))
+    head_servers = servers[:test_count]
+    tail_servers = copy.deepcopy(servers[test_count:])
+
+    eff_base = base_text if base_text else (state.get("base_text") or "")
+    eff_dpi = bool(anti_dpi or state.get("anti_dpi"))
+
+    def _check_one(item):
+        idx, srv = item
+        if abort_fn and abort_fn():
+            return idx, None, False, "aborted"
+        entry = copy.deepcopy(srv)
+        link = entry.get("link") or ""
+        if not link:
+            return idx, entry, False, "empty link"
+        tun = ManagedTunnel(
+            link,
+            base_text=eff_base,
+            anti_dpi=eff_dpi,
+            pdir=pdir,
+            startup_timeout=min(float(timeout), 4.5),
+            track_pid=False,
+        )
+        try:
+            tun.start()
+            st, ms, err = agy_checker.probe_reach(tun.proxy_url, timeout=float(timeout))
+            if st != "ok":
+                return idx, entry, False, err or st
+            if verify_antigravity:
+                ag_st, ag_err = agy_checker.probe_antigravity(tun.proxy_url, timeout=float(timeout))
+                if ag_st != "ok":
+                    return idx, entry, False, ag_err or ag_st
+            if ms > 0:
+                entry["ping_ms"] = ms
+            entry["status"] = "ok"
+            entry["fail_count"] = 0
+            entry["last_error"] = ""
+            return idx, entry, True, ""
+        except Exception as exc:
+            return idx, entry, False, agy_checker._shorten(str(exc))
+        finally:
+            tun.stop()
+
+    workers = max(1, min(int(max_workers), len(head_servers)))
+    results = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
+        for res in ex.map(_check_one, enumerate(head_servers)):
+            results.append(res)
+
+    if abort_fn and abort_fn():
+        return {"checked": 0, "kept": len(servers), "removed": 0, "best_ms": 0, "total_saved": len(servers), "aborted": True, "removed_names": []}
+
+    results.sort(key=lambda t: t[0])
+    kept_head = [entry for _, entry, ok, _ in results if ok]
+    kept = kept_head + tail_servers
+    removed_names = [
+        (entry.get("name") or entry.get("ip") or f"#{idx + 1}")
+        for idx, entry, ok, _ in results
+        if not ok and entry is not None
+    ]
+    pings = [int(s.get("ping_ms") or 0) for s in kept_head if int(s.get("ping_ms") or 0) > 0]
+    best_ms = min(pings) if pings else 0
+
+    with _POOL_MUTEX:
+        cur_state = load_vpn_state(pdir)
+        cur_servers = cur_state.get("servers") or []
+        cur_links = [s.get("link") or "" for s in cur_servers]
+        if cur_links != orig_links or (abort_fn and abort_fn()):
+            return {"checked": 0, "kept": len(cur_servers), "removed": 0, "best_ms": 0, "total_saved": len(cur_servers), "aborted": True, "removed_names": []}
+
+        old_idx = int(cur_state.get("active_index") or 0)
+        old_link = orig_links[old_idx] if 0 <= old_idx < len(orig_links) else ""
+        new_idx = 0
+        if old_link:
+            for i, s in enumerate(kept):
+                if (s.get("link") or "") == old_link:
+                    new_idx = i
+                    break
+
+        cur_state["servers"] = kept
+        cur_state["active_index"] = new_idx
+        was_enabled = bool(cur_state.get("enabled"))
+        if not kept and was_enabled:
+            cur_state["enabled"] = False
+            cur_state["last_switch_reason"] = "all saved servers failed quick check"
+        elif removed_names:
+            cur_state["last_switch_reason"] = "quick background check pruned dead servers"
+
+        save_vpn_state(cur_state, pdir=pdir)
+        if not kept and was_enabled:
+            save_vpn_runtime(default_vpn_runtime(), pdir=pdir)
+
+    return {
+        "checked": len(head_servers),
+        "kept": len(kept_head),
+        "removed": len(removed_names),
+        "best_ms": best_ms,
+        "total_saved": len(kept),
+        "aborted": False,
+        "removed_names": removed_names,
+    }
+
+
+def clear_saved_vpn_pool(pdir=None, preferred_port=8899):
+    """Turn off Built-in VPN (if active) and clear all saved servers from the pool."""
+    pdir = _proxy_dir(pdir)
+    with _POOL_MUTEX:
+        state = load_vpn_state(pdir)
+        count = len(state.get("servers") or [])
+        was_enabled = bool(state.get("enabled"))
+        state["enabled"] = False
+        state["active_index"] = 0
+        state["servers"] = []
+        state["last_switch_reason"] = "cleared by user"
+        save_vpn_state(state, pdir=pdir)
+
+        if was_enabled:
+            import agy_launcher
+
+            is_default = (
+                int(preferred_port) == agy_launcher.DEFAULT_PORT
+                and os.path.abspath(pdir) == os.path.abspath(os.path.expanduser("~/.config/agy-proxy"))
+            )
+            port = agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=is_default)
+            if port is not None:
+                send_proxy_control(port, "/_agy_vpn_reload", timeout=4.0)
+        save_vpn_runtime(default_vpn_runtime(), pdir=pdir)
+    return True, (
+        f"Cleared {count} saved server(s) from Built-in VPN pool."
+        if count > 0
+        else "Saved Built-in VPN server pool is already empty."
+    )
 
 
 class VpnSupervisor:
@@ -681,6 +932,18 @@ class VpnSupervisor:
         except OSError:
             return None
 
+    @staticmethod
+    def _state_signature(state):
+        if not isinstance(state, dict):
+            return None
+        return (
+            bool(state.get("enabled")),
+            int(state.get("active_index") or 0),
+            bool(state.get("anti_dpi")),
+            str(state.get("base_text") or ""),
+            tuple((s.get("link") or "") for s in (state.get("servers") or [])),
+        )
+
     def _write_runtime(self):
         save_vpn_runtime(self._runtime, self.pdir)
 
@@ -717,7 +980,7 @@ class VpnSupervisor:
         try:
             tun.start()
             if verify_probe:
-                st, ms, err = self._probe_fn(tun.proxy_url, check_antigravity=(reason == "blocked"))
+                st, ms, err = self._probe_fn(tun.proxy_url, check_antigravity=True)
                 if st != "ok":
                     raise agy_checker.CheckerError(err or f"probe status: {st}")
                 if ms > 0:
@@ -740,6 +1003,7 @@ class VpnSupervisor:
         if old is not None:
             old.stop()
 
+        prev_idx = int(self._state.get("active_index") or 0)
         self._state["active_index"] = idx
         if reason:
             self._state["last_switch_reason"] = reason
@@ -748,8 +1012,9 @@ class VpnSupervisor:
         srv["fail_count"] = 0
         srv["last_error"] = ""
         srv["status"] = "ok"
-        save_vpn_state(self._state, self.pdir)
-        self._state_mtime = self._read_state_mtime()
+        if idx != prev_idx or reason:
+            save_vpn_state(self._state, self.pdir)
+            self._state_mtime = self._read_state_mtime()
 
         self._consec_failures = 0
         self._blocked_hits = 0
@@ -812,6 +1077,7 @@ class VpnSupervisor:
 
     def _apply_loaded_state(self, initial_wait=None):
         with self._lock:
+            disable_if_previous_boot(self.pdir)
             self._state = load_vpn_state(self.pdir)
             self._state_mtime = self._read_state_mtime()
             if not self._state.get("enabled") or not self._state.get("servers"):
@@ -922,9 +1188,16 @@ class VpnSupervisor:
             with self._lock:
                 cur_mtime = self._read_state_mtime()
                 if cur_mtime != self._state_mtime:
-                    self._cooldown_until.clear()
-                    self._apply_loaded_state(initial_wait=None)
-                    continue
+                    cand_state = load_vpn_state(self.pdir)
+                    if (
+                        self._state_signature(cand_state) == self._state_signature(self._state)
+                        and (not cand_state.get("enabled") or (self._tunnel is not None and self._tunnel.is_alive()))
+                    ):
+                        self._state_mtime = cur_mtime
+                    else:
+                        self._cooldown_until.clear()
+                        self._apply_loaded_state(initial_wait=None)
+                        continue
 
                 if not self._state.get("enabled") or not self._state.get("servers"):
                     continue
@@ -944,7 +1217,7 @@ class VpnSupervisor:
             if not need_probe or not proxy_url:
                 continue
 
-            st, ms, err = self._probe_fn(proxy_url, check_antigravity=blocked_flag)
+            st, ms, err = self._probe_fn(proxy_url, check_antigravity=(blocked_flag or reactive))
             with self._lock:
                 self._last_probe_at = time.monotonic()
                 # Ensure state/tunnel didn't change mid-probe

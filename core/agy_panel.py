@@ -10,6 +10,7 @@ Provides:
 - CLI subcommands for scripting (`status`, `enable`, `disable`, `account ...`).
 """
 import argparse
+import atexit
 import json
 import os
 import shutil
@@ -211,8 +212,24 @@ def enable_proxy_service(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, la
             os.replace(disabled_plist, plist)
         if os.path.isfile(plist):
             uid = os.getuid() if hasattr(os, "getuid") else 0
-            subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", plist], capture_output=True)
-            subprocess.run(["launchctl", "kickstart", "-k", f"gui/{uid}/com.agy-proxy"], capture_output=True)
+            fallbacks = _use_fallbacks(preferred_port, pdir)
+            already_healthy = agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=fallbacks)
+            svc_loaded = (
+                subprocess.run(["launchctl", "print", f"gui/{uid}/com.agy-proxy"], capture_output=True).returncode == 0
+            )
+            if not (already_healthy is not None and svc_loaded):
+                if already_healthy is not None and not svc_loaded:
+                    # Stop orphaned non-launchd proxy before handing ownership to LaunchAgent
+                    old_pid = _read_pid_file(os.path.join(pdir, "proxy.pid"))
+                    if old_pid:
+                        _stop_pid(old_pid)
+                subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", plist], capture_output=True)
+                subprocess.run(["launchctl", "kickstart", "-k", f"gui/{uid}/com.agy-proxy"], capture_output=True)
+                wait_until = time.monotonic() + 3.5
+                while time.monotonic() < wait_until:
+                    if agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=fallbacks) is not None:
+                        break
+                    time.sleep(0.15)
     elif sys.platform == "win32":
         startup_lnk = os.path.join(
             os.path.expanduser("~"),
@@ -307,7 +324,12 @@ def disable_proxy_service(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
 
 def _clear_screen():
     if sys.stdout.isatty():
-        os.system("cls" if sys.platform == "win32" else "clear")
+        if sys.platform == "win32":
+            os.system("cls")
+        else:
+            sys.stdout.flush()
+            sys.stdout.write("\033[H\033[2J\033[3J\033[H")
+            sys.stdout.flush()
 
 
 def print_status_banner(st, ip_rep=None, update_info=None):
@@ -539,6 +561,7 @@ def startup_with_checklist(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, 
     Returns (ok, message, ip_report_or_none).
     """
     pdir = pdir or _proxy_dir()
+    agy_vpn.disable_if_previous_boot(pdir)
     _clear_screen()
     print(_bold("=" * 64))
     print(_bold("  AgyConnect — Starting Up..."))
@@ -618,6 +641,37 @@ def startup_with_checklist(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, 
         else:
             reason = ip_rep.get("antigravity_error") or ip_rep.get("google_error") or ip_err or "warning"
             _finish_step(False, f"Exit IP {ip_s} ({cc_s}) — {reason}", warn=True)
+
+    # 5. Quick ping check on top-5 saved Built-in VPN servers (no speed-test)
+    vpn_state_post = agy_vpn.load_vpn_state(pdir)
+    saved_servers = vpn_state_post.get("servers") or []
+    if saved_servers and not vpn_state_post.get("enabled"):
+        def _step_vpn_ping():
+            return agy_vpn.quick_verify_saved_pool(
+                pdir=pdir,
+                max_items=5,
+                verify_antigravity=False,
+                timeout=4.0,
+            )
+
+        ping_sum = _run_with_spinner("Ping-testing saved VPN servers (top 5)...", _step_vpn_ping)
+        checked = int(ping_sum.get("checked") or 0)
+        kept = int(ping_sum.get("kept") or 0)
+        removed = int(ping_sum.get("removed") or 0)
+        best_ms = int(ping_sum.get("best_ms") or 0)
+        if kept > 0:
+            ms_note = f" (best {best_ms}ms)" if best_ms > 0 else ""
+            rm_note = f" — removed {removed} unreachable" if removed > 0 else ""
+            _finish_step(True, f"Saved VPN ping check: {kept}/{checked} server(s) reachable{ms_note}{rm_note}")
+            if removed > 0:
+                msg_att += f"\n  WARN:Saved VPN ping check: {kept}/{checked} reachable ({removed} unreachable removed)."
+        elif checked > 0:
+            _finish_step(
+                False,
+                f"Saved VPN servers unreachable (0/{checked} responded to ping) — open [4] to scan fresh configs.",
+                warn=True,
+            )
+            msg_att += f"\n  WARN:Saved VPN servers failed ping check (0/{checked} reachable) — open [4] to scan fresh configs."
 
     time.sleep(0.35 if sys.stdout.isatty() else 0)
     return ok_att, msg_att, ip_rep
@@ -1737,6 +1791,24 @@ def _is_browser_session_error(exc):
     return False
 
 
+def _clear_healthy_files(active_cfg_path, pdir):
+    """Remove or empty saved healthy_configs.txt caches without touching configs.txt."""
+    targets = [os.path.join(pdir, "healthy_configs.txt")]
+    if active_cfg_path:
+        beside = os.path.join(os.path.dirname(os.path.abspath(active_cfg_path)), "healthy_configs.txt")
+        if os.path.abspath(beside) != os.path.abspath(targets[0]):
+            targets.append(beside)
+    cwd_healthy = os.path.join(os.getcwd(), "healthy_configs.txt")
+    if os.path.isfile(cwd_healthy) and all(os.path.abspath(cwd_healthy) != os.path.abspath(t) for t in targets):
+        targets.append(cwd_healthy)
+    for path in targets:
+        if os.path.isfile(path):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+
+
 def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_rep=None):
     """Unified Built-in VPN & V2Ray / Config List Scanner menu."""
     pdir = pdir or _proxy_dir()
@@ -1752,269 +1824,384 @@ def config_scanner_menu(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, ip_
     if vpn_init.get("base_text") and not cfg["base"]:
         cfg["base"] = vpn_init["base_text"]
 
-    while True:
-        _clear_screen()
-        st = collect_system_status(preferred_port, pdir)
-        print_status_banner(st, ip_rep=ip_rep)
-        xray_path = agy_checker.find_xray_binary(pdir)
-        if not xray_path and not auto_tried_xray:
-            auto_tried_xray = True
-            _, msg_x = _interactive_install_xray(pdir, auto=True)
-            notice = msg_x
-            xray_path = agy_checker.find_xray_binary(pdir)
+    bg_lock = threading.Lock()
+    bg_state = {"running": False, "summary": None, "thread": None, "count": 0}
+    pool_gen = [0]
+    bg_launched_once = False
 
-        active_cfg, cfg_count, _ = _resolve_configs_file(pdir)
-        br_signed = agy_browser_region.has_browser_session(pdir) and not browser_disabled
-        mode_lbl = "Full (API + Browser)" if br_signed else "Fast (Antigravity + Gemini API + GeoIP)"
-        dpi_lbl = "ON" if cfg["anti_dpi"] else "OFF"
+    def _start_bg_quick_check(cur_servers, base_txt, use_dpi):
+        my_gen = pool_gen[0]
+        orig_links = [s.get("link") or "" for s in cur_servers]
+        with bg_lock:
+            bg_state["running"] = True
+            bg_state["summary"] = None
+            bg_state["count"] = len(cur_servers)
 
-        vpn_state = st.get("vpn_state") or agy_vpn.load_vpn_state(pdir)
-        vpn_rt = st.get("vpn_runtime") or agy_vpn.load_vpn_runtime(pdir)
-        servers = vpn_state.get("servers") or []
-        active_idx = int(vpn_state.get("active_index") or 0)
-        vpn_enabled = bool(vpn_state.get("enabled"))
-
-        print(_bold("  Built-in VPN & V2Ray Config Scanner"))
-        print(f"  Configs File  : {_cyan(active_cfg)} " + (_green(f"({cfg_count} ready)") if cfg_count > 0 else _yellow("(empty)")))
-        meta_line = f"  Auto Mode     : {_dim(mode_lbl)} | Anti-DPI: {_dim(dpi_lbl)}"
-        sw_count = int(vpn_rt.get("switch_count") or 0)
-        if sw_count > 0:
-            last_reason = vpn_rt.get("last_switch_reason") or vpn_state.get("last_switch_reason") or ""
-            meta_line += f" | Failovers: {sw_count}" + (f" ({last_reason})" if last_reason else "")
-        print(meta_line)
-        print("-" * 64)
-        if servers:
-            _print_vpn_pool_table(servers, active_index=active_idx, enabled=vpn_enabled)
-        if notice:
-            print(f"  {notice}\n")
-            notice = ""
-
-        cnt_label = f"({cfg_count} ready)" if cfg_count > 0 else "(empty)"
-        print(f"  [1] Scan configs.txt {cnt_label}")
-        print("  [2] Paste configs / subscription URL / file path")
-        print(f"  [3] Scan free public list ({cfg['source']}, top {cfg['free_limit']})")
-        if servers:
-            print("  " + _dim("--- Built-in VPN Controls ---"))
-            nxt_txt = "   [n] Next backup" if len(servers) > 1 else ""
-            print(f"  [w] Switch server (1-{len(servers)}){nxt_txt}   [t] Re-test Top 5")
-            if vpn_enabled:
-                print("  [x] Turn OFF Built-in VPN")
-            else:
-                print("  [o] Turn ON Built-in VPN")
-        print("  [s] Settings & Export" + (_dim("  (Anti-DPI, Base, Browser, Xray)")))
-        print("  [0] Back")
-        print()
-
-        choice = _prompt("  Select: ", normalize_digits=True).lower()
-        if choice in ("0", "q", "back"):
-            return ip_rep
-        if choice == "w" and servers:
-            pick = _prompt(f"  Server # to activate (1-{len(servers)}): ", normalize_digits=True).strip()
-            if pick.isdigit() and 1 <= int(pick) <= len(servers):
-                idx = int(pick) - 1
-                ok_s, msg_s, _ = _run_with_spinner(
-                    f"Switching Built-in VPN to #{idx + 1} ({servers[idx].get('name')})...",
-                    lambda: agy_vpn.switch_vpn_server(idx, pdir=pdir, preferred_port=preferred_port),
+        def _worker():
+            try:
+                summary = agy_vpn.quick_verify_saved_pool(
+                    pdir=pdir,
+                    base_text=base_txt,
+                    anti_dpi=use_dpi,
+                    timeout=5.0,
+                    expected_links=orig_links,
+                    abort_fn=lambda: pool_gen[0] != my_gen,
                 )
-                notice = (_green if ok_s else _red)(msg_s)
-                if ok_s:
+            except Exception:
+                summary = {"checked": len(orig_links), "kept": len(orig_links), "removed": 0, "aborted": True, "removed_names": []}
+            with bg_lock:
+                if pool_gen[0] == my_gen:
+                    bg_state["summary"] = summary
+                bg_state["running"] = False
+
+        th = threading.Thread(target=_worker, name="agy-vpn-quickcheck", daemon=True)
+        with bg_lock:
+            bg_state["thread"] = th
+        th.start()
+
+    try:
+        while True:
+            _clear_screen()
+            st = collect_system_status(preferred_port, pdir)
+            print_status_banner(st, ip_rep=ip_rep)
+            xray_path = agy_checker.find_xray_binary(pdir)
+            if not xray_path and not auto_tried_xray:
+                auto_tried_xray = True
+                _, msg_x = _interactive_install_xray(pdir, auto=True)
+                notice = msg_x
+                xray_path = agy_checker.find_xray_binary(pdir)
+
+            active_cfg, cfg_count, _ = _resolve_configs_file(pdir)
+            _, healthy_count = _resolve_healthy_file(pdir)
+            br_signed = agy_browser_region.has_browser_session(pdir) and not browser_disabled
+            mode_lbl = "Full (API + Browser)" if br_signed else "Fast (Antigravity + Gemini API + GeoIP)"
+            dpi_lbl = "ON" if cfg["anti_dpi"] else "OFF"
+
+            vpn_state = st.get("vpn_state") or agy_vpn.load_vpn_state(pdir)
+            vpn_rt = st.get("vpn_runtime") or agy_vpn.load_vpn_runtime(pdir)
+            servers = vpn_state.get("servers") or []
+            active_idx = int(vpn_state.get("active_index") or 0)
+            vpn_enabled = bool(vpn_state.get("enabled"))
+
+            if not bg_launched_once and servers and not vpn_enabled:
+                bg_launched_once = True
+                _start_bg_quick_check(servers, cfg["base"] or vpn_state.get("base_text", ""), cfg["anti_dpi"])
+
+            with bg_lock:
+                bg_running = bg_state["running"]
+                bg_count = bg_state["count"]
+                bg_summary = bg_state["summary"]
+                bg_state["summary"] = None
+
+            if bg_summary and not bg_summary.get("aborted") and not notice:
+                kept = int(bg_summary.get("kept") or 0)
+                checked = int(bg_summary.get("checked") or 0)
+                removed = int(bg_summary.get("removed") or 0)
+                if removed > 0 and kept == 0:
+                    notice = _red(f"Background check: all {checked} saved server(s) failed/filtered and were removed.")
+                elif removed > 0:
+                    notice = _yellow(f"Background check: {kept}/{checked} server(s) working ({removed} dead/filtered removed).")
+                elif checked > 0:
+                    notice = _green(f"Background check: all {kept} saved server(s) reachable.")
+
+            active_srv = servers[active_idx] if (0 <= active_idx < len(servers)) else {}
+            active_name = vpn_rt.get("active_name") or active_srv.get("name") or (f"#{active_idx + 1}" if servers else "")
+            if vpn_enabled:
+                vpn_status_txt = _green(f"ON — {active_name or 'Active'}")
+            elif servers:
+                vpn_status_txt = _yellow(f"OFF ({len(servers)} saved server(s) ready)")
+            else:
+                vpn_status_txt = _dim("OFF (no saved servers)")
+
+            print(_bold("  Built-in VPN & V2Ray Config Scanner"))
+            print(f"  VPN Status    : {vpn_status_txt}")
+            print(f"  Configs File  : {_cyan(active_cfg)} " + (_green(f"({cfg_count} ready)") if cfg_count > 0 else _yellow("(empty)")))
+            meta_line = f"  Scanner Mode  : {_dim(mode_lbl)} | Anti-DPI: {_dim(dpi_lbl)}"
+            sw_count = int(vpn_rt.get("switch_count") or 0)
+            if sw_count > 0:
+                last_reason = vpn_rt.get("last_switch_reason") or vpn_state.get("last_switch_reason") or ""
+                meta_line += f" | Failovers: {sw_count}" + (f" ({last_reason})" if last_reason else "")
+            print(meta_line)
+            if bg_running:
+                print(f"  Pool Check    : {_yellow(f'Testing {bg_count} saved server(s) in background (no speed-test; Enter to refresh)...')}")
+            print("-" * 64)
+            if servers:
+                _print_vpn_pool_table(servers, active_index=active_idx, enabled=vpn_enabled)
+            if notice:
+                print(f"  {notice}\n")
+                notice = ""
+
+            cnt_label = f"({cfg_count} ready)" if cfg_count > 0 else "(empty)"
+            print("  " + _bold("--- Scan / Add Configs ---"))
+            print(f"  [1] Scan configs.txt {cnt_label}")
+            print("  [2] Paste configs / subscription URL / file path")
+            print(f"  [3] Scan free public list ({cfg['source']}, top {cfg['free_limit']})")
+            print()
+            if servers:
+                print("  " + _bold("--- Built-in VPN Controls ---"))
+                if vpn_enabled:
+                    print("  " + _red(f"[4] Turn OFF Built-in VPN  (active: {active_name})"))
+                else:
+                    print("  " + _green(f"[4] Turn ON Built-in VPN   (connect #{active_idx + 1} {active_name})"))
+                print(f"  [5] Switch server  (choose 1-{len(servers)})")
+                if len(servers) > 1:
+                    print("  [6] Next backup server")
+                print("  [7] Re-test & speed-rank Top 5")
+                clear_hint = "stop VPN & delete list" if vpn_enabled else "delete old server list"
+                print("  " + _yellow(f"[8] Clear saved servers  ({clear_hint})"))
+                print()
+            elif healthy_count > 0:
+                print("  " + _bold("--- Saved Cache ---"))
+                print("  " + _yellow("[8] Clear saved healthy_configs.txt cache"))
+                print()
+            print("  " + _bold("--- Options ---"))
+            print("  [9] Settings & Export  " + _dim("(Anti-DPI, Base, Browser, Xray)"))
+            print("  [0] Back")
+            print()
+
+            choice = _prompt("  Select [0-9]: ", normalize_digits=True).lower()
+            if choice in ("0", "q", "back"):
+                return ip_rep
+            if choice == "":
+                continue
+            if choice in ("8", "c") and (servers or healthy_count > 0):
+                pool_gen[0] += 1
+                ok_c, msg_c = agy_vpn.clear_saved_vpn_pool(pdir=pdir, preferred_port=preferred_port)
+                _clear_healthy_files(active_cfg, pdir)
+                ip_rep = None
+                notice = (_green if ok_c else _yellow)(msg_c)
+                continue
+            if choice in ("5", "w") and servers:
+                pool_gen[0] += 1
+                pick = _prompt(f"  Server # to activate (1-{len(servers)}): ", normalize_digits=True).strip()
+                if pick.isdigit() and 1 <= int(pick) <= len(servers):
+                    idx = int(pick) - 1
+                    ok_s, msg_s, _ = _run_with_spinner(
+                        f"Switching Built-in VPN to #{idx + 1} ({servers[idx].get('name')})...",
+                        lambda: agy_vpn.switch_vpn_server(idx, pdir=pdir, preferred_port=preferred_port),
+                    )
+                    notice = (_green if ok_s else _red)(msg_s)
+                    if ok_s:
+                        try:
+                            ip_rep = check_ip_deep(timeout=5.0, pdir=pdir)
+                        except Exception:
+                            pass
+                else:
+                    notice = _red("Invalid server number.")
+                continue
+            if choice in ("6", "n") and len(servers) > 1:
+                pool_gen[0] += 1
+                ok_n, msg_n, _ = _run_with_spinner(
+                    "Switching to next backup server...",
+                    lambda: agy_vpn.failover_next_server(pdir=pdir, preferred_port=preferred_port),
+                )
+                notice = (_green if ok_n else _red)(msg_n)
+                if ok_n:
                     try:
                         ip_rep = check_ip_deep(timeout=5.0, pdir=pdir)
                     except Exception:
                         pass
-            else:
-                notice = _red("Invalid server number.")
-            continue
-        if choice == "n" and len(servers) > 1:
-            ok_n, msg_n, _ = _run_with_spinner(
-                "Switching to next backup server...",
-                lambda: agy_vpn.failover_next_server(pdir=pdir, preferred_port=preferred_port),
-            )
-            notice = (_green if ok_n else _red)(msg_n)
-            if ok_n:
-                try:
-                    ip_rep = check_ip_deep(timeout=5.0, pdir=pdir)
-                except Exception:
-                    pass
-            continue
-        if choice == "t" and servers:
-            _, notice, new_rep = _activate_builtin_vpn_from_candidates(
-                servers,
-                preferred_port,
-                pdir,
-                base_text=cfg["base"] or vpn_state.get("base_text", ""),
-                anti_dpi=cfg["anti_dpi"],
-                verify_antigravity=True,
-                force_benchmark=True,
-            )
-            if new_rep is not None:
-                ip_rep = new_rep
-            continue
-        if choice == "x" and vpn_enabled:
-            ok_off, msg_off = agy_vpn.disable_builtin_vpn(pdir=pdir, preferred_port=preferred_port)
-            notice = (_green if ok_off else _yellow)(msg_off)
-            ip_rep = None
-            continue
-        if choice == "o" and servers and not vpn_enabled:
-            ok_on, msg_on, _ = _run_with_spinner(
-                "Turning ON Built-in VPN...",
-                lambda: agy_vpn.switch_vpn_server(active_idx, pdir=pdir, preferred_port=preferred_port),
-            )
-            notice = (_green if ok_on else _red)(msg_on)
-            if ok_on:
-                try:
-                    ip_rep = check_ip_deep(timeout=5.0, pdir=pdir)
-                except Exception:
-                    pass
-            continue
-        if choice == "s":
-            prev_dpi = cfg["anti_dpi"]
-            prev_base = cfg["base"]
-            _scanner_settings_menu(cfg, last_results, pdir)
-            if agy_browser_region.has_browser_session(pdir):
-                browser_disabled = False
-            if (cfg["anti_dpi"] != prev_dpi or cfg["base"] != prev_base) and servers:
-                vpn_state["anti_dpi"] = cfg["anti_dpi"]
-                vpn_state["base_text"] = cfg["base"]
-                agy_vpn.save_vpn_state(vpn_state, pdir=pdir)
-                if vpn_enabled:
-                    agy_vpn.sync_proxy_daemon(preferred_port=preferred_port, pdir=pdir)
-            continue
+                continue
+            if choice in ("7", "t") and servers:
+                pool_gen[0] += 1
+                _, notice, new_rep = _activate_builtin_vpn_from_candidates(
+                    servers,
+                    preferred_port,
+                    pdir,
+                    base_text=cfg["base"] or vpn_state.get("base_text", ""),
+                    anti_dpi=cfg["anti_dpi"],
+                    verify_antigravity=True,
+                    force_benchmark=True,
+                )
+                if new_rep is not None:
+                    ip_rep = new_rep
+                continue
+            if ((choice == "4" and servers and vpn_enabled) or (choice == "x" and vpn_enabled)):
+                pool_gen[0] += 1
+                ok_off, msg_off = agy_vpn.disable_builtin_vpn(pdir=pdir, preferred_port=preferred_port)
+                notice = (_green if ok_off else _yellow)(msg_off)
+                ip_rep = None
+                continue
+            if ((choice == "4" and servers and not vpn_enabled) or (choice == "o" and servers and not vpn_enabled)):
+                with bg_lock:
+                    cur_th = bg_state["thread"] if bg_state["running"] else None
+                if cur_th is not None and cur_th.is_alive():
+                    _run_with_spinner(
+                        "Finishing quick check of saved servers...",
+                        lambda: cur_th.join(timeout=4.5),
+                    )
+                    vpn_state = agy_vpn.load_vpn_state(pdir)
+                    servers = vpn_state.get("servers") or []
+                    active_idx = int(vpn_state.get("active_index") or 0)
+                    if not servers:
+                        notice = _red("All saved servers failed quick check and were removed. Please scan fresh configs.")
+                        continue
+                pool_gen[0] += 1
+                ok_on, msg_on, _ = _run_with_spinner(
+                    "Turning ON Built-in VPN...",
+                    lambda: agy_vpn.switch_vpn_server(active_idx, pdir=pdir, preferred_port=preferred_port),
+                )
+                notice = (_green if ok_on else _red)(msg_on)
+                if ok_on:
+                    try:
+                        ip_rep = check_ip_deep(timeout=5.0, pdir=pdir)
+                    except Exception:
+                        pass
+                continue
+            if choice in ("9", "s"):
+                prev_dpi = cfg["anti_dpi"]
+                prev_base = cfg["base"]
+                _scanner_settings_menu(cfg, last_results, pdir)
+                if agy_browser_region.has_browser_session(pdir):
+                    browser_disabled = False
+                if (cfg["anti_dpi"] != prev_dpi or cfg["base"] != prev_base) and servers:
+                    pool_gen[0] += 1
+                    vpn_state["anti_dpi"] = cfg["anti_dpi"]
+                    vpn_state["base_text"] = cfg["base"]
+                    agy_vpn.save_vpn_state(vpn_state, pdir=pdir)
+                    if vpn_enabled:
+                        agy_vpn.sync_proxy_daemon(preferred_port=preferred_port, pdir=pdir)
+                continue
 
-        raw_text = ""
-        shuffle = False
-        limit = 0
-        up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+            raw_text = ""
+            shuffle = False
+            limit = 0
+            up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
 
-        if choice == "1":
-            if cfg_count == 0:
-                print()
-                print(_yellow(f"  configs.txt is empty: {active_cfg}"))
+            if choice == "1":
+                pool_gen[0] += 1
+                if cfg_count == 0:
+                    print()
+                    print(_yellow(f"  configs.txt is empty: {active_cfg}"))
+                    entered = _read_smart_input()
+                    if not entered.strip():
+                        notice = _yellow(f"Add links to {active_cfg} or paste them in [2].")
+                        continue
+                    raw_text, load_err = _load_pasted_or_url_input(entered, cfg["base"], up, pdir, "Loading configs...")
+                    if raw_text is None:
+                        notice = load_err
+                        continue
+                else:
+                    with open(active_cfg, encoding="utf-8", errors="replace") as f:
+                        raw_text = f.read()
+            elif choice == "2":
+                pool_gen[0] += 1
                 entered = _read_smart_input()
                 if not entered.strip():
-                    notice = _yellow(f"Add links to {active_cfg} or paste them in [2].")
+                    notice = _yellow("No configs entered.")
                     continue
-                raw_text, load_err = _load_pasted_or_url_input(entered, cfg["base"], up, pdir, "Loading configs...")
+                raw_text, load_err = _load_pasted_or_url_input(entered, cfg["base"], up, pdir, "Downloading / loading config list...")
                 if raw_text is None:
                     notice = load_err
                     continue
+            elif choice == "3":
+                pool_gen[0] += 1
+                shuffle = (cfg["source"] != "top100")
+                limit = cfg["free_limit"]
+                try:
+                    raw_text = _run_with_spinner(
+                        f"Downloading '{cfg['source']}' free config list...",
+                        lambda: agy_checker.load_input_text("", source=cfg["source"], proxy_url=up, base_text=cfg["base"]),
+                    )
+                except Exception as exc:
+                    notice = _report_error(
+                        "download-free-list",
+                        f"Could not download free list '{cfg['source']}'.",
+                        "دانلود لیست رایگان از گیت‌هاب ناموفق بود (اتصال اینترنت یا فیلترشکن را بررسی کنید).",
+                        exc=exc,
+                        pdir=pdir,
+                    )
+                    continue
             else:
-                with open(active_cfg, encoding="utf-8", errors="replace") as f:
-                    raw_text = f.read()
-        elif choice == "2":
-            entered = _read_smart_input()
-            if not entered.strip():
-                notice = _yellow("No configs entered.")
+                notice = _yellow("Unknown option.")
                 continue
-            raw_text, load_err = _load_pasted_or_url_input(entered, cfg["base"], up, pdir, "Downloading / loading config list...")
-            if raw_text is None:
-                notice = load_err
+
+            if not agy_checker.extract_links(raw_text, allow_bare_ips=bool(cfg["base"].strip())):
+                notice = _yellow("No valid V2Ray, proxy, or Clean IP links found.")
                 continue
-        elif choice == "3":
-            shuffle = (cfg["source"] != "top100")
-            limit = cfg["free_limit"]
-            try:
-                raw_text = _run_with_spinner(
-                    f"Downloading '{cfg['source']}' free config list...",
-                    lambda: agy_checker.load_input_text("", source=cfg["source"], proxy_url=up, base_text=cfg["base"]),
+
+            anti_dpi = agy_checker.AntiDpiProfile(enabled=cfg["anti_dpi"])
+            mode = "browser" if br_signed else "fast"
+            need = "all" if br_signed else "antigravity"
+
+            print()
+            print(_cyan("  Testing configs one by one..."))
+
+            def _on_prog(done, tot, r):
+                tag = _format_status_badge(r.status)
+                ms_s = f"{r.ms}ms" if r.ms > 0 else "-"
+                cc_s = r.country_code or "-"
+                print(f"  [{done}/{tot}] {tag} {ms_s:<6} {cc_s:<4} {r.name[:30]}" + (f" ({r.err})" if r.err else ""))
+
+            def _run_scan(scan_mode, scan_need):
+                return agy_checker.scan_configs(
+                    raw_text,
+                    base_text=cfg["base"],
+                    need=scan_need,
+                    mode=scan_mode,
+                    anti_dpi=anti_dpi,
+                    limit=limit,
+                    shuffle=shuffle,
+                    pdir=pdir,
+                    progress_cb=_on_prog,
                 )
+
+            try:
+                try:
+                    results = _run_scan(mode, need)
+                except Exception as exc:
+                    if mode == "browser" and _is_browser_session_error(exc):
+                        browser_disabled = True
+                        print(_yellow("  ! Saved Google browser session expired — falling back to Fast Mode (API + GeoIP)."))
+                        print(_dim("    (Re-sign in anytime via [s] Settings & Export -> [4] Google Browser Check)"))
+                        results = _run_scan("fast", "antigravity")
+                    else:
+                        raise
+                results = _benchmark_scan_results(
+                    results,
+                    base_text=cfg["base"],
+                    anti_dpi=cfg["anti_dpi"],
+                    pdir=pdir,
+                )
+                last_results = results
+                _print_scan_results(results, only_ok=False)
+                saved_paths = _save_healthy_configs(results, active_cfg, pdir)
+                healthy = [r for r in results if r.status in ("ok", "reachable")]
+                if saved_paths:
+                    ok_count = len(healthy)
+                    print(_green(f"  Saved {ok_count} healthy config(s) to: {saved_paths[0]} (sorted best first)"))
+                    print()
+                if healthy:
+                    if choice == "3":
+                        ans_v = _prompt("  Connect Built-in VPN with fastest server (#1)? [Y/n]: ").lower()
+                        connect_now = ans_v not in ("n", "no")
+                    else:
+                        print(_cyan("  [v] Activate Built-in VPN with fastest server (#1) on Antigravity (Recommended)"))
+                        print(_dim("  [Enter] Return to menu"))
+                        post = _prompt("  Select [Enter]: ").lower()
+                        connect_now = post in ("v", "y", "yes")
+                    if connect_now:
+                        _, notice, new_rep = _activate_builtin_vpn_from_candidates(
+                            healthy,
+                            preferred_port,
+                            pdir,
+                            base_text=cfg["base"],
+                            anti_dpi=cfg["anti_dpi"],
+                        )
+                        if new_rep is not None:
+                            ip_rep = new_rep
+                else:
+                    _prompt(_dim("  Press Enter to continue..."))
             except Exception as exc:
                 notice = _report_error(
-                    "download-free-list",
-                    f"Could not download free list '{cfg['source']}'.",
-                    "دانلود لیست رایگان از گیت‌هاب ناموفق بود (اتصال اینترنت یا فیلترشکن را بررسی کنید).",
+                    "scan",
+                    "Config scan failed.",
+                    "اسکن کانفیگ‌ها با خطا مواجه شد (جزئیات کامل در فایل لاگ ثبت شد).",
                     exc=exc,
                     pdir=pdir,
                 )
-                continue
-        else:
-            notice = _yellow("Unknown option.")
-            continue
-
-        if not agy_checker.extract_links(raw_text, allow_bare_ips=bool(cfg["base"].strip())):
-            notice = _yellow("No valid V2Ray, proxy, or Clean IP links found.")
-            continue
-
-        anti_dpi = agy_checker.AntiDpiProfile(enabled=cfg["anti_dpi"])
-        mode = "browser" if br_signed else "fast"
-        need = "all" if br_signed else "antigravity"
-
-        print()
-        print(_cyan("  Testing configs one by one..."))
-
-        def _on_prog(done, tot, r):
-            tag = _format_status_badge(r.status)
-            ms_s = f"{r.ms}ms" if r.ms > 0 else "-"
-            cc_s = r.country_code or "-"
-            print(f"  [{done}/{tot}] {tag} {ms_s:<6} {cc_s:<4} {r.name[:30]}" + (f" ({r.err})" if r.err else ""))
-
-        def _run_scan(scan_mode, scan_need):
-            return agy_checker.scan_configs(
-                raw_text,
-                base_text=cfg["base"],
-                need=scan_need,
-                mode=scan_mode,
-                anti_dpi=anti_dpi,
-                limit=limit,
-                shuffle=shuffle,
-                pdir=pdir,
-                progress_cb=_on_prog,
-            )
-
-        try:
-            try:
-                results = _run_scan(mode, need)
-            except Exception as exc:
-                if mode == "browser" and _is_browser_session_error(exc):
-                    browser_disabled = True
-                    print(_yellow("  ! Saved Google browser session expired — falling back to Fast Mode (API + GeoIP)."))
-                    print(_dim("    (Re-sign in anytime via [s] Settings & Export -> [4] Google Browser Check)"))
-                    results = _run_scan("fast", "antigravity")
-                else:
-                    raise
-            results = _benchmark_scan_results(
-                results,
-                base_text=cfg["base"],
-                anti_dpi=cfg["anti_dpi"],
-                pdir=pdir,
-            )
-            last_results = results
-            _print_scan_results(results, only_ok=False)
-            saved_paths = _save_healthy_configs(results, active_cfg, pdir)
-            healthy = [r for r in results if r.status in ("ok", "reachable")]
-            if saved_paths:
-                ok_count = len(healthy)
-                print(_green(f"  Saved {ok_count} healthy config(s) to: {saved_paths[0]} (sorted best first)"))
-                print()
-            if healthy:
-                if choice == "3":
-                    ans_v = _prompt("  Connect Built-in VPN with fastest server (#1)? [Y/n]: ").lower()
-                    connect_now = ans_v not in ("n", "no")
-                else:
-                    print(_cyan("  [v] Activate Built-in VPN with fastest server (#1) on Antigravity (Recommended)"))
-                    print(_dim("  [Enter] Return to menu"))
-                    post = _prompt("  Select [Enter]: ").lower()
-                    connect_now = post in ("v", "y", "yes")
-                if connect_now:
-                    _, notice, new_rep = _activate_builtin_vpn_from_candidates(
-                        healthy,
-                        preferred_port,
-                        pdir,
-                        base_text=cfg["base"],
-                        anti_dpi=cfg["anti_dpi"],
-                    )
-                    if new_rep is not None:
-                        ip_rep = new_rep
-            else:
-                _prompt(_dim("  Press Enter to continue..."))
-        except Exception as exc:
-            notice = _report_error(
-                "scan",
-                "Config scan failed.",
-                "اسکن کانفیگ‌ها با خطا مواجه شد (جزئیات کامل در فایل لاگ ثبت شد).",
-                exc=exc,
-                pdir=pdir,
-            )
+    finally:
+        pool_gen[0] += 1
 
 
 TELEGRAM_GROUP_URL = "https://t.me/+oaiLS5lL1bk3OTk0"
@@ -2080,105 +2267,149 @@ def _interactive_auto_update(pdir):
 def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
     pdir = pdir or _proxy_dir()
     update_box = [None]
+    cleaned_up = [False]
 
-    def _bg_update_check():
+    def _disconnect_vpn_on_exit():
+        if cleaned_up[0]:
+            return
+        cleaned_up[0] = True
         try:
-            up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
-            update_box[0] = agy_version.check_for_updates(pdir=pdir, proxy_url=up, timeout=2.0)
+            st_v = agy_vpn.load_vpn_state(pdir)
+            if st_v.get("enabled"):
+                agy_vpn.disable_builtin_vpn(pdir=pdir, preferred_port=preferred_port)
         except Exception:
-            update_box[0] = None
+            pass
 
-    threading.Thread(target=_bg_update_check, daemon=True).start()
-    ok, startup_msg, ip_rep = startup_with_checklist(preferred_port, pdir=pdir, check_ip=True)
-    notice = (_green if ok else _red)(startup_msg)
+    prev_sig_handlers = {}
+    if threading.current_thread() is threading.main_thread():
+        def _on_term_sig(_signum, _frame):
+            _disconnect_vpn_on_exit()
+            raise SystemExit(0)
 
-    if ip_rep is not None and not ip_rep.get("ok") and not (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip():
-        fix_notice, ip_rep = _offer_startup_autofix(preferred_port, pdir, ip_rep)
-        if fix_notice:
-            notice = fix_notice
+        for sig_name in ("SIGHUP", "SIGTERM"):
+            sig = getattr(signal, sig_name, None)
+            if sig is not None:
+                try:
+                    prev_sig_handlers[sig] = signal.getsignal(sig)
+                    signal.signal(sig, _on_term_sig)
+                except (ValueError, OSError):
+                    pass
 
-    while True:
-        _clear_screen()
-        st = collect_system_status(preferred_port, pdir)
-        print_status_banner(st, ip_rep=ip_rep, update_info=update_box[0])
-        if notice:
-            print(f"  {notice}\n")
-            notice = ""
-
-        is_on = st["proxy_running"] or st["service_enabled"]
-        vpn_state = st.get("vpn_state") or {}
-        vpn_rt = st.get("vpn_runtime") or {}
-        if vpn_state.get("enabled") and vpn_rt.get("status") == "connected":
-            vpn_menu_hint = _green(f"ON: {vpn_rt.get('active_name') or 'Active'}")
-        elif vpn_state.get("enabled"):
-            vpn_menu_hint = _yellow("Connecting / Failover")
-        else:
-            vpn_menu_hint = _dim("configs.txt / Paste / Free List / Speed-Test")
-
-        print("  [1] Account Switcher")
-        if is_on:
-            print("  [2] Disable Proxy")
-        else:
-            print("  [2] Enable Proxy & Attach")
-        print("  [3] Check Current IP & Antigravity")
-        print(f"  [4] Built-in VPN & V2Ray Scanner ({vpn_menu_hint})")
-        print("  " + "-" * 60)
-        print("  [5] Check & Auto-Update AgyConnect")
-        print("  [6] Join Telegram Group")
-        print("  [7] Star on GitHub")
-        print("  [0] Exit")
-        print()
-
-        choice = _prompt("  Select option: ", normalize_digits=True).lower()
-        if choice in ("0", "q", "exit"):
-            return 0
-        if choice == "":
-            continue
-        if choice in ("4", "v"):
-            ip_rep = config_scanner_menu(preferred_port, pdir=pdir, ip_rep=ip_rep)
-        elif choice == "1":
-            account_switcher_menu(preferred_port, pdir=pdir)
-        elif choice == "2":
-            if is_on:
-                ok_d, msg_d = disable_proxy_service(preferred_port, pdir=pdir)
-                notice = (_green if ok_d else _yellow)(msg_d)
-                if st["app_running"]:
-                    ans = _prompt("  Antigravity is running. Restart without proxy? [y/N]: ").lower()
-                    if ans in ("y", "yes"):
-                        agy_launcher._quit_antigravity(timeout=8.0)
-                        warn = agy_accounts._relaunch_antigravity(pdir, attach_proxy=False)
-                        if warn:
-                            notice = _yellow(warn)
-            else:
-                ok_e, msg_e = auto_startup_connect(preferred_port, pdir=pdir)
-                notice = (_green if ok_e else _red)(msg_e)
-        elif choice == "3":
+    atexit.register(_disconnect_vpn_on_exit)
+    try:
+        def _bg_update_check():
             try:
-                ip_rep = _run_with_spinner(
-                    "Checking outbound IP, Gemini API, and Antigravity endpoints...",
-                    lambda: check_ip_deep(pdir=pdir),
-                )
-                if sys.stdout.isatty():
-                    sys.stdout.write("\r\033[K")
-                _print_ip_report(ip_rep)
-            except Exception as exc:
-                print("  " + _report_error(
-                    "check-ip",
-                    "Outbound IP / Antigravity check failed.",
-                    "بررسی IP خروجی و اتصال Antigravity با خطا مواجه شد.",
-                    exc=exc,
-                    pdir=pdir,
-                ))
-            _prompt(_dim("  Press Enter to continue..."))
-        elif choice == "5":
-            notice = _interactive_auto_update(pdir)
-            update_box[0] = None
-        elif choice == "6":
-            notice = _open_community_link(TELEGRAM_GROUP_URL, "Telegram Group")
-        elif choice == "7":
-            notice = _open_community_link(_github_repo_url(), "GitHub Repo (please give a Star!)")
+                up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+                update_box[0] = agy_version.check_for_updates(pdir=pdir, proxy_url=up, timeout=2.0)
+            except Exception:
+                update_box[0] = None
+
+        threading.Thread(target=_bg_update_check, daemon=True).start()
+        ok, startup_msg, ip_rep = startup_with_checklist(preferred_port, pdir=pdir, check_ip=True)
+        if "\n  WARN:" in (startup_msg or ""):
+            head_msg, warn_msg = startup_msg.split("\n  WARN:", 1)
+            notice = (_green if ok else _red)(head_msg) + "\n  " + _yellow("! " + warn_msg.strip())
         else:
-            notice = _yellow("Unknown option.")
+            notice = (_green if ok else _red)(startup_msg)
+
+        if ip_rep is not None and not ip_rep.get("ok") and not (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip():
+            fix_notice, ip_rep = _offer_startup_autofix(preferred_port, pdir, ip_rep)
+            if fix_notice:
+                notice = fix_notice
+
+        while True:
+            _clear_screen()
+            st = collect_system_status(preferred_port, pdir)
+            print_status_banner(st, ip_rep=ip_rep, update_info=update_box[0])
+            if notice:
+                print(f"  {notice}\n")
+                notice = ""
+
+            is_on = st["proxy_running"] or st["service_enabled"]
+            vpn_state = st.get("vpn_state") or {}
+            vpn_rt = st.get("vpn_runtime") or {}
+            if vpn_state.get("enabled") and vpn_rt.get("status") == "connected":
+                vpn_menu_hint = _green(f"ON: {vpn_rt.get('active_name') or 'Active'}")
+            elif vpn_state.get("enabled"):
+                vpn_menu_hint = _yellow("Connecting / Failover")
+            else:
+                vpn_menu_hint = _dim("configs.txt / Paste / Free List / Speed-Test")
+
+            print("  [1] Account Switcher")
+            if is_on:
+                print("  [2] Disable Proxy")
+            else:
+                print("  [2] Enable Proxy & Attach")
+            print("  [3] Check Current IP & Antigravity")
+            print(f"  [4] Built-in VPN & V2Ray Scanner ({vpn_menu_hint})")
+            print("  " + "-" * 60)
+            print("  [5] Check & Auto-Update AgyConnect")
+            print("  [6] Join Telegram Group")
+            print("  [7] Star on GitHub")
+            print("  [0] Exit")
+            print()
+
+            choice = _prompt("  Select option: ", normalize_digits=True).lower()
+            if choice in ("0", "q", "exit"):
+                return 0
+            if choice == "":
+                continue
+            if choice in ("4", "v"):
+                ip_rep = config_scanner_menu(preferred_port, pdir=pdir, ip_rep=ip_rep)
+            elif choice == "1":
+                account_switcher_menu(preferred_port, pdir=pdir)
+            elif choice == "2":
+                if is_on:
+                    ok_d, msg_d = disable_proxy_service(preferred_port, pdir=pdir)
+                    notice = (_green if ok_d else _yellow)(msg_d)
+                    if st["app_running"]:
+                        ans = _prompt("  Antigravity is running. Restart without proxy? [y/N]: ").lower()
+                        if ans in ("y", "yes"):
+                            agy_launcher._quit_antigravity(timeout=8.0)
+                            warn = agy_accounts._relaunch_antigravity(pdir, attach_proxy=False)
+                            if warn:
+                                notice = _yellow(warn)
+                else:
+                    ok_e, msg_e = auto_startup_connect(preferred_port, pdir=pdir)
+                    notice = (_green if ok_e else _red)(msg_e)
+            elif choice == "3":
+                try:
+                    ip_rep = _run_with_spinner(
+                        "Checking outbound IP, Gemini API, and Antigravity endpoints...",
+                        lambda: check_ip_deep(pdir=pdir),
+                    )
+                    if sys.stdout.isatty():
+                        sys.stdout.write("\r\033[K")
+                    _print_ip_report(ip_rep)
+                except Exception as exc:
+                    print("  " + _report_error(
+                        "check-ip",
+                        "Outbound IP / Antigravity check failed.",
+                        "بررسی IP خروجی و اتصال Antigravity با خطا مواجه شد.",
+                        exc=exc,
+                        pdir=pdir,
+                    ))
+                _prompt(_dim("  Press Enter to continue..."))
+            elif choice == "5":
+                notice = _interactive_auto_update(pdir)
+                update_box[0] = None
+            elif choice == "6":
+                notice = _open_community_link(TELEGRAM_GROUP_URL, "Telegram Group")
+            elif choice == "7":
+                notice = _open_community_link(_github_repo_url(), "GitHub Repo (please give a Star!)")
+            else:
+                notice = _yellow("Unknown option.")
+    finally:
+        _disconnect_vpn_on_exit()
+        try:
+            atexit.unregister(_disconnect_vpn_on_exit)
+        except Exception:
+            pass
+        for sig, prev_h in prev_sig_handlers.items():
+            try:
+                signal.signal(sig, prev_h)
+            except (ValueError, OSError):
+                pass
 
 
 # ---------------------------------------------------------------------------

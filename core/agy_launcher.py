@@ -724,6 +724,26 @@ def start_proxy_if_needed(proxy_script, preferred_port=DEFAULT_PORT, proxy_dir=N
     if existing is not None and ca_exists:
         return existing, None
 
+    # If a proxy process is already starting up (e.g. via LaunchAgent/systemd), wait briefly
+    # for it to finish initializing instead of spawning a competing duplicate instance.
+    pid_file = os.path.join(pdir, "proxy.pid")
+    starting_pid = None
+    if os.path.isfile(pid_file):
+        try:
+            with open(pid_file, encoding="utf-8") as pf:
+                raw_pid = pf.read().strip()
+            if raw_pid.isdigit() and _pid_alive(int(raw_pid)):
+                starting_pid = int(raw_pid)
+        except OSError:
+            pass
+    if starting_pid is not None:
+        wait_until = time.monotonic() + min(float(wait_timeout), 4.0)
+        while time.monotonic() < wait_until and _pid_alive(starting_pid):
+            existing = find_healthy_port(preferred_port, pdir, check_fallbacks=is_default_setup)
+            if existing is not None and os.path.isfile(os.path.join(pdir, "ca", "ca.pem")):
+                return existing, None
+            time.sleep(0.15)
+
     # Check if preferred_port AND all fallback ports are occupied by something else.
     if is_port_in_use(preferred_port) and not is_proxy_healthy(preferred_port):
         free_fallback = any(not is_port_in_use(p) for p in FALLBACK_PORTS)

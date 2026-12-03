@@ -52,6 +52,7 @@ INTERCEPT_PORTS = {443}
 
 # Layered timeouts (seconds).
 CONNECT_TIMEOUT = 8.0
+UPSTREAM_PROXY_CONNECT_TIMEOUT = 14.0
 TLS_HANDSHAKE_TIMEOUT = 15.0
 CLIENT_IDLE_TIMEOUT = 60.0
 UPSTREAM_IDLE_TIMEOUT = 180.0
@@ -1013,7 +1014,8 @@ def open_upstream_tcp(hhost, hport, budget=CONNECT_TIMEOUT):
         sup = VPN_SUPERVISOR
         try:
             if use_up:
-                res = _open_via_upstream_proxy(up, hhost, hport, budget)
+                up_budget = UPSTREAM_PROXY_CONNECT_TIMEOUT if budget == CONNECT_TIMEOUT else budget
+                res = _open_via_upstream_proxy(up, hhost, hport, up_budget)
                 if sup is not None:
                     sup.note_success()
                 return res
@@ -1104,7 +1106,7 @@ def connect_upstream(hhost, hport=443):
         try:
             if use_up:
                 raw, extra = _open_via_upstream_proxy(
-                    up, hhost, hport, CONNECT_TIMEOUT)
+                    up, hhost, hport, UPSTREAM_PROXY_CONNECT_TIMEOUT)
                 if extra:
                     raise OSError("unexpected extra bytes after CONNECT")
             else:
@@ -2582,6 +2584,37 @@ def _handle_vpn_control(client, target_b):
         pass
 
 
+_INSTANCE_LOCK_FH = None
+
+
+def _acquire_instance_lock(timeout=2.5):
+    """Ensure only one non-strict agy-proxy instance manages a given BASE directory."""
+    global _INSTANCE_LOCK_FH
+    os.makedirs(BASE, exist_ok=True)
+    lock_path = os.path.join(BASE, "proxy.lock")
+    fh = open(lock_path, "a+b")
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if sys.platform == "win32":
+                import msvcrt
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            _INSTANCE_LOCK_FH = fh
+            return True
+        except OSError:
+            if time.monotonic() >= deadline:
+                try:
+                    fh.close()
+                except Exception:
+                    pass
+                return False
+            time.sleep(0.1)
+
+
 def main():
     global LISTEN_PORT, UPSTREAM_PROXY, VPN_SUPERVISOR
     ap = argparse.ArgumentParser()
@@ -2593,6 +2626,10 @@ def main():
     _install_exception_hooks()
     if args.upstream:
         UPSTREAM_PROXY = parse_upstream(args.upstream)
+
+    if not args.strict_port and not _acquire_instance_lock(timeout=2.5):
+        log("another agy-proxy instance is already active for this config dir; exiting")
+        return
 
     ensure_ca()
     cleanup_leaves()
