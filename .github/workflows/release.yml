@@ -138,7 +138,7 @@ jobs:
             [System.IO.File]::WriteAllText($_.FullName, $txt, (New-Object System.Text.UTF8Encoding($false)))
           }
 
-          # Bundle portable OpenSSL + any non-system DLLs from the runner
+          # Bundle portable OpenSSL + required DLLs from the runner and verify it runs
           $osslCandidates = @(
             "C:\Program Files\OpenSSL\bin\openssl.exe",
             "C:\Program Files\OpenSSL-Win64\bin\openssl.exe",
@@ -147,41 +147,57 @@ jobs:
           )
           $cmdOssl = Get-Command openssl -ErrorAction SilentlyContinue
           if ($cmdOssl -and $cmdOssl.Source) { $osslCandidates += $cmdOssl.Source }
-          $osslSrc = $osslCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-          if (-not $osslSrc) { throw "Could not locate openssl.exe on runner" }
-          $osslBinDir = Split-Path -Parent $osslSrc
-          Write-Host "Bundling OpenSSL from $osslSrc"
+          $osslCandidates = $osslCandidates | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
 
           $osslDst = Join-Path $coreDst "openssl"
-          New-Item -ItemType Directory -Force -Path $osslDst | Out-Null
-          Copy-Item -Force $osslSrc (Join-Path $osslDst "openssl.exe")
           $objdump = @(
-            (Join-Path $osslBinDir "objdump.exe"),
             "C:\Program Files\Git\mingw64\bin\objdump.exe",
             "C:\Program Files\Git\usr\bin\objdump.exe"
           ) | Where-Object { Test-Path $_ } | Select-Object -First 1
-          $seen = @{}
-          $queue = [System.Collections.Generic.Queue[string]]::new()
-          $queue.Enqueue((Join-Path $osslDst "openssl.exe"))
-          while ($queue.Count -gt 0) {
-            $cur = $queue.Dequeue()
-            if ($objdump) {
-              $lines = & $objdump -p $cur 2>$null | Select-String "DLL Name:"
-              foreach ($m in $lines) {
-                $dll = ($m.Line -replace '.*DLL Name:\s*', '').Trim()
-                if (-not $dll -or $seen.ContainsKey($dll.ToLowerInvariant())) { continue }
-                $seen[$dll.ToLowerInvariant()] = $true
-                $srcDll = Join-Path $osslBinDir $dll
-                if (Test-Path $srcDll) {
-                  $dstDll = Join-Path $osslDst $dll
-                  Copy-Item -Force $srcDll $dstDll
-                  $queue.Enqueue($dstDll)
+
+          $osslOk = $false
+          foreach ($osslSrc in $osslCandidates) {
+            if (Test-Path $osslDst) { Remove-Item -Recurse -Force $osslDst }
+            New-Item -ItemType Directory -Force -Path $osslDst | Out-Null
+            $osslBinDir = Split-Path -Parent $osslSrc
+            Write-Host "Trying OpenSSL from $osslSrc"
+            Copy-Item -Force $osslSrc (Join-Path $osslDst "openssl.exe")
+
+            if ($osslBinDir -like "*OpenSSL*") {
+              Get-ChildItem -Path $osslBinDir -Filter "*.dll" -ErrorAction SilentlyContinue | ForEach-Object {
+                Copy-Item -Force $_.FullName (Join-Path $osslDst $_.Name)
+              }
+            } elseif ($objdump) {
+              $seen = @{}
+              $queue = [System.Collections.Generic.Queue[string]]::new()
+              $queue.Enqueue((Join-Path $osslDst "openssl.exe"))
+              while ($queue.Count -gt 0) {
+                $cur = $queue.Dequeue()
+                $lines = & $objdump -p $cur 2>$null | Select-String "DLL Name:"
+                foreach ($m in $lines) {
+                  $dll = ($m.Line -replace '.*DLL Name:\s*', '').Trim()
+                  if (-not $dll -or $seen.ContainsKey($dll.ToLowerInvariant())) { continue }
+                  $seen[$dll.ToLowerInvariant()] = $true
+                  $srcDll = Join-Path $osslBinDir $dll
+                  if (Test-Path $srcDll) {
+                    $dstDll = Join-Path $osslDst $dll
+                    Copy-Item -Force $srcDll $dstDll
+                    $queue.Enqueue($dstDll)
+                  }
                 }
               }
             }
+
+            $verOut = & (Join-Path $osslDst "openssl.exe") version 2>&1
+            if ($LASTEXITCODE -eq 0) {
+              Write-Host "Bundled OpenSSL OK: $verOut"
+              $osslOk = $true
+              break
+            } else {
+              Write-Host "Candidate failed ($LASTEXITCODE): $verOut"
+            }
           }
-          & (Join-Path $osslDst "openssl.exe") version
-          if ($LASTEXITCODE -ne 0) { throw "Bundled openssl.exe failed smoke check" }
+          if (-not $osslOk) { throw "No working OpenSSL candidate could be bundled" }
 
       - name: Build standalone Windows EXE via NSIS
         shell: pwsh
