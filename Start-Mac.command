@@ -11,15 +11,19 @@ bash ./core/install.sh --no-launch || {
   exit 1
 }
 
+PROXY_DIR="${AGY_PROXY_DIR:-$HOME/.config/agy-proxy}"
 PY=""
-for cand in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /usr/bin/python3; do
-  if command -v "$cand" >/dev/null 2>&1; then
-    if "$cand" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>/dev/null; then
-      PY="$(command -v "$cand")"
+for cand in "$PROXY_DIR/python/bin/python3" /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 python3 /usr/bin/python3; do
+  if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
+    resolved="$(command -v "$cand" 2>/dev/null || printf '%s' "$cand")"
+    if [ "$resolved" = "/usr/bin/python3" ]; then
+      xcode-select -p >/dev/null 2>&1 || continue
+    fi
+    if "$resolved" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>/dev/null; then
+      PY="$resolved"
       break
     fi
   fi
 done
 
-PROXY_DIR="${AGY_PROXY_DIR:-$HOME/.config/agy-proxy}"
 exec "${PY:-python3}" "$PROXY_DIR/agy_panel.py" "$@"

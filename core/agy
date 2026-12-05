@@ -17,6 +17,8 @@ CA_ONLY="$PROXY_DIR/ca/ca.pem"
 REAL="${AGY_REAL:-$HOME/.local/bin/agy.real}"
 PROXY_SCRIPT="$PROXY_DIR/agy_proxy.py"
 PLIST="$HOME/Library/LaunchAgents/com.agy-proxy.plist"
+PY_BIN="$PROXY_DIR/python/bin/python3"
+[ -x "$PY_BIN" ] || PY_BIN="python3"
 
 if [ "$(id -u)" -eq 0 ] && [ -n "${SUDO_USER:-}" ]; then
   printf 'agy: run without sudo so config and CA stay under %s\n' "$SUDO_USER" >&2
@@ -30,13 +32,13 @@ fi
 
 port_file_sig() {
   [ "$EXPLICIT_PORT" -eq 1 ] && [ -f "$PORT_FILE" ] || return 0
-  python3 -c 'import os,sys; p=sys.argv[1]; st=os.stat(p) if os.path.isfile(p) else None; print(f"{st.st_ino}:{st.st_mtime_ns}:{st.st_size}" if st else "")' "$PORT_FILE" 2>/dev/null || true
+  "$PY_BIN" -c 'import os,sys; p=sys.argv[1]; st=os.stat(p) if os.path.isfile(p) else None; print(f"{st.st_ino}:{st.st_mtime_ns}:{st.st_size}" if st else "")' "$PORT_FILE" 2>/dev/null || true
 }
 
 wait_for_proxy() {
   # Single Python invocation handles both immediate check (timeout=0) and wait loop.
   # Args: <timeout_sec> [mode: any|none|changed] [prev_sig]
-  python3 - "$PROXY_HOST" "$DEFAULT_PORT" "$PORT_FILE" "$1" "${2:-any}" "${3:-}" <<'PY'
+  "$PY_BIN" - "$PROXY_HOST" "$DEFAULT_PORT" "$PORT_FILE" "$1" "${2:-any}" "${3:-}" <<'PY'
 import os, socket, sys, time
 
 host = sys.argv[1]
@@ -136,7 +138,7 @@ acquire_start_lock() {
           ;;
       esac
     elif [ ! -e "$lock_dir/pid" ]; then
-      if python3 -c 'import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime(sys.argv[1]) > 2.0 else 1)' "$lock_dir" 2>/dev/null; then
+      if "$PY_BIN" -c 'import os,sys,time; sys.exit(0 if time.time() - os.path.getmtime(sys.argv[1]) > 2.0 else 1)' "$lock_dir" 2>/dev/null; then
         rm -rf "$lock_dir" 2>/dev/null || true
         continue
       fi
@@ -153,7 +155,7 @@ maybe_chain_upstream() {
   local prior="${https_proxy:-${HTTPS_PROXY:-}}"
   [ -z "$prior" ] && return 0
   local valid
-  valid="$(python3 - "$prior" "$DEFAULT_PORT" "$PORT_FILE" <<'PY'
+  valid="$("$PY_BIN" - "$prior" "$DEFAULT_PORT" "$PORT_FILE" <<'PY'
 import ipaddress, os, sys, socket, urllib.parse
 raw, def_port, port_file = sys.argv[1].strip(), int(sys.argv[2]), sys.argv[3]
 try:
@@ -228,11 +230,11 @@ if ! PROXY_PORT="$(wait_for_proxy 0 "$INIT_PF_MODE")"; then
         exit 1
       elif command -v setsid >/dev/null 2>&1; then
         USED_DIRECT_LAUNCH=1
-        setsid python3 "$PROXY_SCRIPT" --port "$DEFAULT_PORT" \
+        setsid "$PY_BIN" "$PROXY_SCRIPT" --port "$DEFAULT_PORT" \
           >"$PROXY_DIR/startup.err" 2>&1 < /dev/null &
       else
         USED_DIRECT_LAUNCH=1
-        nohup python3 "$PROXY_SCRIPT" --port "$DEFAULT_PORT" \
+        nohup "$PY_BIN" "$PROXY_SCRIPT" --port "$DEFAULT_PORT" \
           >"$PROXY_DIR/startup.err" 2>&1 < /dev/null &
       fi
 

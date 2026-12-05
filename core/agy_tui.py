@@ -12,6 +12,7 @@ Provides a clean, non-confusing, animated dashboard with:
 import atexit
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -1401,7 +1402,7 @@ class ImportConfigsModal(BaseModal):
 
 
 def _pick_configs_file():
-    """Best-effort native file picker in an isolated subprocess; returns '' if unavailable."""
+    """Best-effort native file picker; returns '' if cancelled or unavailable."""
     script = (
         "import tkinter as tk\n"
         "from tkinter import filedialog\n"
@@ -1428,6 +1429,60 @@ def _pick_configs_file():
         )
         if r.returncode == 0:
             return (r.stdout or "").strip()
+    except Exception:
+        pass
+
+    # Fallback when tkinter is absent (e.g., Windows Embeddable / stripped Python)
+    try:
+        if sys.platform == "win32":
+            ps_script = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$d = New-Object System.Windows.Forms.OpenFileDialog; "
+                "$d.Title = 'Select a configs file'; "
+                "$d.Filter = 'Config files (*.txt;*.json;*.conf;*.list)|*.txt;*.json;*.conf;*.list|All files (*.*)|*.*'; "
+                "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.FileName }"
+            )
+            r = subprocess.run(
+                ["powershell", "-NoProfile", "-STA", "-Command", ps_script],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                **agy_launcher._subprocess_flags(),
+            )
+            if r.returncode == 0:
+                return (r.stdout or "").strip()
+        elif sys.platform == "darwin" and shutil.which("osascript"):
+            r = subprocess.run(
+                [
+                    "osascript",
+                    "-e",
+                    'POSIX path of (choose file with prompt "Select a configs file")',
+                ],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if r.returncode == 0:
+                return (r.stdout or "").strip()
+        else:
+            if shutil.which("zenity"):
+                r = subprocess.run(
+                    ["zenity", "--file-selection", "--title=Select a configs file"],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                if r.returncode == 0:
+                    return (r.stdout or "").strip()
+            elif shutil.which("kdialog"):
+                r = subprocess.run(
+                    ["kdialog", "--getopenfilename", ".", "*.txt *.json *.conf *.list|Config files"],
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                if r.returncode == 0:
+                    return (r.stdout or "").strip()
     except Exception:
         pass
     return ""

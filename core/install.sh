@@ -77,10 +77,26 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framewo
 
 find_python() {
   local cand
-  for cand in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /usr/bin/python3; do
-    if command -v "$cand" >/dev/null 2>&1; then
-      if "$cand" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>/dev/null; then
-        command -v "$cand"
+  local is_darwin=0
+  [ "$(uname -s)" = "Darwin" ] && is_darwin=1
+  for cand in \
+    "$PROXY_DIR/python/bin/python3" \
+    "$CORE_DIR/python/bin/python3" \
+    "$ROOT_DIR/python/bin/python3" \
+    /opt/homebrew/bin/python3 \
+    /usr/local/bin/python3 \
+    /Library/Frameworks/Python.framework/Versions/Current/bin/python3 \
+    python3 \
+    /usr/bin/python3; do
+    if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
+      local resolved
+      resolved="$(command -v "$cand" 2>/dev/null || printf '%s' "$cand")"
+      # Avoid triggering the macOS Xcode Command Line Tools GUI popup on /usr/bin/python3 stub.
+      if [ "$is_darwin" -eq 1 ] && [ "$resolved" = "/usr/bin/python3" ]; then
+        xcode-select -p >/dev/null 2>&1 || continue
+      fi
+      if "$resolved" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>/dev/null; then
+        printf '%s\n' "$resolved"
         return 0
       fi
     fi
@@ -118,35 +134,91 @@ install_linux_pkg() {
   fi
 }
 
-install_python_auto() {
-  local os_name
+install_portable_python() {
+  local os_name arch target_triple url tmp_tgz
   os_name="$(uname -s)"
-  printf '[*] Python 3.8+ not found. Attempting automatic installation...\n'
-  log_line "INFO" "Python 3.8+ missing; starting automatic installation on $os_name."
+  arch="$(uname -m)"
 
-  if [ "$os_name" = "Darwin" ]; then
-    if command -v brew >/dev/null 2>&1; then
-      printf '[*] Installing Python 3 via Homebrew...\n'
-      run_logged "brew install python3" brew install python3 && return 0
-    fi
-    if command -v curl >/dev/null 2>&1; then
-      local pkg="/tmp/agy-python-3.12.pkg"
-      local url="https://www.python.org/ftp/python/3.12.8/python-3.12.8-macos11.pkg"
-      printf '[*] Downloading official Python 3.12 macOS installer...\n'
-      if run_logged "curl python.pkg" curl -fsSL "$url" -o "$pkg"; then
-        printf '[*] Running macOS installer (may ask for your Mac password)...\n'
-        if run_logged "installer python.pkg" sudo installer -pkg "$pkg" -target /; then
-          rm -f "$pkg"
-          return 0
-        fi
-        rm -f "$pkg"
-      fi
-    fi
-    xcode-select --install >/dev/null 2>&1 || true
+  case "$os_name:$arch" in
+    Darwin:arm64|Darwin:aarch64) target_triple="aarch64-apple-darwin" ;;
+    Darwin:x86_64)               target_triple="x86_64-apple-darwin" ;;
+    Linux:x86_64|Linux:amd64)    target_triple="x86_64-unknown-linux-gnu" ;;
+    Linux:aarch64|Linux:arm64)   target_triple="aarch64-unknown-linux-gnu" ;;
+    *)
+      log_line "WARN" "Unsupported platform for portable Python: $os_name/$arch"
+      return 1
+      ;;
+  esac
+
+  # Skip musl-based Linux (e.g., Alpine) for gnu builds
+  if [ "$os_name" = "Linux" ] && { ls /lib/ld-musl-*.so.* >/dev/null 2>&1 || ldd --version 2>&1 | grep -qi musl; }; then
+    log_line "INFO" "musl libc detected; skipping gnu portable Python."
     return 1
   fi
 
-  # Linux
+  local tag="20261201"
+  local py_ver="3.12.16"
+  local filename="cpython-${py_ver}%2B${tag}-${target_triple}-install_only_stripped.tar.gz"
+  url="https://github.com/astral-sh/python-build-standalone/releases/download/${tag}/${filename}"
+  tmp_tgz="/tmp/agy-portable-python-$$.tar.gz"
+
+  if ! command -v curl >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
+    log_line "WARN" "curl or tar missing; cannot download portable Python."
+    return 1
+  fi
+
+  printf '[*] Downloading portable Python %s (%s) — no system install or sudo needed...\n' "$py_ver" "$target_triple"
+  log_line "INFO" "Downloading portable Python from $url"
+  if ! run_logged "curl portable python" curl -fSL --connect-timeout 15 --max-time 300 "$url" -o "$tmp_tgz"; then
+    rm -f "$tmp_tgz"
+    return 1
+  fi
+
+  mkdir -p "$PROXY_DIR"
+  rm -rf "$PROXY_DIR/python.tmp"
+  mkdir -p "$PROXY_DIR/python.tmp"
+  if ! run_logged "extract portable python" tar -xzf "$tmp_tgz" -C "$PROXY_DIR/python.tmp"; then
+    rm -rf "$tmp_tgz" "$PROXY_DIR/python.tmp"
+    return 1
+  fi
+  rm -f "$tmp_tgz"
+
+  if [ -x "$PROXY_DIR/python.tmp/python/bin/python3" ]; then
+    rm -rf "$PROXY_DIR/python"
+    mv "$PROXY_DIR/python.tmp/python" "$PROXY_DIR/python"
+    rm -rf "$PROXY_DIR/python.tmp"
+    if [ "$os_name" = "Darwin" ] && command -v xattr >/dev/null 2>&1; then
+      xattr -cr "$PROXY_DIR/python" >/dev/null 2>&1 || true
+    fi
+    if "$PROXY_DIR/python/bin/python3" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>/dev/null; then
+      log_line "INFO" "Portable Python ready at $PROXY_DIR/python/bin/python3"
+      return 0
+    fi
+  fi
+
+  rm -rf "$PROXY_DIR/python.tmp"
+  return 1
+}
+
+install_python_auto() {
+  local os_name
+  os_name="$(uname -s)"
+  printf '[*] Python 3.8+ not found. Setting up portable Python (no system install required)...\n'
+  log_line "INFO" "Python 3.8+ missing; attempting portable Python setup on $os_name."
+
+  if install_portable_python; then
+    return 0
+  fi
+
+  if [ "$os_name" = "Darwin" ]; then
+    if command -v brew >/dev/null 2>&1; then
+      printf '[*] Falling back to Homebrew Python 3...\n'
+      run_logged "brew install python3" brew install python3 && return 0
+    fi
+    return 1
+  fi
+
+  # Linux fallback via system package manager
   if command -v pacman >/dev/null 2>&1; then
     install_linux_pkg python openssl
   else
@@ -201,6 +273,18 @@ if [ ! -f "$CORE_DIR/agy_proxy.py" ] || [ ! -f "$CORE_DIR/agy_launcher.py" ]; th
 fi
 
 mkdir -p "$PROXY_DIR"
+for bundled_py in "$CORE_DIR/python" "$ROOT_DIR/python"; do
+  if [ -x "$bundled_py/bin/python3" ] && [ ! -x "$PROXY_DIR/python/bin/python3" ]; then
+    cp -R "$bundled_py" "$PROXY_DIR/python"
+    if [ "$(uname -s)" = "Darwin" ] && command -v xattr >/dev/null 2>&1; then
+      xattr -cr "$PROXY_DIR/python" >/dev/null 2>&1 || true
+    fi
+    if [ -x "$PROXY_DIR/python/bin/python3" ]; then
+      PYTHON_BIN="$PROXY_DIR/python/bin/python3"
+    fi
+    break
+  fi
+done
 cp "$CORE_DIR/agy_proxy.py" "$PROXY_DIR/agy_proxy.py"
 cp "$CORE_DIR/agy_launcher.py" "$PROXY_DIR/agy_launcher.py"
 chmod +x "$PROXY_DIR/agy_proxy.py" "$PROXY_DIR/agy_launcher.py"
@@ -275,18 +359,29 @@ PLIST
 #!/usr/bin/env bash
 set -u
 export PATH="/opt/homebrew/bin:/usr/local/bin:/Library/Frameworks/Python.framework/Versions/Current/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
-LAUNCHER="${AGY_PROXY_DIR:-$HOME/.config/agy-proxy}/agy_launcher.py"
+PROXY_DIR="${AGY_PROXY_DIR:-$HOME/.config/agy-proxy}"
+LAUNCHER="$PROXY_DIR/agy_launcher.py"
 PY=""
-for cand in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 /Library/Frameworks/Python.framework/Versions/Current/bin/python3 /usr/bin/python3; do
-  if command -v "$cand" >/dev/null 2>&1; then
-    if "$cand" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>/dev/null; then
-      PY="$(command -v "$cand")"
+for cand in \
+  "$PROXY_DIR/python/bin/python3" \
+  /opt/homebrew/bin/python3 \
+  /usr/local/bin/python3 \
+  /Library/Frameworks/Python.framework/Versions/Current/bin/python3 \
+  python3 \
+  /usr/bin/python3; do
+  if [ -x "$cand" ] || command -v "$cand" >/dev/null 2>&1; then
+    resolved="$(command -v "$cand" 2>/dev/null || printf '%s' "$cand")"
+    if [ "$resolved" = "/usr/bin/python3" ]; then
+      xcode-select -p >/dev/null 2>&1 || continue
+    fi
+    if "$resolved" -c "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)" 2>/dev/null; then
+      PY="$resolved"
       break
     fi
   fi
 done
 if [ -z "$PY" ]; then
-  osascript -e 'display alert "Python 3 not found" message "Problem: python3 is missing.\n\nHow to fix:\nRun Start-Mac.command or install Python 3 via brew install python3." as critical' >/dev/null 2>&1 || true
+  osascript -e 'display alert "Python 3 not found" message "Problem: python3 is missing.\n\nHow to fix:\nRun Start-Mac.command to set up portable Python automatically." as critical' >/dev/null 2>&1 || true
   exit 1
 fi
 exec "$PY" "$LAUNCHER" "$@"
@@ -305,7 +400,7 @@ WRAPPER
 
   mkdir -p "$HOME/Library/LaunchAgents"
   if [ -f "$CORE_DIR/com.agy-proxy.plist" ]; then
-    cp "$CORE_DIR/com.agy-proxy.plist" "$HOME/Library/LaunchAgents/com.agy-proxy.plist"
+    sed "s|/usr/bin/env python3|\"$PYTHON_BIN\"|g" "$CORE_DIR/com.agy-proxy.plist" > "$HOME/Library/LaunchAgents/com.agy-proxy.plist"
     launchctl bootout "gui/$(id -u)/com.agy-proxy" >/dev/null 2>&1 || true
     launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.agy-proxy.plist" >/dev/null 2>&1 || true
   fi
@@ -360,7 +455,7 @@ elif [ "$OS_NAME" = "Linux" ]; then
 Type=Application
 Name=AgyConnect
 Comment=Launch Antigravity through AgyConnect (1-click)
-Exec=$PYTHON_BIN $PROXY_DIR/agy_launcher.py
+Exec="$PYTHON_BIN" "$PROXY_DIR/agy_launcher.py"
 ${ICON_PATH:+Icon=$ICON_PATH}
 Terminal=false
 Categories=Development;IDE;
@@ -368,7 +463,7 @@ Actions=Doctor;
 
 [Desktop Action Doctor]
 Name=Run AgyConnect Diagnostics
-Exec=$PYTHON_BIN $PROXY_DIR/agy_launcher.py --doctor
+Exec="$PYTHON_BIN" "$PROXY_DIR/agy_launcher.py" --doctor
 DESKTOP
   chmod +x "$DESKTOP_FILE"
 
@@ -379,7 +474,7 @@ Version=1.0
 Type=Application
 Name=AgyConnect Control Center
 Comment=Manage AgyConnect proxy, accounts, and V2Ray checker
-Exec=$PANEL_PY $PROXY_DIR/agy_panel.py
+Exec="$PANEL_PY" "$PROXY_DIR/agy_panel.py"
 Icon=${ICON_PATH:-utilities-terminal}
 Terminal=true
 Categories=Development;Network;
@@ -389,7 +484,7 @@ PANELDESKTOP
 
   if [ -f "$CORE_DIR/agy-proxy.service" ] && command -v systemctl >/dev/null 2>&1; then
     mkdir -p "$HOME/.config/systemd/user"
-    cp "$CORE_DIR/agy-proxy.service" "$HOME/.config/systemd/user/agy-proxy.service"
+    sed "s|/usr/bin/env python3|\"$PYTHON_BIN\"|g" "$CORE_DIR/agy-proxy.service" > "$HOME/.config/systemd/user/agy-proxy.service"
     cat > "$HOME/.config/systemd/user/agy-proxy-watch.service" <<WATCHSVC
 [Unit]
 Description=Antigravity auto-attach proxy watcher
@@ -397,7 +492,7 @@ After=default.target
 
 [Service]
 Type=simple
-ExecStart=$PYTHON_BIN $PROXY_DIR/agy_launcher.py --watch
+ExecStart="$PYTHON_BIN" "$PROXY_DIR/agy_launcher.py" --watch
 Restart=always
 RestartSec=3
 

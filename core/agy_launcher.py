@@ -99,7 +99,10 @@ def find_openssl():
     if found:
         return found
     if sys.platform == "win32":
-        candidates = []
+        candidates = [
+            os.path.join(_script_dir(), "openssl", "openssl.exe"),
+            os.path.join(_proxy_dir(), "openssl", "openssl.exe"),
+        ]
         for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "SystemDrive"):
             root = os.environ.get(env_var)
             if not root:

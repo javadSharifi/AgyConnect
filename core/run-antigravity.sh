@@ -21,9 +21,12 @@ healthy() {
   curl -fsS -m 1 "http://$HOST:$PORT/_agy_proxy_health" >/dev/null 2>&1
 }
 
+PY_BIN="$DIR/python/bin/python3"
+[ -x "$PY_BIN" ] || PY_BIN="python3"
+
 if ! healthy; then
   mkdir -p "$DIR"
-  nohup python3 "$SCRIPT" --port "$PORT" >>"$LOG" 2>&1 </dev/null &
+  nohup "$PY_BIN" "$SCRIPT" --port "$PORT" >>"$LOG" 2>&1 </dev/null &
   for _ in $(seq 1 40); do healthy && break; sleep 0.15; done
   healthy || { echo "agy-proxy: failed to start on $HOST:$PORT" >&2; tail -n 5 "$LOG" >&2; exit 1; }
   echo "agy-proxy: started on $HOST:$PORT"

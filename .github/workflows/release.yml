@@ -1,0 +1,229 @@
+name: Build Portable Releases
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-unix:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: AgyConnect-macOS-arm64
+            os: macos
+            py_url: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz
+          - name: AgyConnect-macOS-x64
+            os: macos
+            py_url: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-apple-darwin-install_only_stripped.tar.gz
+          - name: AgyConnect-Linux-x64
+            os: linux
+            py_url: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz
+          - name: AgyConnect-Linux-arm64
+            os: linux
+            py_url: https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Stage package directory
+        run: |
+          PKG_DIR="dist/${{ matrix.name }}"
+          mkdir -p "$PKG_DIR/core"
+
+          cp -R core/vendor "$PKG_DIR/core/vendor"
+          for f in \
+            agy_accounts.py agy_browser_region.py agy_checker.py \
+            agy_launcher.py agy_panel.py agy_proxy.py \
+            agy_tui.py agy_version.py agy_vpn.py; do
+            [ -f "core/$f" ] && cp "core/$f" "$PKG_DIR/core/$f"
+          done
+
+          [ -f "configs.txt" ] && cp "configs.txt" "$PKG_DIR/configs.txt"
+
+          case "${{ matrix.os }}" in
+            macos)
+              cp Start-Mac.command "$PKG_DIR/Start-Mac.command"
+              for f in agy com.agy-proxy.plist install.sh run-antigravity.sh; do
+                [ -f "core/$f" ] && cp "core/$f" "$PKG_DIR/core/$f"
+              done
+              chmod +x "$PKG_DIR/Start-Mac.command" "$PKG_DIR/core/install.sh" "$PKG_DIR/core/agy" "$PKG_DIR/core/run-antigravity.sh"
+              ;;
+            linux)
+              cp Start-Linux.sh "$PKG_DIR/Start-Linux.sh"
+              for f in agy agy-proxy.service install.sh run-antigravity.sh; do
+                [ -f "core/$f" ] && cp "core/$f" "$PKG_DIR/core/$f"
+              done
+              chmod +x "$PKG_DIR/Start-Linux.sh" "$PKG_DIR/core/install.sh" "$PKG_DIR/core/agy" "$PKG_DIR/core/run-antigravity.sh"
+              ;;
+          esac
+
+          find "$PKG_DIR" \( -name '__pycache__' -o -name '.DS_Store' \) -exec rm -rf {} +
+
+      - name: Bundle portable Python
+        run: |
+          PKG_DIR="dist/${{ matrix.name }}"
+          curl -fSL "${{ matrix.py_url }}" -o /tmp/portable-py.tar.gz
+          tar -xzf /tmp/portable-py.tar.gz -C "$PKG_DIR"
+          rm -f /tmp/portable-py.tar.gz
+
+      - name: Create tar.gz archive
+        run: |
+          mkdir -p out
+          tar -czf "out/${{ matrix.name }}.tar.gz" -C dist "${{ matrix.name }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/${{ matrix.name }}.tar.gz
+
+  build-windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: AgyConnect-Windows-x64
+            py_url: https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-amd64.zip
+          - name: AgyConnect-Windows-arm64
+            py_url: https://www.python.org/ftp/python/3.12.8/python-3.12.8-embed-arm64.zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Stage Windows package with portable Python & OpenSSL
+        shell: pwsh
+        run: |
+          $pkgDir = Join-Path "dist" "${{ matrix.name }}"
+          $coreDst = Join-Path $pkgDir "core"
+          New-Item -ItemType Directory -Force -Path $coreDst | Out-Null
+
+          Copy-Item -Path "core\vendor" -Destination (Join-Path $coreDst "vendor") -Recurse -Force
+          foreach ($f in @(
+            "agy.cmd", "install.ps1",
+            "agy_accounts.py", "agy_browser_region.py", "agy_checker.py",
+            "agy_launcher.py", "agy_panel.py", "agy_proxy.py",
+            "agy_tui.py", "agy_version.py", "agy_vpn.py"
+          )) {
+            if (Test-Path "core\$f") {
+              Copy-Item -Force "core\$f" (Join-Path $coreDst $f)
+            }
+          }
+          if (Test-Path "configs.txt") { Copy-Item -Force "configs.txt" (Join-Path $pkgDir "configs.txt") }
+          Copy-Item -Force "Start-Windows.bat" (Join-Path $pkgDir "Start-Windows.bat")
+
+          Get-ChildItem -Path $pkgDir -Recurse -Force -Include "__pycache__", ".DS_Store" |
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+
+          # Bundle portable Python embeddable
+          $pyZip = Join-Path $env:TEMP "portable-py.zip"
+          $pyDst = Join-Path $pkgDir "python"
+          [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+          Invoke-WebRequest -Uri "${{ matrix.py_url }}" -OutFile $pyZip -UseBasicParsing
+          New-Item -ItemType Directory -Force -Path $pyDst | Out-Null
+          Expand-Archive -LiteralPath $pyZip -DestinationPath $pyDst -Force
+          Remove-Item -Force $pyZip
+          Get-ChildItem -Path $pyDst -Filter "python*._pth" | ForEach-Object {
+            $txt = [System.IO.File]::ReadAllText($_.FullName)
+            $txt = $txt -replace '(?m)^#\s*import site\s*$', 'import site'
+            [System.IO.File]::WriteAllText($_.FullName, $txt, (New-Object System.Text.UTF8Encoding($false)))
+          }
+
+          # Bundle portable OpenSSL + any non-system DLLs from Git for Windows
+          $gitMingw = "C:\Program Files\Git\mingw64\bin"
+          $osslDst = Join-Path $coreDst "openssl"
+          New-Item -ItemType Directory -Force -Path $osslDst | Out-Null
+          Copy-Item -Force (Join-Path $gitMingw "openssl.exe") (Join-Path $osslDst "openssl.exe")
+          $objdump = Join-Path $gitMingw "objdump.exe"
+          if (-not (Test-Path $objdump)) { $objdump = "C:\Program Files\Git\usr\bin\objdump.exe" }
+          $seen = @{}
+          $queue = [System.Collections.Generic.Queue[string]]::new()
+          $queue.Enqueue((Join-Path $osslDst "openssl.exe"))
+          while ($queue.Count -gt 0) {
+            $cur = $queue.Dequeue()
+            if (Test-Path $objdump) {
+              $lines = & $objdump -p $cur 2>$null | Select-String "DLL Name:"
+              foreach ($m in $lines) {
+                $dll = ($m.Line -replace '.*DLL Name:\s*', '').Trim()
+                if (-not $dll -or $seen.ContainsKey($dll.ToLowerInvariant())) { continue }
+                $seen[$dll.ToLowerInvariant()] = $true
+                $srcDll = Join-Path $gitMingw $dll
+                if (Test-Path $srcDll) {
+                  $dstDll = Join-Path $osslDst $dll
+                  Copy-Item -Force $srcDll $dstDll
+                  $queue.Enqueue($dstDll)
+                }
+              }
+            }
+          }
+          foreach ($fallbackDll in @("libcrypto-3-x64.dll", "libssl-3-x64.dll")) {
+            $src = Join-Path $gitMingw $fallbackDll
+            $dst = Join-Path $osslDst $fallbackDll
+            if ((Test-Path $src) -and -not (Test-Path $dst)) { Copy-Item -Force $src $dst }
+          }
+          & (Join-Path $osslDst "openssl.exe") version
+          if ($LASTEXITCODE -ne 0) { throw "Bundled openssl.exe failed smoke check" }
+
+      - name: Build standalone Windows EXE via NSIS
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "out" | Out-Null
+          $pkgDir = (Resolve-Path (Join-Path "dist" "${{ matrix.name }}")).Path
+          $outExe = (Join-Path (Resolve-Path "out").Path "${{ matrix.name }}.exe")
+          $nsiPath = Join-Path $env:TEMP "agy_installer.nsi"
+          $nsiLines = @(
+            'Unicode true',
+            'Name "AgyConnect"',
+            ('OutFile "{0}"' -f $outExe),
+            'InstallDir "$LOCALAPPDATA\AgyConnect"',
+            'RequestExecutionLevel user',
+            'AutoCloseWindow true',
+            'SilentInstall silent',
+            '',
+            'Section "Install"',
+            '  SetOutPath "$INSTDIR"',
+            ('  File /r "{0}\*.*"' -f $pkgDir),
+            '  ExecShell "open" "$INSTDIR\Start-Windows.bat"',
+            'SectionEnd'
+          )
+          $nsi = $nsiLines -join "`r`n"
+          [System.IO.File]::WriteAllText($nsiPath, $nsi, (New-Object System.Text.UTF8Encoding($false)))
+
+          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          if (-not $makensis) {
+            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          }
+          & $makensis $nsiPath
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/${{ matrix.name }}.exe
+
+  release:
+    needs: [build-unix, build-windows]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: artifacts/*
