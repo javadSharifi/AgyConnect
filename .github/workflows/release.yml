@@ -224,10 +224,20 @@ jobs:
           $nsi = $nsiLines -join "`r`n"
           [System.IO.File]::WriteAllText($nsiPath, $nsi, (New-Object System.Text.UTF8Encoding($false)))
 
-          $makensis = (Get-Command makensis -ErrorAction SilentlyContinue).Source
+          $makensis = @(
+            (Get-Command makensis -ErrorAction SilentlyContinue).Source,
+            "C:\Program Files (x86)\NSIS\makensis.exe",
+            "C:\Program Files\NSIS\makensis.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
           if (-not $makensis) {
-            $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+            choco install nsis -y --no-progress
+            $makensis = @(
+              (Get-Command makensis -ErrorAction SilentlyContinue).Source,
+              "C:\Program Files (x86)\NSIS\makensis.exe",
+              "C:\Program Files\NSIS\makensis.exe"
+            ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
           }
+          if (-not $makensis) { throw "makensis.exe not found even after choco install nsis" }
           & $makensis $nsiPath
           if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
 
