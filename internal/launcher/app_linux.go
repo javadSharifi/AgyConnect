@@ -1,0 +1,155 @@
+//go:build linux
+
+package launcher
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+)
+
+// FindAntigravityApp locates the Antigravity binary on Linux.
+func FindAntigravityApp() string {
+	if env := strings.TrimSpace(os.Getenv("AGY_APP_PATH")); env != "" {
+		if info, err := os.Stat(env); err == nil && !info.IsDir() {
+			return env
+		}
+	}
+	if p, err := exec.LookPath("antigravity"); err == nil {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	candidates := []string{
+		"/usr/bin/antigravity",
+		"/opt/Antigravity/antigravity",
+		filepath.Join(home, ".local", "bin", "antigravity"),
+	}
+	for _, c := range candidates {
+		if info, err := os.Stat(c); err == nil && !info.IsDir() {
+			return c
+		}
+	}
+	return ""
+}
+
+// ListAntigravityPIDs returns PIDs of running Antigravity processes.
+func ListAntigravityPIDs() []int {
+	out, err := exec.Command("pgrep", "-f", "antigravity").Output()
+	if err != nil {
+		return nil
+	}
+	self := os.Getpid()
+	var pids []int
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if pid, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && pid > 0 && pid != self {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// PIDAlive reports whether pid is alive on Linux.
+func PIDAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	return syscall.Kill(pid, 0) == nil
+}
+
+// StopProcessTree terminates pid on Linux.
+func StopProcessTree(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	_ = syscall.Kill(pid, syscall.SIGTERM)
+	time.Sleep(300 * time.Millisecond)
+	if PIDAlive(pid) {
+		return syscall.Kill(pid, syscall.SIGKILL)
+	}
+	return nil
+}
+
+// FindUnattachedAntigravity returns PIDs not attached to the proxy.
+func FindUnattachedAntigravity(paths *config.Paths) []int {
+	pids := ListAntigravityPIDs()
+	if len(pids) == 0 {
+		return nil
+	}
+	attached := ReadAttachedPIDs(paths)
+	var unattached []int
+	for _, pid := range pids {
+		if attached[pid] {
+			continue
+		}
+		envBytes, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+		if err == nil && bytes.Contains(envBytes, []byte("AGY_PROXY_ATTACHED=1")) {
+			continue
+		}
+		unattached = append(unattached, pid)
+	}
+	return unattached
+}
+
+// QuitAntigravity terminates running Antigravity processes within timeout.
+func QuitAntigravity(timeout time.Duration) bool {
+	for _, pid := range ListAntigravityPIDs() {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if len(ListAntigravityPIDs()) == 0 {
+			return true
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	for _, pid := range ListAntigravityPIDs() {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	return len(ListAntigravityPIDs()) == 0
+}
+
+// LaunchAntigravity starts Antigravity detached with Setsid and records PIDs up to 5s.
+func LaunchAntigravity(appPath string, env map[string]string, paths *config.Paths) error {
+	cmd := exec.Command(appPath)
+	cmd.Env = mergeEnv(os.Environ(), env)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	rootPID := cmd.Process.Pid
+	_ = cmd.Process.Release()
+
+	if len(env) > 0 && paths != nil {
+		attached := []int{rootPID}
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if pids := ListAntigravityPIDs(); len(pids) > 0 {
+				attached = append(attached, pids...)
+				break
+			}
+			time.Sleep(200 * time.Millisecond)
+		}
+		RecordAttachedPIDs(paths, attached)
+	}
+	return nil
+}
+
+// DetectConflictingUnlockers checks for conflicting AG_LS_PROXY env var.
+func DetectConflictingUnlockers(_ int, _ *config.Paths) []string {
+	if v := strings.TrimSpace(os.Getenv("AG_LS_PROXY")); v != "" {
+		return []string{"AG_LS_PROXY=" + v}
+	}
+	return nil
+}
+
+// ResolveConflictingUnlockers clears AG_LS_PROXY.
+func ResolveConflictingUnlockers() error {
+	return os.Unsetenv("AG_LS_PROXY")
+}

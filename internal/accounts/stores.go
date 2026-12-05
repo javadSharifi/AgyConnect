@@ -1,0 +1,219 @@
+package accounts
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+	_ "modernc.org/sqlite"
+)
+
+// StoreLocator locates Antigravity's local token files, app_storage.json, and state.vscdb files.
+type StoreLocator struct {
+	HomeDir string
+}
+
+// NewStoreLocator creates a StoreLocator using AGY_HOME or os.UserHomeDir().
+func NewStoreLocator(homeOverride string) *StoreLocator {
+	return &StoreLocator{HomeDir: strings.TrimSpace(homeOverride)}
+}
+
+func (l *StoreLocator) home() string {
+	if l != nil && l.HomeDir != "" {
+		return l.HomeDir
+	}
+	if env := strings.TrimSpace(os.Getenv("AGY_HOME")); env != "" {
+		return env
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return h
+}
+
+// TokenFilePaths returns the 3 .gemini credential file paths.
+func (l *StoreLocator) TokenFilePaths() map[string]string {
+	h := l.home()
+	if h == "" {
+		return map[string]string{}
+	}
+	geminiDir := filepath.Join(h, ".gemini")
+	return map[string]string{
+		"cliToken":        filepath.Join(geminiDir, "antigravity-cli", "antigravity-oauth-token"),
+		"standaloneToken": filepath.Join(geminiDir, "jetski-standalone-oauth-token"),
+		"oauthCreds":      filepath.Join(geminiDir, "oauth_creds.json"),
+	}
+}
+
+func (l *StoreLocator) appDataDirs() []string {
+	h := l.home()
+	var roots []string
+	switch runtime.GOOS {
+	case "darwin":
+		if h != "" {
+			roots = append(roots, filepath.Join(h, "Library", "Application Support"))
+		}
+	case "windows":
+		if l != nil && l.HomeDir != "" {
+			roots = append(roots, filepath.Join(l.HomeDir, "AppData", "Roaming"))
+		} else {
+			if appData := strings.TrimSpace(os.Getenv("APPDATA")); appData != "" {
+				roots = append(roots, appData)
+			} else if h != "" {
+				roots = append(roots, filepath.Join(h, "AppData", "Roaming"))
+			}
+		}
+	default:
+		if h != "" {
+			roots = append(roots, filepath.Join(h, ".config"))
+		}
+	}
+
+	var dirs []string
+	seen := make(map[string]bool)
+	for _, r := range roots {
+		for _, appName := range []string{"Antigravity", "Antigravity IDE"} {
+			d := filepath.Join(r, appName)
+			if !seen[d] {
+				seen[d] = true
+				dirs = append(dirs, d)
+			}
+		}
+	}
+	return dirs
+}
+
+// AppStoragePaths returns existing app_storage.json paths.
+func (l *StoreLocator) AppStoragePaths() []string {
+	var out []string
+	for _, d := range l.appDataDirs() {
+		p := filepath.Join(d, "app_storage.json")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// DBPaths returns existing state.vscdb paths.
+func (l *StoreLocator) DBPaths() []string {
+	var out []string
+	for _, d := range l.appDataDirs() {
+		p := filepath.Join(d, "User", "globalStorage", "state.vscdb")
+		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// ReadDBAuth reads all DBAuthKeys present in ItemTable of dbPath.
+func ReadDBAuth(dbPath string) (map[string]string, error) {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %q: %w", dbPath, err)
+	}
+	defer db.Close()
+	_, _ = db.Exec("PRAGMA busy_timeout = 5000;")
+
+	placeholders := make([]string, len(DBAuthKeys))
+	args := make([]any, len(DBAuthKeys))
+	for i, k := range DBAuthKeys {
+		placeholders[i] = "?"
+		args[i] = k
+	}
+	query := fmt.Sprintf("SELECT key, value FROM ItemTable WHERE key IN (%s)", strings.Join(placeholders, ","))
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query ItemTable in %q: %w", dbPath, err)
+	}
+	defer rows.Close()
+
+	res := make(map[string]string)
+	for rows.Next() {
+		var k, v string
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, fmt.Errorf("scan ItemTable row: %w", err)
+		}
+		res[k] = v
+	}
+	return res, rows.Err()
+}
+
+// WriteDBAuth transactionally updates or deletes DBAuthKeys in ItemTable of dbPath.
+func WriteDBAuth(dbPath string, values map[string]string, clearMissing bool) error {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return fmt.Errorf("open sqlite %q: %w", dbPath, err)
+	}
+	defer db.Close()
+	_, _ = db.Exec("PRAGMA busy_timeout = 5000;")
+
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin sqlite tx %q: %w", dbPath, err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	for _, k := range DBAuthKeys {
+		if val, ok := values[k]; ok && val != "" {
+			if _, err := tx.Exec("INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)", k, val); err != nil {
+				return fmt.Errorf("upsert key %q: %w", k, err)
+			}
+		} else if clearMissing {
+			if _, err := tx.Exec("DELETE FROM ItemTable WHERE key = ?", k); err != nil {
+				return fmt.Errorf("delete key %q: %w", k, err)
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+// ReadAppStorageKeys reads AppStorageKeys from app_storage.json.
+func ReadAppStorageKeys(path string) (map[string]any, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	out := make(map[string]any)
+	for _, k := range AppStorageKeys {
+		if v, ok := data[k]; ok {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+// WriteAppStorageKeys updates AppStorageKeys in app_storage.json atomically.
+func WriteAppStorageKeys(path string, values map[string]any, clearMissing bool) error {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil || data == nil {
+		data = make(map[string]any)
+	}
+	for _, k := range AppStorageKeys {
+		if val, ok := values[k]; ok && val != nil {
+			data[k] = val
+		} else if clearMissing {
+			delete(data, k)
+		}
+	}
+	encoded, err := json.MarshalIndent(data, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.AtomicWriteFile(path, encoded, 0o600)
+}

@@ -1,0 +1,138 @@
+package vpn
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
+)
+
+func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
+	s.mu.Lock()
+	if s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	s.gen++
+	myGen := s.gen
+	st := s.state
+	oldTun := s.tunnel
+	s.tunnel = nil
+	s.runtime.Status = "connecting"
+	s.runtime.Running = false
+	s.mu.Unlock()
+
+	if oldTun != nil {
+		_ = oldTun.Stop()
+	}
+
+	n := len(st.Servers)
+	if n == 0 {
+		return
+	}
+	if startIdx < 0 || startIdx >= n {
+		startIdx = 0
+	}
+
+	order := s.buildCandidateOrder(st.Servers, startIdx, time.Now())
+	var lastErr string
+	for _, idx := range order {
+		if ctx.Err() != nil {
+			return
+		}
+		entry := st.Servers[idx]
+
+		s.mu.Lock()
+		if s.gen != myGen || s.stopped {
+			s.mu.Unlock()
+			return
+		}
+		s.mu.Unlock()
+
+		tun := s.factory(entry.Link, st.BaseText, st.AntiDPI)
+		if err := tun.Start(ctx); err != nil {
+			lastErr = err.Error()
+			_ = tun.Stop()
+			continue
+		}
+
+		status, _, pErr := s.probeFn(ctx, tun.ProxyURL(), st.CheckAntigravity)
+		if status == "blocked" || status == "error" {
+			lastErr = pErr
+			s.mu.Lock()
+			s.cooldowns[entry.Link] = time.Now().Add(FailureCooldown)
+			s.mu.Unlock()
+			_ = tun.Stop()
+			continue
+		}
+
+		s.mu.Lock()
+		if s.gen != myGen || s.stopped {
+			s.mu.Unlock()
+			_ = tun.Stop()
+			return
+		}
+		s.tunnel = tun
+		s.runtime = VPNRuntime{
+			Running:     true,
+			Status:      "connected",
+			ProxyURL:    tun.ProxyURL(),
+			ActiveIndex: idx,
+			ServerName:  entry.Name,
+		}
+		rt := s.runtime
+		s.mu.Unlock()
+
+		if s.upstreamStore != nil {
+			if cfg, err := netutil.ParseProxyURL(tun.ProxyURL()); err == nil {
+				_ = s.upstreamStore.Set(cfg, s.proxyPort)
+			}
+		}
+		if s.paths != nil {
+			_ = SaveVPNRuntime(s.paths, rt)
+		}
+		return
+	}
+
+	if tunIP := netutil.DetectTUNConflict(); tunIP != "" {
+		lastErr = fmt.Sprintf("%s (possible TUN VPN conflict on %s)", lastErr, tunIP)
+	}
+	s.mu.Lock()
+	if s.gen != myGen || s.stopped {
+		s.mu.Unlock()
+		return
+	}
+	s.runtime = VPNRuntime{
+		Running:   false,
+		Status:    "degraded",
+		LastError: lastErr,
+	}
+	rt := s.runtime
+	s.mu.Unlock()
+
+	if s.upstreamStore != nil {
+		_ = s.upstreamStore.Set(nil, s.proxyPort)
+	}
+	if s.paths != nil {
+		_ = SaveVPNRuntime(s.paths, rt)
+	}
+}
+
+func (s *Supervisor) buildCandidateOrder(servers []ServerEntry, startIdx int, now time.Time) []int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	n := len(servers)
+	var fresh, cooled []int
+	for offset := 0; offset < n; offset++ {
+		idx := (startIdx + offset) % n
+		cdUntil, onCD := s.cooldowns[servers[idx].Link]
+		if onCD && now.Before(cdUntil) {
+			cooled = append(cooled, idx)
+		} else {
+			fresh = append(fresh, idx)
+		}
+	}
+	return append(fresh, cooled...)
+}

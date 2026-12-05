@@ -1,0 +1,479 @@
+package checker
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+)
+
+func TestParserLinksSubClassicChainAndProfile(t *testing.T) {
+	vmessJSON := `{"add":"1.2.3.4","port":"443","id":"11111111-1111-1111-1111-111111111111","aid":"0","net":"ws","tls":"tls","sni":"cdn.example.com","ps":"vmess-node"}`
+	vmessLink := "vmess://" + base64.StdEncoding.EncodeToString([]byte(vmessJSON))
+	vlessLink := "vless://11111111-1111-1111-1111-111111111111@example.com:443?type=ws&security=tls&sni=example.com#vless-node"
+	trojanLink := "trojan://secret@example.com:443?sni=example.com#trojan-node"
+	ssLink := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:pw")) + "@example.com:8388#ss-node"
+
+	sub := strings.Join([]string{
+		"# comment",
+		"// another comment",
+		"; semicolon comment",
+		vlessLink,
+		vlessLink + "-dup", // same without fragment -> deduped
+		vmessLink,
+		trojanLink,
+		ssLink,
+		"socks5://127.0.0.1:1080#local-socks",
+		"http://127.0.0.1:8080#local-http",
+		"1.1.1.1:443",
+	}, "\n")
+
+	b64Sub := base64.StdEncoding.EncodeToString([]byte(sub))
+	links := ExtractLinks(b64Sub, false, true)
+	if len(links) != 7 {
+		t.Fatalf("ExtractLinks count = %d, want 7 (%v)", len(links), links)
+	}
+
+	for _, l := range []string{vlessLink, vmessLink, trojanLink, ssLink} {
+		name, out, direct, err := ParseLink(l)
+		if err != nil || out == nil || direct != "" || name == "" {
+			t.Fatalf("ParseLink(%q) = (%q, %v, %q, %v)", l, name, out != nil, direct, err)
+		}
+		classic := ToClassic(out)
+		settings := classic["settings"].(map[string]any)
+		if _, hasVnext := settings["vnext"]; !hasVnext {
+			if _, hasServers := settings["servers"]; !hasServers {
+				t.Fatalf("ToClassic did not convert %q: %v", l, classic)
+			}
+		}
+	}
+
+	base, err := ParseBase(vlessLink)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, freeOut, _, _ := ParseLink(trojanLink)
+	chained := ChainOutbounds(base, freeOut)
+	if len(chained) != 2 {
+		t.Fatalf("ChainOutbounds len = %d, want 2", len(chained))
+	}
+	if err := ApplyProfile(chained, &AntiDpiProfile{Fingerprint: "chrome", ALPN: []string{"h2", "http/1.1"}, Finalmask: DefaultFinalmask}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFragProxyTLSFragmentationAndIdleTunnel(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	receivedCh := make(chan []byte, 1)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		buf, _ := io.ReadAll(c)
+		receivedCh <- buf
+	}()
+
+	fp := NewFragProxy(ln.Addr().String(), []FragCfg{{
+		Packets:    "tlshello",
+		MinLen:     4,
+		MaxLen:     8,
+		MinDelayMs: 1,
+		MaxDelayMs: 2,
+	}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fp.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer fp.Close()
+
+	client, err := net.Dial("tcp", fmt.Sprintf("127.0.0.1:%d", fp.Port()))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Send fake TLS ClientHello record (0x16 0x03 0x01 + len 12)
+	hello := append([]byte{0x16, 0x03, 0x01, 0x00, 0x0c}, []byte("CLIENT_HELLO")...)
+	if _, err := client.Write(hello); err != nil {
+		t.Fatal(err)
+	}
+	// Pause to verify tunnel does not drop idle connections
+	time.Sleep(150 * time.Millisecond)
+	if _, err := client.Write([]byte("AFTER_IDLE")); err != nil {
+		t.Fatal(err)
+	}
+	_ = client.Close()
+
+	got := <-receivedCh
+	want := append(hello, []byte("AFTER_IDLE")...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("FragProxy relayed %q, want %q", got, want)
+	}
+}
+
+func TestFragProxyShortNonTLSNoDeadlock(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		_, _ = io.Copy(c, c)
+	}()
+
+	fp := NewFragProxy(ln.Addr().String(), []FragCfg{{Packets: "tlshello", MinLen: 1, MaxLen: 2}})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := fp.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer fp.Close()
+
+	client, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", fp.Port()), 2*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	_ = client.SetDeadline(time.Now().Add(2 * time.Second))
+
+	if _, err := client.Write([]byte("HI")); err != nil {
+		t.Fatal(err)
+	}
+	var echo [2]byte
+	if _, err := io.ReadFull(client, echo[:]); err != nil {
+		t.Fatalf("short non-TLS packet deadlocked: %v", err)
+	}
+	if string(echo[:]) != "HI" {
+		t.Fatalf("echo = %q, want HI", echo[:])
+	}
+}
+
+func TestInstallXrayChecksumAndValidation(t *testing.T) {
+	var zipBuf bytes.Buffer
+	zw := zip.NewWriter(&zipBuf)
+	binName := "xray"
+	if runtime.GOOS == "windows" {
+		binName = "xray.exe"
+	}
+	fw, _ := zw.Create(binName)
+	_, _ = fw.Write([]byte("FAKE_XRAY_BINARY"))
+	_ = zw.Close()
+	validZip := zipBuf.Bytes()
+	sum := sha256.Sum256(validZip)
+	validSHA := hex.EncodeToString(sum[:])
+
+	asset := XrayReleaseAsset(runtime.GOOS, runtime.GOARCH)
+	var mode string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/" + asset:
+			if mode == "html" {
+				_, _ = io.WriteString(w, "<html>not a zip</html>")
+				return
+			}
+			_, _ = w.Write(validZip)
+		case "/" + asset + ".dgst":
+			if mode == "badsha" {
+				_, _ = fmt.Fprintf(w, "SHA2-256 = %s\n", strings.Repeat("0", 64))
+				return
+			}
+			_, _ = fmt.Fprintf(w, "SHA2-256 = %s\n", validSHA)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	paths, _ := config.ResolvePaths(t.TempDir())
+	ctx := context.Background()
+
+	mode = "html"
+	if _, err := InstallXray(ctx, paths, nil, srv.URL); err == nil {
+		t.Fatal("expected error for HTML response instead of ZIP")
+	}
+
+	mode = "badsha"
+	if _, err := InstallXray(ctx, paths, nil, srv.URL); err == nil {
+		t.Fatal("expected error for mismatched SHA-256")
+	}
+
+	mode = "ok"
+	dest, err := InstallXray(ctx, paths, nil, srv.URL)
+	if err != nil {
+		t.Fatalf("InstallXray valid error: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || string(got) != "FAKE_XRAY_BINARY" {
+		t.Fatalf("installed binary = %q, err=%v", got, err)
+	}
+	if filepath.Dir(dest) != paths.XrayBinDir() {
+		t.Fatalf("installed outside XrayBinDir: %s", dest)
+	}
+}
+
+func TestProbesAgainstLocalServer(t *testing.T) {
+	var reachCode int = 400
+	var agBlock bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/reach":
+			w.WriteHeader(reachCode)
+		case "/ag401":
+			if r.Method != http.MethodPost || r.Header.Get("Content-Type") != "application/json" {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			if agBlock {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/ag200":
+			if r.Method != http.MethodGet {
+				w.WriteHeader(http.StatusMethodNotAllowed)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+		case "/geo":
+			_, _ = io.WriteString(w, `{"ip":"8.8.8.8","country":"United States","country_code":"US","org":"Example Residential ISP"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	pc := &ProbeConfig{
+		ReachURL: srv.URL + "/reach",
+		AntigravityProbes: []ProbeEndpoint{
+			{Name: "p1", Method: "POST", URL: srv.URL + "/ag401", Body: "{}", ExpectedStatus: 401},
+			{Name: "p2", Method: "GET", URL: srv.URL + "/ag200", ExpectedStatus: 200},
+		},
+		GeoURLs: []string{srv.URL + "/geo"},
+	}
+
+	ctx := context.Background()
+	st, _, errMsg := ProbeReach(ctx, nil, 2*time.Second, pc)
+	if st != 400 || errMsg != "" {
+		t.Fatalf("ProbeReach(400) = (%d, %q)", st, errMsg)
+	}
+
+	reachCode = 403
+	st, _, _ = ProbeReach(ctx, nil, 2*time.Second, pc)
+	if st != 403 {
+		t.Fatalf("ProbeReach(403) = %d", st)
+	}
+
+	verdict, _, _ := ProbeAntigravity(ctx, nil, 2*time.Second, pc)
+	if verdict != "ok" {
+		t.Fatalf("ProbeAntigravity ok verdict = %q", verdict)
+	}
+	agBlock = true
+	verdict, _, _ = ProbeAntigravity(ctx, nil, 2*time.Second, pc)
+	if verdict != "blocked" {
+		t.Fatalf("ProbeAntigravity blocked verdict = %q", verdict)
+	}
+
+	geo, err := ProbeGeo(ctx, nil, 2*time.Second, pc)
+	if err != nil || geo.CountryCode != "US" || geo.IsDatacenter || geo.IsRestricted {
+		t.Fatalf("ProbeGeo = %+v, err=%v", geo, err)
+	}
+}
+
+func TestBrowserArgsVerdictsAndPartialWSFrame(t *testing.T) {
+	args := BuildBrowserArgs(9222, "/tmp/prof", "socks5://127.0.0.1:1080", true)
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "--lang=en-US") {
+		t.Fatalf("expected --lang=en-US in args: %v", args)
+	}
+	if strings.Contains(joined, "--remote-allow-origins=*") {
+		t.Fatalf("must NOT include --remote-allow-origins=*: %v", args)
+	}
+
+	if StudioVerdict("Create new prompt", "https://aistudio.google.com") != "ok" {
+		t.Fatal("StudioVerdict ok failed")
+	}
+	if GeminiVerdict("Gemini isn't currently supported in your country", "https://gemini.google.com") != "blocked" {
+		t.Fatal("GeminiVerdict blocked failed")
+	}
+	if VerdictOf("ok", "blocked") != "blocked" || VerdictOf("ok", "ok") != "ok" {
+		t.Fatal("VerdictOf failed")
+	}
+
+	params := CookieParams([]map[string]any{
+		{"name": "SID", "value": "abc", "domain": ".google.com", "secure": true},
+		{"name": "", "value": "skip", "domain": ".google.com"},
+	})
+	if len(params) != 1 || !HasAuthCookies(params) {
+		t.Fatalf("CookieParams/HasAuthCookies unexpected: %v", params)
+	}
+
+	// Test partial/chunked WebSocket frame reading in cdpWS
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	ws := &cdpWS{conn: c1}
+	msg := strings.Repeat("hello-cdp-", 20) // > 125 bytes -> 126 extended len
+	go func() {
+		var frame bytes.Buffer
+		frame.WriteByte(0x81)
+		frame.WriteByte(126)
+		var l [2]byte
+		binary.BigEndian.PutUint16(l[:], uint16(len(msg)))
+		frame.Write(l[:])
+		frame.WriteString(msg)
+
+		raw := frame.Bytes()
+		// Write header in 1-byte chunks to exercise partial frame buffering!
+		for i := 0; i < 6; i++ {
+			_, _ = c2.Write(raw[i : i+1])
+			time.Sleep(5 * time.Millisecond)
+		}
+		_, _ = c2.Write(raw[6:])
+	}()
+
+	got, err := ws.ReadMessage(2 * time.Second)
+	if err != nil || string(got) != msg {
+		t.Fatalf("cdpWS partial ReadMessage = %q, err=%v", got, err)
+	}
+}
+
+func TestScanConfigsMaxOKEarlyStop(t *testing.T) {
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/reach":
+			w.WriteHeader(http.StatusBadRequest)
+		case "/ag401":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/ag200":
+			w.WriteHeader(http.StatusOK)
+		case "/geo":
+			_, _ = io.WriteString(w, `{"ip":"8.8.8.8","country":"United States","country_code":"US","org":"Example ISP"}`)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer probeSrv.Close()
+
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodConnect {
+			dst, err := net.DialTimeout("tcp", r.Host, 2*time.Second)
+			if err != nil {
+				w.WriteHeader(http.StatusBadGateway)
+				return
+			}
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				_ = dst.Close()
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			src, _, err := hj.Hijack()
+			if err != nil {
+				_ = dst.Close()
+				return
+			}
+			_, _ = src.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+			go func() {
+				defer dst.Close()
+				defer src.Close()
+				_, _ = io.Copy(dst, src)
+			}()
+			_, _ = io.Copy(src, dst)
+			return
+		}
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}))
+	defer proxySrv.Close()
+
+	pc := &ProbeConfig{
+		ReachURL: probeSrv.URL + "/reach",
+		AntigravityProbes: []ProbeEndpoint{
+			{Name: "p1", Method: "POST", URL: probeSrv.URL + "/ag401", Body: "{}", ExpectedStatus: 401},
+			{Name: "p2", Method: "GET", URL: probeSrv.URL + "/ag200", ExpectedStatus: 200},
+		},
+		GeoURLs: []string{probeSrv.URL + "/geo"},
+	}
+
+	hostPort := strings.TrimPrefix(proxySrv.URL, "http://")
+	rawLinks := strings.Join([]string{
+		"http://u1:p@" + hostPort + "#n1",
+		"http://u2:p@" + hostPort + "#n2",
+		"http://u3:p@" + hostPort + "#n3",
+		"http://u4:p@" + hostPort + "#n4",
+		"http://u5:p@" + hostPort + "#n5",
+	}, "\n")
+
+	results, err := ScanConfigs(context.Background(), rawLinks, ScanOptions{
+		Concurrency: 1,
+		Timeout:     3 * time.Second,
+		MaxOK:       2,
+		Probes:      pc,
+	})
+	if err != nil {
+		t.Fatalf("ScanConfigs: %v", err)
+	}
+	okCount := 0
+	for _, r := range results {
+		if r.Status == "ok" {
+			okCount++
+		}
+	}
+	if okCount != 2 {
+		t.Fatalf("okCount = %d, want 2 (results=%+v)", okCount, results)
+	}
+	if len(results) != 2 {
+		t.Fatalf("len(results) = %d, want 2 (early stop should not scan all 5)", len(results))
+	}
+}
+
+func TestLoadInputTextSubscriptionURL(t *testing.T) {
+	subBody := "vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443?type=ws&security=tls#SubNode1\n" +
+		"trojan://pass@5.6.7.8:443#SubNode2\n"
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/sub/test" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(subBody))
+	}))
+	defer ts.Close()
+
+	got, err := LoadInputText(context.Background(), ts.URL+"/sub/test", "", "", nil, "", nil)
+	if err != nil {
+		t.Fatalf("LoadInputText: %v", err)
+	}
+	links := ExtractLinks(got, false, false)
+	if len(links) != 2 {
+		t.Fatalf("ExtractLinks len = %d, want 2 (got=%q)", len(links), got)
+	}
+}

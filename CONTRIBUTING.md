@@ -1,50 +1,59 @@
-# Contributing to AgyConnect
+# Contributing to AgyConnect v2
 
-Thank you for your interest in contributing to **AgyConnect**! Every contribution—whether it is a bug report, documentation fix, translation, or code change—helps make the toolkit better for everyone.
+Thank you for your interest in contributing to **AgyConnect v2**!
 
-## Ways to Contribute
-
-* **Report Bugs:** Open a [Bug Report](https://github.com/javadSharifi/AgyConnect/issues/new?template=bug_report.yml) with your OS, Python version, and sanitized logs.
-* **Suggest Features:** Open a [Feature Request](https://github.com/javadSharifi/AgyConnect/issues/new?template=feature_request.yml) explaining the use case.
-* **Improve Documentation:** Fix typos, clarify setup steps, or update translations (`README.md`, `README.fa.md`, `docs/`).
-* **Submit Code:** Fix bugs, improve cross-platform support (macOS, Windows, Linux), or add tests.
+---
 
 ## Development Setup
 
-AgyConnect requires **Python 3.8+** and bundles its UI dependencies offline inside `core/vendor/`, so no external `pip install` is required to run or test the project.
-
-1. Fork and clone the repository:
+1. Install **Go 1.23+** (CI runs **Go 1.25**; check with `go version`).
+2. Clone the repository and enter the `v2/` module:
    ```bash
    git clone https://github.com/javadSharifi/AgyConnect.git
    cd AgyConnect
    ```
-2. Run the interactive Control Center locally:
+3. Run static analysis and race-detector tests before making changes:
    ```bash
-   python3 core/agy_panel.py
+   make vet
+   make test
    ```
-   Or launch the classic text menu:
+   Or directly:
    ```bash
-   python3 core/agy_panel.py --classic
+   go vet ./...
+   go test -race -count=1 ./...
+   ```
+4. Build the static binary (`CGO_ENABLED=0`):
+   ```bash
+   make build
    ```
 
-## Running Tests
+---
 
-Before opening a Pull Request, run the test suite to verify your changes:
+## Project Architecture (`v2/`)
 
-```bash
-python3 -m unittest discover -s core -p "test_*.py"
-```
+| Path | Responsibility |
+| :--- | :--- |
+| `cmd/agyconnect/` | Minimal CLI entrypoint (`main.go`) |
+| `internal/cli/` | Cobra commands (`up`, `down`, `status`, `doctor`, `scan`, `vpn`, `account`, `exec`, `web`, `proxy`, `watch`, `update`, etc.) |
+| `internal/config/` | State/path resolution (`AGY_PROXY_DIR`, `~/.config/agy-proxy`), headless detection, atomic file writes, structured logger |
+| `internal/proxy/` | Selective MITM proxy (`127.0.0.1:8899..8909`), CloudCode `/v1internal:loadCodeAssist` rewriter, upstream routing, control endpoints |
+| `internal/ca/` | Local Root CA & leaf certificate generation, OS trust-store integration |
+| `internal/netutil/` | Proxy URL parsing, SOCKS/HTTP dialers, DNS-over-HTTPS (DoH) resolver |
+| `internal/sysproxy/` | OS system-proxy state management (Windows, macOS, Linux) |
+| `internal/checker/` | Parallel Xray/proxy config scanner, link/Base64 parser, Anti-DPI `FragProxy`, Antigravity/Gemini/Geo-IP/speed probes, CDP browser check |
+| `internal/vpn/` | Built-in Xray/V2Ray VPN supervisor, Top-N benchmarking, TUN conflict detection, boot-safe runtime state, auto-failover |
+| `internal/accounts/` | 4-store multi-account snapshot & atomic switcher (Keyring, `.gemini`, `app_storage.json`, SQLite `state.vscdb`) with DPAPI & rollback |
+| `internal/launcher/` | Daemon lifecycle, OS auto-start services (`systemd`, `launchd`, Windows), Antigravity auto-attach watcher, diagnostics |
+| `internal/api/` | Embedded Web Control Center HTTP server, token/password auth, JSON `/api/*` endpoints |
+| `internal/updater/` | GitHub Release checker, SHA-256 checksum verifier, self-update staging & replacement |
+| `ui/dist/` | Embedded Web Control Center static assets (`index.html`, `style.css`, `app.js`) |
+| `scripts/` | OS-specific installers and launchers (`install.sh`, `Install-Mac.command`, `Install-Linux.sh`, etc.) |
 
-## Pull Request Guidelines
+---
 
-1. **Create a focused branch** from `main` (e.g., `fix/windows-launcher` or `feat/clean-ip-retry`).
-2. **Keep changes scoped** to one bug fix or feature per PR.
-3. **Respect cross-platform compatibility** across macOS, Windows, and Linux (`Start-Mac.command`, `Start-Windows.bat`, `Start-Linux.sh`, and `core/`).
-4. **Never commit sensitive data** such as personal proxy configs, subscription URLs, tokens, account snapshots, or local log files (`agy-kit.log`, `healthy_configs.txt`).
-5. **Add or update tests** in `core/test_*.py` when changing behavior.
-6. Fill out the Pull Request template clearly so reviewers can verify your changes quickly.
+## Pull Request & Code Quality Guidelines
 
-## Community
-
-* **Telegram Group:** [Join AgyConnect Community](https://t.me/+oaiLS5lL1bk3OTk0)
-* **Code of Conduct:** Please follow our [Code of Conduct](CODE_OF_CONDUCT.md) in all interactions.
+1. **Preserve Engineering Invariants:** Every change must obey all rules in [INVARIANTS.md](INVARIANTS.md) (including `CGO_ENABLED=0`, strict 3-host MITM allowlist, file size discipline, `context.Context` propagation, and zero leaked goroutines).
+2. **Keep Changes Focused & Tested:** Add or update unit tests alongside bug fixes or new features.
+3. **Pass All Checks Locally:** Ensure `go vet ./...` and `go test -race -count=1 ./...` pass cleanly before opening a PR.
+4. **Never Commit Secrets or Local State:** Do not commit personal tokens, credentials, `proxy.log`, `agy-kit.log`, real `configs.txt`, or account snapshots.

@@ -1,0 +1,182 @@
+package cli
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/api"
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
+	"github.com/javadSharifi/AgyConnect/v2/internal/sysproxy"
+	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
+	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
+	"github.com/spf13/cobra"
+)
+
+type rootOpts struct {
+	port int
+	dir  string
+}
+
+// Execute runs the Cobra root command and returns the process exit code.
+func Execute() int {
+	opts := &rootOpts{
+		port: defaultPortFromEnv(),
+	}
+
+	root := &cobra.Command{
+		Use:           "agyconnect",
+		Short:         "AgyConnect v2 — Selective MITM Proxy, Built-in VPN & Account Switcher",
+		SilenceUsage:  true,
+		SilenceErrors: true,
+		PersistentPreRun: func(cmd *cobra.Command, args []string) {
+			if p, err := resolvePaths(opts); err == nil {
+				exe, _ := os.Executable()
+				updater.CleanupOldBinary(exe)
+				config.InitAppLogger(p, exe)
+				config.LogInfo("cli", "agyconnect %s started", config.Version)
+			}
+		},
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runDefault(cmd.Context(), opts)
+		},
+	}
+
+	root.PersistentFlags().IntVar(&opts.port, "port", opts.port, "Preferred local MITM proxy port")
+	root.PersistentFlags().StringVar(&opts.dir, "dir", "", "Override state directory (default: AGY_PROXY_DIR or ~/.config/agy-proxy)")
+
+	root.AddCommand(
+		newVersionCmd(),
+		newProxyCmd(opts),
+		newWatchCmd(opts),
+		newUpCmd(opts),
+		newDownCmd(opts),
+		newStatusCmd(opts),
+		newDoctorCmd(opts),
+		newCheckIPCmd(opts),
+		newInstallXrayCmd(opts),
+		newUpdateCmd(opts),
+		newScanCmd(opts),
+		newVPNCmd(opts),
+		newAccountCmd(opts),
+		newWebCmd(opts),
+		newExecCmd(opts),
+	)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	if err := root.ExecuteContext(ctx); err != nil {
+		if ec, ok := err.(*exitCodeError); ok {
+			return ec.code
+		}
+		config.LogError("cli", "%v", err)
+		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+		return 1
+	}
+	return 0
+}
+
+func defaultPortFromEnv() int {
+	if raw := strings.TrimSpace(os.Getenv("AGY_PROXY_PORT")); raw != "" {
+		if p, err := strconv.Atoi(raw); err == nil && p > 0 && p <= 65535 {
+			return p
+		}
+	}
+	return config.DefaultPort
+}
+
+func resolvePaths(opts *rootOpts) (*config.Paths, error) {
+	return config.ResolvePaths(opts.dir)
+}
+
+func runDefault(ctx context.Context, opts *rootOpts) error {
+	paths, err := resolvePaths(opts)
+	if err != nil {
+		return err
+	}
+
+	if config.IsHeadless() {
+		printHeadlessSummary(paths, opts.port)
+		return nil
+	}
+
+	exe, _ := os.Executable()
+	_ = launcher.StopProxyDaemon(paths, opts.port)
+	if _, err := launcher.StartProxyDaemon(ctx, paths, opts.port, exe); err != nil {
+		return err
+	}
+
+	shutdownCh := make(chan struct{}, 1)
+	newUIServer := func(listenAddr string) (*api.Server, error) {
+		return api.NewServer(api.Options{
+			Paths:         paths,
+			PreferredPort: opts.port,
+			ListenAddr:    listenAddr,
+			ExePath:       exe,
+			ShutdownCh:    shutdownCh,
+		})
+	}
+	srv, err := newUIServer("127.0.0.1:8990")
+	if err != nil {
+		return err
+	}
+	uiURL, err := srv.Start(ctx)
+	if err != nil {
+		// Fall back to an ephemeral port if 8990 is already in use.
+		srv, err = newUIServer("127.0.0.1:0")
+		if err != nil {
+			return err
+		}
+		uiURL, err = srv.Start(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	defer func() {
+		_ = sysproxy.DisableIfActive(paths)
+		shCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Close(shCtx)
+	}()
+
+	fmt.Printf("AgyConnect Web UI: %s\n", uiURL)
+	_ = api.OpenBrowser(uiURL)
+
+	select {
+	case <-ctx.Done():
+	case <-shutdownCh:
+	}
+	return nil
+}
+
+func printHeadlessSummary(paths *config.Paths, preferredPort int) {
+	port := launcher.FindHealthyPort(preferredPort, paths, true)
+	rt, _ := vpn.LoadVPNRuntime(paths)
+	fmt.Printf("AgyConnect %s (Headless Mode)\n", config.Version)
+	fmt.Printf("  State Dir : %s\n", paths.BaseDir)
+	fmt.Printf("  Proxy     : running=%v port=%d\n", port > 0, port)
+	fmt.Printf("  VPN       : %s (%s)\n", rt.Status, rt.ServerName)
+	fmt.Println("\nQuick Commands:")
+	fmt.Println("  agyconnect up                   Start proxy daemon")
+	fmt.Println("  agyconnect exec -- agy ...      Run Antigravity/CLI attached to proxy")
+	fmt.Println("  agyconnect scan --connect       Scan free configs and enable VPN")
+	fmt.Println("  agyconnect account list         List saved accounts")
+	fmt.Println("  agyconnect web --no-browser     Start Web UI for SSH tunneling")
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "Print version and commit",
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Printf("agyconnect %s (commit %s)\n", config.Version, config.Commit)
+		},
+	}
+}

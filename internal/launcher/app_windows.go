@@ -1,0 +1,283 @@
+//go:build windows
+
+package launcher
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unsafe"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+)
+
+const (
+	th32csSnapProcess              = 0x00000002
+	processQueryLimitedInformation = 0x1000
+	stillActive                    = 259
+	hkeyLocalMachine               = uintptr(0x80000002)
+	hkeyCurrentUser                = uintptr(0x80000001)
+	keyRead                        = 0x20019
+)
+
+var (
+	k32                        = syscall.NewLazyDLL("kernel32.dll")
+	advapi32                   = syscall.NewLazyDLL("advapi32.dll")
+	procCreateToolhelpSnapshot = k32.NewProc("CreateToolhelp32Snapshot")
+	procProcess32FirstW        = k32.NewProc("Process32FirstW")
+	procProcess32NextW         = k32.NewProc("Process32NextW")
+	procCloseHandle            = k32.NewProc("CloseHandle")
+	procOpenProcess            = k32.NewProc("OpenProcess")
+	procGetExitCodeProcess     = k32.NewProc("GetExitCodeProcess")
+	procRegOpenKeyExW          = advapi32.NewProc("RegOpenKeyExW")
+	procRegQueryValueExW       = advapi32.NewProc("RegQueryValueExW")
+	procRegCloseKey            = advapi32.NewProc("RegCloseKey")
+)
+
+type processEntry32W struct {
+	Size            uint32
+	Usage           uint32
+	ProcessID       uint32
+	DefaultHeapID   uintptr
+	ModuleID        uint32
+	Threads         uint32
+	ParentProcessID uint32
+	PriClassBase    int32
+	Flags           uint32
+	ExeFile         [260]uint16
+}
+
+// FindAntigravityApp locates Antigravity.exe on Windows.
+func FindAntigravityApp() string {
+	if env := strings.TrimSpace(os.Getenv("AGY_APP_PATH")); env != "" {
+		if info, err := os.Stat(env); err == nil && !info.IsDir() {
+			return env
+		}
+	}
+	if p, err := exec.LookPath("Antigravity.exe"); err == nil {
+		return p
+	}
+	candidates := []string{
+		filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Antigravity", "Antigravity.exe"),
+		filepath.Join(os.Getenv("ProgramFiles"), "Antigravity", "Antigravity.exe"),
+		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Antigravity", "Antigravity.exe"),
+	}
+	for _, c := range candidates {
+		if c != "" {
+			if info, err := os.Stat(c); err == nil && !info.IsDir() {
+				return c
+			}
+		}
+	}
+	for _, hive := range []uintptr{hkeyCurrentUser, hkeyLocalMachine} {
+		if p := readRegAppPath(hive, `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\Antigravity.exe`); p != "" {
+			return p
+		}
+	}
+	return ""
+}
+
+func readRegAppPath(hive uintptr, subkey string) string {
+	sk, err := syscall.UTF16PtrFromString(subkey)
+	if err != nil {
+		return ""
+	}
+	var hKey uintptr
+	r1, _, _ := procRegOpenKeyExW.Call(hive, uintptr(unsafe.Pointer(sk)), 0, keyRead, uintptr(unsafe.Pointer(&hKey)))
+	if r1 != 0 || hKey == 0 {
+		return ""
+	}
+	defer procRegCloseKey.Call(hKey)
+
+	var buf [520]uint16
+	bufBytes := uint32(len(buf) * 2)
+	var typ uint32
+	r2, _, _ := procRegQueryValueExW.Call(hKey, 0, 0, uintptr(unsafe.Pointer(&typ)), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&bufBytes)))
+	if r2 != 0 {
+		return ""
+	}
+	p := strings.Trim(syscall.UTF16ToString(buf[:]), `" `)
+	if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		return p
+	}
+	return ""
+}
+
+// ListAntigravityProcessPairs returns [pid, ppid] pairs for all running Antigravity.exe processes.
+func ListAntigravityProcessPairs() [][2]int {
+	snap, _, _ := procCreateToolhelpSnapshot.Call(th32csSnapProcess, 0)
+	if snap == 0 || snap == ^uintptr(0) {
+		return nil
+	}
+	defer procCloseHandle.Call(snap)
+
+	var pe processEntry32W
+	pe.Size = uint32(unsafe.Sizeof(pe))
+	r1, _, _ := procProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&pe)))
+	if r1 == 0 {
+		return nil
+	}
+
+	var pairs [][2]int
+	for {
+		exe := strings.ToLower(syscall.UTF16ToString(pe.ExeFile[:]))
+		if exe == "antigravity.exe" {
+			pairs = append(pairs, [2]int{int(pe.ProcessID), int(pe.ParentProcessID)})
+		}
+		pe.Size = uint32(unsafe.Sizeof(pe))
+		r2, _, _ := procProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&pe)))
+		if r2 == 0 {
+			break
+		}
+	}
+	return pairs
+}
+
+// ListAntigravityPIDs returns root PIDs for running Antigravity processes.
+func ListAntigravityPIDs() []int {
+	pairs := ListAntigravityProcessPairs()
+	if len(pairs) == 0 {
+		return nil
+	}
+	all := make(map[int]bool, len(pairs))
+	for _, p := range pairs {
+		all[p[0]] = true
+	}
+	var roots []int
+	for _, p := range pairs {
+		if !all[p[1]] {
+			roots = append(roots, p[0])
+		}
+	}
+	if len(roots) == 0 {
+		for _, p := range pairs {
+			roots = append(roots, p[0])
+		}
+	}
+	return roots
+}
+
+// PIDAlive reports whether pid is currently running.
+func PIDAlive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	h, _, _ := procOpenProcess.Call(processQueryLimitedInformation, 0, uintptr(pid))
+	if h == 0 {
+		return false
+	}
+	defer procCloseHandle.Call(h)
+
+	var code uint32
+	r1, _, _ := procGetExitCodeProcess.Call(h, uintptr(unsafe.Pointer(&code)))
+	return r1 != 0 && code == stillActive
+}
+
+// StopProcessTree terminates pid and its child processes.
+func StopProcessTree(pid int) error {
+	if pid <= 0 {
+		return nil
+	}
+	cmd := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd.Run()
+}
+
+// FindUnattachedAntigravity returns root PIDs of Antigravity instances not attached to the proxy.
+func FindUnattachedAntigravity(paths *config.Paths) []int {
+	pairs := ListAntigravityProcessPairs()
+	if len(pairs) == 0 {
+		return nil
+	}
+	attached := ReadAttachedPIDs(paths)
+	changed := false
+	for _, p := range pairs {
+		if attached[p[1]] && !attached[p[0]] {
+			attached[p[0]] = true
+			changed = true
+		}
+	}
+	if changed {
+		var list []int
+		for pid := range attached {
+			list = append(list, pid)
+		}
+		RecordAttachedPIDs(paths, list)
+	}
+
+	all := make(map[int]bool, len(pairs))
+	for _, p := range pairs {
+		all[p[0]] = true
+	}
+	var unattached []int
+	for _, p := range pairs {
+		if !all[p[1]] && !attached[p[0]] {
+			unattached = append(unattached, p[0])
+		}
+	}
+	return unattached
+}
+
+// QuitAntigravity stops all running Antigravity process trees within timeout.
+func QuitAntigravity(timeout time.Duration) bool {
+	for _, pid := range ListAntigravityPIDs() {
+		_ = StopProcessTree(pid)
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if len(ListAntigravityPIDs()) == 0 {
+			return true
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	return len(ListAntigravityPIDs()) == 0
+}
+
+// LaunchAntigravity starts Antigravity detached with env and records its live Electron PID tree.
+func LaunchAntigravity(appPath string, env map[string]string, paths *config.Paths) error {
+	cmd := exec.Command(appPath)
+	cmd.Env = mergeEnv(os.Environ(), env)
+	cmd.SysProcAttr = &syscall.SysProcAttr{
+		CreationFlags: 0x00000008 | 0x00000200,
+		HideWindow:    true,
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	rootPID := cmd.Process.Pid
+	_ = cmd.Process.Release()
+
+	if len(env) > 0 && paths != nil {
+		attached := []int{rootPID}
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			pairs := ListAntigravityProcessPairs()
+			for _, p := range pairs {
+				attached = append(attached, p[0])
+			}
+			if len(pairs) > 0 {
+				break
+			}
+			time.Sleep(150 * time.Millisecond)
+		}
+		RecordAttachedPIDs(paths, attached)
+	}
+	return nil
+}
+
+// DetectConflictingUnlockers checks for conflicting proxy/unlocker env vars.
+func DetectConflictingUnlockers(_ int, _ *config.Paths) []string {
+	if v := strings.TrimSpace(os.Getenv("AG_LS_PROXY")); v != "" {
+		return []string{"AG_LS_PROXY=" + v}
+	}
+	return nil
+}
+
+// ResolveConflictingUnlockers clears conflicting unlocker env vars in the current process.
+func ResolveConflictingUnlockers() error {
+	return os.Unsetenv("AG_LS_PROXY")
+}

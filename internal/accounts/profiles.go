@@ -1,0 +1,175 @@
+package accounts
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+)
+
+type profileWire struct {
+	SchemaVersion  int                          `json:"schema_version"`
+	Name           string                       `json:"name"`
+	Email          string                       `json:"email"`
+	Fingerprint    string                       `json:"fingerprint"`
+	SavedAt        json.RawMessage              `json:"saved_at,omitempty"`
+	LastSwitchedAt json.RawMessage              `json:"last_switched_at,omitempty"`
+	Keyring        string                       `json:"keyring,omitempty"`
+	Files          map[string]string            `json:"files,omitempty"`
+	DBs            map[string]map[string]string `json:"dbs,omitempty"`
+	AppStorage     map[string]map[string]any    `json:"app_storage,omitempty"`
+	State          *LiveState                   `json:"state,omitempty"`
+}
+
+// MarshalJSON serializes Profile with v1-compatible top-level credential keys.
+func (p Profile) MarshalJSON() ([]byte, error) {
+	savedRaw, _ := json.Marshal(p.SavedAt)
+	var lastRaw json.RawMessage
+	if p.LastSwitchedAt != "" {
+		lastRaw, _ = json.Marshal(p.LastSwitchedAt)
+	}
+	w := profileWire{
+		SchemaVersion:  p.SchemaVersion,
+		Name:           p.Name,
+		Email:          p.Email,
+		Fingerprint:    p.Fingerprint,
+		SavedAt:        savedRaw,
+		LastSwitchedAt: lastRaw,
+		Keyring:        p.State.Keyring,
+		Files:          p.State.Files,
+		DBs:            p.State.DBs,
+		AppStorage:     p.State.AppStorage,
+	}
+	return json.Marshal(w)
+}
+
+// UnmarshalJSON decodes both v1 top-level credential keys and nested state objects.
+func (p *Profile) UnmarshalJSON(data []byte) error {
+	var w profileWire
+	if err := json.Unmarshal(data, &w); err != nil {
+		return err
+	}
+	p.SchemaVersion = w.SchemaVersion
+	p.Name = w.Name
+	p.Email = w.Email
+	p.Fingerprint = w.Fingerprint
+	p.SavedAt = parseFlexTimeStr(w.SavedAt)
+	p.LastSwitchedAt = parseFlexTimeStr(w.LastSwitchedAt)
+	if w.State != nil {
+		p.State = *w.State
+	} else {
+		p.State = LiveState{
+			Keyring:    w.Keyring,
+			Files:      w.Files,
+			DBs:        w.DBs,
+			AppStorage: w.AppStorage,
+		}
+	}
+	return nil
+}
+
+func parseFlexTimeStr(raw json.RawMessage) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) == nil {
+		return s
+	}
+	var f float64
+	if json.Unmarshal(raw, &f) == nil && f > 0 {
+		return time.Unix(int64(f), 0).UTC().Format(time.RFC3339)
+	}
+	return strings.Trim(string(raw), `"`)
+}
+
+func (m *Manager) saveProfile(prof *Profile) error {
+	if err := config.EnsureDir(m.Paths.AccountsDir(), 0o700); err != nil {
+		return err
+	}
+	protected, err := ProtectState(prof.State)
+	if err != nil {
+		return fmt.Errorf("protect profile state: %w", err)
+	}
+	cp := *prof
+	cp.State = protected
+	data, err := json.MarshalIndent(&cp, "", "  ")
+	if err != nil {
+		return err
+	}
+	return config.AtomicWriteFile(filepath.Join(m.Paths.AccountsDir(), prof.Name+".json"), data, 0o600)
+}
+
+func (m *Manager) loadProfile(name string) (*Profile, error) {
+	raw, err := os.ReadFile(filepath.Join(m.Paths.AccountsDir(), name+".json"))
+	if err != nil {
+		return nil, err
+	}
+	var prof Profile
+	if err := json.Unmarshal(raw, &prof); err != nil {
+		return nil, err
+	}
+	if prof.Name == "" {
+		prof.Name = name
+	}
+	plain, err := UnprotectState(prof.State)
+	if err != nil {
+		return nil, fmt.Errorf("unprotect profile state: %w", err)
+	}
+	prof.State = plain
+	return &prof, nil
+}
+
+func (m *Manager) loadAllProfiles() ([]*Profile, error) {
+	entries, err := os.ReadDir(m.Paths.AccountsDir())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var out []*Profile
+	for _, e := range entries {
+		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		name := strings.TrimSuffix(e.Name(), ".json")
+		if ValidateProfileName(name) != nil {
+			continue
+		}
+		if p, err := m.loadProfile(name); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func (m *Manager) disambiguateName(base, email string) string {
+	profiles, _ := m.loadAllProfiles()
+	taken := make(map[string]bool, len(profiles))
+	for _, p := range profiles {
+		if email != "" && NormalizeEmail(p.Email) == NormalizeEmail(email) {
+			return p.Name
+		}
+		taken[p.Name] = true
+	}
+	if !taken[base] {
+		return base
+	}
+	for i := 2; i < 1000; i++ {
+		cand := base + "-" + strconv.Itoa(i)
+		if len(cand) > 64 {
+			cand = fmt.Sprintf("%s-%d", base[:60], i)
+		}
+		if !taken[cand] {
+			return cand
+		}
+	}
+	return fmt.Sprintf("%s-%d", base, time.Now().Unix())
+}

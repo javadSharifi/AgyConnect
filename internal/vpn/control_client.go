@@ -1,0 +1,209 @@
+package vpn
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
+)
+
+// ProxyDaemonController decouples VPN pool commands from internal/launcher.
+type ProxyDaemonController interface {
+	FindHealthyPort(preferred int) int
+	RestartProxy(preferred int) (int, error)
+}
+
+// SendProxyControl sends an authenticated request to /_agy_vpn_status or /_agy_vpn_reload.
+func SendProxyControl(ctx context.Context, port int, path string, paths *config.Paths, timeout time.Duration) (map[string]any, error) {
+	if port <= 0 || paths == nil {
+		return nil, fmt.Errorf("invalid port or nil paths")
+	}
+	tokBytes, err := os.ReadFile(paths.TokenFile())
+	if err != nil {
+		return nil, fmt.Errorf("read proxy token: %w", err)
+	}
+	token := strings.TrimSpace(string(tokBytes))
+	if token == "" {
+		return nil, fmt.Errorf("empty proxy token")
+	}
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+
+	method := http.MethodGet
+	if path == "/_agy_vpn_reload" {
+		method = http.MethodPost
+	}
+	host := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	req, err := http.NewRequestWithContext(ctx, method, "http://"+host+path, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Host = host
+	req.Header.Set("X-Agy-Token", token)
+
+	client := &http.Client{
+		Timeout:   timeout,
+		Transport: &http.Transport{Proxy: nil},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("proxy control %s returned HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))
+	}
+
+	var out map[string]any
+	if err := json.Unmarshal(body, &out); err != nil {
+		return nil, fmt.Errorf("decode control response: %w", err)
+	}
+	return out, nil
+}
+
+// GetActiveProxyURL returns the active VPN proxy URL if enabled, healthy, and TCP-reachable.
+func GetActiveProxyURL(paths *config.Paths) string {
+	if paths == nil || MaintenanceMode() {
+		return ""
+	}
+	st, err := LoadVPNState(paths)
+	if err != nil || !st.Enabled {
+		return ""
+	}
+	rt, err := LoadVPNRuntime(paths)
+	if err != nil || !rt.Running || rt.ProxyURL == "" {
+		return ""
+	}
+	cfg, err := netutil.ParseProxyURL(rt.ProxyURL)
+	if err != nil {
+		return ""
+	}
+	c, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.Port)), 400*time.Millisecond)
+	if err != nil {
+		return ""
+	}
+	_ = c.Close()
+	return rt.ProxyURL
+}
+
+// SyncProxyDaemon notifies the running proxy daemon to reload VPN state, or restarts it if needed.
+func SyncProxyDaemon(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController, preferredPort int) (map[string]any, error) {
+	if ctrl == nil {
+		return nil, nil
+	}
+	port := ctrl.FindHealthyPort(preferredPort)
+	if port > 0 {
+		if res, err := SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 5*time.Second); err == nil {
+			return res, nil
+		}
+	}
+	newPort, err := ctrl.RestartProxy(preferredPort)
+	if err != nil {
+		return nil, err
+	}
+	return SendProxyControl(ctx, newPort, "/_agy_vpn_status", paths, 5*time.Second)
+}
+
+// ActivateVPNPool persists servers, enables the built-in VPN, and syncs the proxy daemon.
+func ActivateVPNPool(ctx context.Context, paths *config.Paths, servers []ServerEntry, baseText string, antiDPI, checkAG bool, ctrl ProxyDaemonController) error {
+	if len(servers) == 0 {
+		return fmt.Errorf("cannot activate empty server pool")
+	}
+	st := VPNState{
+		Enabled:          true,
+		ActiveIndex:      0,
+		BaseText:         baseText,
+		AntiDPI:          antiDPI,
+		CheckAntigravity: checkAG,
+		Servers:          servers,
+	}
+	if err := SaveVPNState(paths, st); err != nil {
+		return err
+	}
+	_, err := SyncProxyDaemon(ctx, paths, ctrl, config.DefaultPort)
+	return err
+}
+
+// SwitchVPNServer switches the active index in vpn.state.json and reloads the proxy daemon.
+func SwitchVPNServer(ctx context.Context, paths *config.Paths, index int, ctrl ProxyDaemonController) error {
+	st, err := LoadVPNState(paths)
+	if err != nil {
+		return err
+	}
+	if index < 0 || index >= len(st.Servers) {
+		return fmt.Errorf("server index %d out of range [0..%d)", index, len(st.Servers))
+	}
+	st.ActiveIndex = index
+	st.Enabled = true
+	if err := SaveVPNState(paths, st); err != nil {
+		return err
+	}
+	_, err = SyncProxyDaemon(ctx, paths, ctrl, config.DefaultPort)
+	return err
+}
+
+// FailoverNextServer advances ActiveIndex to the next server in the saved pool.
+func FailoverNextServer(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController) error {
+	st, err := LoadVPNState(paths)
+	if err != nil {
+		return err
+	}
+	if len(st.Servers) == 0 {
+		return fmt.Errorf("no saved servers")
+	}
+	next := (st.ActiveIndex + 1) % len(st.Servers)
+	return SwitchVPNServer(ctx, paths, next, ctrl)
+}
+
+// DisableBuiltinVPN disables the built-in VPN in vpn.state.json and reloads the proxy daemon if running.
+func DisableBuiltinVPN(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController) error {
+	st, err := LoadVPNState(paths)
+	if err != nil {
+		return err
+	}
+	st.Enabled = false
+	if err := SaveVPNState(paths, st); err != nil {
+		return err
+	}
+	rt := DefaultVPNRuntime()
+	rt.Status = "disabled"
+	_ = SaveVPNRuntime(paths, rt)
+	if ctrl != nil {
+		if port := ctrl.FindHealthyPort(config.DefaultPort); port > 0 {
+			_, _ = SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 2*time.Second)
+		}
+	}
+	return nil
+}
+
+// ClearSavedVPNPool disables the VPN and clears all saved servers.
+func ClearSavedVPNPool(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController) error {
+	st := DefaultVPNState()
+	if err := SaveVPNState(paths, st); err != nil {
+		return err
+	}
+	rt := DefaultVPNRuntime()
+	rt.Status = "disabled"
+	_ = SaveVPNRuntime(paths, rt)
+	if ctrl != nil {
+		if port := ctrl.FindHealthyPort(config.DefaultPort); port > 0 {
+			_, _ = SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 2*time.Second)
+		}
+	}
+	return nil
+}
