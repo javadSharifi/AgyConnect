@@ -206,6 +206,7 @@ def default_vpn_state():
         "base_text": "",
         "servers": [],
         "last_switch_reason": "",
+        "config_source": "",
         "boot_time": None,
         "updated_at": 0.0,
     }
@@ -241,6 +242,7 @@ def load_vpn_state(pdir=None):
     base["enabled"] = bool(base.get("enabled"))
     base["anti_dpi"] = bool(base.get("anti_dpi"))
     base["base_text"] = str(base.get("base_text") or "")
+    base["config_source"] = str(base.get("config_source") or "")
     idx = int(base.get("active_index") or 0)
     if base["servers"]:
         if not (0 <= idx < len(base["servers"])):
@@ -1440,6 +1442,7 @@ def activate_vpn_pool(
     anti_dpi=False,
     active_index=0,
     reason="activated",
+    config_source="",
 ):
     """Persist ranked servers into `vpn_state.json` and activate Built-in VPN on Antigravity's proxy port."""
     pdir = _proxy_dir(pdir)
@@ -1456,6 +1459,7 @@ def activate_vpn_pool(
             "base_text": base_text or "",
             "servers": list(servers),
             "last_switch_reason": reason,
+            "config_source": str(config_source or ""),
         },
         pdir=pdir,
     )

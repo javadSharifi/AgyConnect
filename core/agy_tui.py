@@ -584,6 +584,17 @@ Button.compact-btn {
     margin-bottom: 1;
 }
 
+#vpn-free-repo-note {
+    width: 100%;
+    height: auto;
+    color: #7dcfff;
+    margin-bottom: 1;
+}
+
+#vpn-free-repo-note.hidden {
+    display: none;
+}
+
 #dash-vpn-status {
     width: 100%;
     text-align: center;
@@ -1459,6 +1470,7 @@ class PasteConfigsModal(BaseModal):
             with ItemGrid(classes="modal-buttons", min_column_width=15):
                 yield Button(f"📄 Test configs.txt ({self._configs_count})", id="btn-paste-use-file")
                 yield Button("📥 Import File", id="btn-paste-import")
+                yield Button("📝 Open configs.txt", id="btn-paste-open-file")
                 yield Button("Cancel", id="btn-cancel")
                 yield Button("Scan Only", variant="primary", id="btn-scan-only")
                 yield Button(
@@ -1483,6 +1495,10 @@ class PasteConfigsModal(BaseModal):
     @on(Button.Pressed, "#btn-paste-import")
     def _on_import_file(self) -> None:
         self.dismiss({"action": "import_file"})
+
+    @on(Button.Pressed, "#btn-paste-open-file")
+    def _on_open_file(self) -> None:
+        self.dismiss({"action": "open_file"})
 
     @on(Button.Pressed, "#btn-scan-only")
     def _on_scan_only(self) -> None:
@@ -1729,6 +1745,35 @@ class AddAccountModal(BaseModal):
 
 
 STAR_PROMPT_DELAY_SECONDS = 2 * 24 * 60 * 60
+FREE_CONFIG_REPO_URL = f"https://github.com/{agy_checker.FREE_CONFIG_REPO}"
+
+
+def _free_repo_notice_path(pdir):
+    return os.path.join(pdir, "free_repo_notice.json")
+
+
+def _consume_free_repo_notice(pdir):
+    """Return True only the first time Free mode is triggered, persisting across runs."""
+    if not pdir:
+        return True
+    path = _free_repo_notice_path(pdir)
+    if os.path.isfile(path):
+        try:
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if isinstance(data, dict) and data.get("shown"):
+                return False
+        except Exception:
+            pass
+    try:
+        os.makedirs(pdir, exist_ok=True)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"shown": True, "shown_at": time.time()}, f, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+    return True
 
 
 def _star_prompt_path(pdir):
@@ -1904,6 +1949,7 @@ class AgyConnectTUI(App):
         self.update_info = None
         self.doctor_rep = None
         self.last_scan_results = []
+        self.last_scan_source = ""
         self.vpn_table_mode = "pool"  # "pool" | "scan"
         self.scan_busy = False
         self._launch_busy = False
@@ -1918,6 +1964,7 @@ class AgyConnectTUI(App):
                 pass
         self._startup_dismissed = bool(skip_startup)
         self._star_prompt_checked = False
+        self._free_repo_notified = False
         self._blink_state = False
         self._spin_idx = 0
         self._spinner_frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -2017,10 +2064,8 @@ class AgyConnectTUI(App):
                                     yield ProgressBar(total=100, show_eta=False, id="dash-vpn-progress-bar")
                                 with ItemGrid(id="dash-vpn-sources", min_column_width=17):
                                     yield Button("🌐 Test Free" if self.vpn_maintenance else "🌐 Free", id="btn-dash-vpn-free", classes="compact-btn")
-                                    yield Button("📋 Sub / Manual", id="btn-dash-vpn-paste", classes="compact-btn")
+                                    yield Button("📋 Paste / Sub", id="btn-dash-vpn-paste", classes="compact-btn")
                                     yield Button("📄 configs.txt", id="btn-dash-vpn-file", classes="compact-btn")
-                                    yield Button("📥 Import File", id="btn-dash-vpn-import", classes="compact-btn")
-                                    yield Button("📝 Open File", id="btn-dash-vpn-edit", classes="compact-btn")
 
                             with Vertical(id="dash-account-box"):
                                 with Horizontal(id="dash-account-head"):
@@ -2046,16 +2091,15 @@ class AgyConnectTUI(App):
                                 yield Button("⚙ Settings", id="btn-scan-settings", classes="compact-btn")
 
                         yield Static("Health: checking...", id="vpn-health-line")
+                        yield Static("", id="vpn-free-repo-note", classes="hidden")
                         yield Static("", id="vpn-configs-info", classes="modal-desc")
 
                         with ItemGrid(classes="action-bar", min_column_width=22):
                             yield Button("▶ Connect VPN", variant="success", id="btn-vpn-toggle")
-                            yield Button("⚡ Re-Test Top 5", variant="primary", id="btn-vpn-bench")
-                            yield Button("📄 Test configs.txt", variant="primary", id="btn-scan-file")
-                            yield Button("📥 Import File", id="btn-scan-import")
-                            yield Button("📝 Open configs.txt", id="btn-scan-edit")
-                            yield Button("📋 Paste / Sub", id="btn-scan-paste")
                             yield Button("🌐 Test Free List" if self.vpn_maintenance else "🌐 Free Top 5", id="btn-scan-free")
+                            yield Button("📋 Paste / Sub / Import", id="btn-scan-paste")
+                            yield Button("📄 Test configs.txt", variant="primary", id="btn-scan-file")
+                            yield Button("⚡ Re-Test Top 5", variant="primary", id="btn-vpn-bench")
                             yield Button("🗑 Clear", variant="error", id="btn-vpn-clear")
 
                         with Vertical(id="scan-progress-box", classes="hidden"):
@@ -3021,6 +3065,20 @@ class AgyConnectTUI(App):
                 "[#565f89]Health: not checked yet — press Refresh or Check IP.[/#565f89]"
             )
 
+        try:
+            free_note = self.query_one("#vpn-free-repo-note", Static)
+            if vst.get("config_source") == "free" and (servers or vpn_enabled):
+                free_note.update(
+                    f"🌐 Free configs powered by [bold #7dcfff]{FREE_CONFIG_REPO_URL}[/bold #7dcfff] — "
+                    "if you find them useful, please support & star their repo!"
+                )
+                free_note.remove_class("hidden")
+            else:
+                free_note.update("")
+                free_note.add_class("hidden")
+        except Exception:
+            pass
+
         tbtn = self.query_one("#btn-vpn-toggle", Button)
         if maint_now:
             tbtn.label = f"🛠 {agy_vpn.MAINTENANCE_LABEL}"
@@ -3318,14 +3376,6 @@ class AgyConnectTUI(App):
     def _on_dash_vpn_file(self) -> None:
         self._scan_configs_file_action()
 
-    @on(Button.Pressed, "#btn-dash-vpn-import")
-    def _on_dash_vpn_import(self) -> None:
-        self._import_configs_file_action()
-
-    @on(Button.Pressed, "#btn-dash-vpn-edit")
-    def _on_dash_vpn_edit(self) -> None:
-        self._open_configs_file_action()
-
     @on(Button.Pressed, "#btn-dash-acc-switch")
     def _on_dash_acc_switch(self) -> None:
         name = self._selected_account_name("#dash-acc-table")
@@ -3503,6 +3553,7 @@ class AgyConnectTUI(App):
                 preferred_port=self.preferred_port,
                 base_text=self.scanner_cfg["base"] or vst.get("base_text", ""),
                 anti_dpi=self.scanner_cfg["anti_dpi"],
+                config_source=vst.get("config_source", ""),
             )
             if ok:
                 try:
@@ -3624,14 +3675,6 @@ class AgyConnectTUI(App):
     def _on_scan_paste(self) -> None:
         self._open_paste_modal()
 
-    @on(Button.Pressed, "#btn-scan-import")
-    def _on_scan_import(self) -> None:
-        self._import_configs_file_action()
-
-    @on(Button.Pressed, "#btn-scan-edit")
-    def _on_scan_edit(self) -> None:
-        self._open_configs_file_action()
-
     def _open_paste_modal(self) -> None:
         if self.scan_busy:
             self.notify("Scan already running.", severity="warning")
@@ -3648,6 +3691,9 @@ class AgyConnectTUI(App):
             if act == "import_file":
                 self._import_configs_file_action()
                 return
+            if act == "open_file":
+                self._open_configs_file_action()
+                return
             self._scan_and_optionally_connect(
                 entered=res["text"],
                 connect_after=res["connect"],
@@ -3661,6 +3707,14 @@ class AgyConnectTUI(App):
         if self.scan_busy:
             self.notify("Scan already running.", severity="warning")
             return
+        if not self._free_repo_notified and _consume_free_repo_notice(self.pdir):
+            self._free_repo_notified = True
+            self.notify(
+                f"This project uses {FREE_CONFIG_REPO_URL} for free configs — if you'd like, go support their repo!",
+                title="Free Configs Source",
+                severity="information",
+                timeout=8.0,
+            )
         self._scan_and_optionally_connect(
             free_source=self.scanner_cfg["source"],
             free_limit=self.scanner_cfg["free_limit"],
@@ -3838,6 +3892,8 @@ class AgyConnectTUI(App):
                 healthy = [r for r in results if r.status in ("ok", "reachable")]
 
             self.last_scan_results = results
+            source_kind = "free" if free_source else "custom"
+            self.last_scan_source = source_kind
             active_cfg, _, _ = agy_panel._resolve_configs_file(self.pdir)
             agy_panel._save_healthy_configs(results, active_cfg, self.pdir)
 
@@ -3860,6 +3916,7 @@ class AgyConnectTUI(App):
                     preferred_port=self.preferred_port,
                     base_text=base_text,
                     anti_dpi=anti_dpi,
+                    config_source=source_kind,
                 )
                 if ok_act:
                     try:
@@ -3945,6 +4002,7 @@ class AgyConnectTUI(App):
             preferred_port=self.preferred_port,
             base_text=self.scanner_cfg.get("base", ""),
             anti_dpi=bool(self.scanner_cfg.get("anti_dpi")),
+            config_source=self.last_scan_source,
         )
         if ok:
             try:

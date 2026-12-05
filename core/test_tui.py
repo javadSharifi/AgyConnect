@@ -860,6 +860,45 @@ class TestAgyConnectTUI(unittest.TestCase):
 
         asyncio.run(_run())
 
+    def test_free_repo_toast_shown_once_and_vpn_note_toggles(self):
+        st_free = _fake_status(proxy_on=True, vpn_on=True)
+        st_free["vpn_state"]["config_source"] = "free"
+        st_custom = _fake_status(proxy_on=True, vpn_on=True)
+        st_custom["vpn_state"]["config_source"] = "custom"
+        doc = {"ok": True, "conflict": False, "saved_count": 1, "unique_emails": ["work@example.com"]}
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st_free), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}, "google_ms": 50}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+
+                    note = app.query_one("#vpn-free-repo-note")
+                    self.assertFalse(note.has_class("hidden"))
+                    self.assertIn("0xRadikal/Free-v2ray-Configs", str(note.render()))
+
+                    # Switching to custom/personal config hides the free repo note
+                    app._render_vpn_tab(st_custom)
+                    self.assertTrue(note.has_class("hidden"))
+
+                    # Clicking Free shows the repo toast only once (persisted in pdir)
+                    with mock.patch.object(app, "_scan_and_optionally_connect") as m_scan, \
+                         mock.patch.object(app, "notify") as m_notify:
+                        app._on_scan_free()
+                        app._on_scan_free()
+                        self.assertEqual(m_scan.call_count, 2)
+                        repo_toasts = [
+                            c for c in m_notify.call_args_list
+                            if "0xRadikal/Free-v2ray-Configs" in str(c.args[0])
+                        ]
+                        self.assertEqual(len(repo_toasts), 1)
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()
