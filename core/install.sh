@@ -218,6 +218,10 @@ fi
 
 PANEL_PY="$PYTHON_BIN"
 
+if [ -n "$ROOT_DIR" ] && [ -d "$ROOT_DIR" ]; then
+  printf '%s\n' "$ROOT_DIR" > "$PROXY_DIR/kit_dir.txt"
+fi
+
 if [ -f "$ROOT_DIR/configs.txt" ] && [ ! -f "$PROXY_DIR/configs.txt" ]; then
   cp "$ROOT_DIR/configs.txt" "$PROXY_DIR/configs.txt"
 fi

@@ -673,6 +673,193 @@ class TestAgyConnectTUI(unittest.TestCase):
             self.assertIn("launched", msg.lower())
             m_one.assert_called_once()
 
+    def test_tui_apply_update_exits_with_restart_sentinel_and_run_tui_reexecs(self):
+        st = _fake_status()
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed", return_value=None), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value={"ok": True, "conflict": False}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value={"update_available": True, "latest": "9.9.9"}), \
+                 mock.patch.object(agy_panel.agy_version, "apply_update", return_value={"ok": True, "method": "zip", "new_version": "9.9.9", "message": "Updated AgyConnect to v9.9.9 via zip."}) as m_apply:
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    await pilot.click("#update-pill")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    self.assertIsInstance(app.screen, agy_tui.ConfirmModal)
+                    await pilot.click("#btn-ok")
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(1.0)
+                    m_apply.assert_called_once()
+                    self.assertEqual(app.return_value, agy_tui._RESTART_SENTINEL)
+
+        asyncio.run(_run())
+
+        fake_app = mock.MagicMock()
+        fake_app.run.return_value = agy_tui._RESTART_SENTINEL
+        with mock.patch.object(agy_tui, "AgyConnectTUI", return_value=fake_app), \
+             mock.patch.object(agy_panel.agy_vpn, "load_vpn_state", return_value={"enabled": True}), \
+             mock.patch.object(agy_panel.agy_vpn, "disable_builtin_vpn") as m_dis_vpn, \
+             mock.patch.object(agy_panel, "disable_proxy_service") as m_dis_px, \
+             mock.patch.object(agy_panel, "_reexec_current_process") as m_reexec:
+            rc = agy_tui.run_tui(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+            self.assertEqual(rc, 0)
+            m_dis_vpn.assert_called_once_with(pdir=self.pdir, preferred_port=8899)
+            m_dis_px.assert_called_once_with(8899, pdir=self.pdir)
+            m_reexec.assert_called_once_with(extra_env={"AGY_RESTORE_VPN_ON_RESTART": "1"})
+
+    def test_startup_restores_builtin_vpn_when_restart_env_set(self):
+        st = _fake_status()
+
+        async def _run():
+            with mock.patch.dict(os.environ, {"AGY_RESTORE_VPN_ON_RESTART": "1"}, clear=False), \
+                 mock.patch.object(agy_panel.agy_vpn, "maintenance_mode", return_value=False), \
+                 mock.patch.object(agy_panel.agy_vpn, "disable_if_previous_boot", return_value=False), \
+                 mock.patch.object(agy_panel.agy_launcher, "run_diagnostics", return_value=[]), \
+                 mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", 8899)), \
+                 mock.patch.object(agy_panel.agy_launcher, "_list_antigravity_pids", return_value=[]), \
+                 mock.patch.object(agy_panel.agy_vpn, "load_vpn_state", return_value={"enabled": False, "active_index": 1, "servers": [{"name": "s1"}, {"name": "s2"}]}), \
+                 mock.patch.object(agy_panel.agy_vpn, "switch_vpn_server", return_value=(True, "ok", {})) as m_sw, \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}}), \
+                 mock.patch.object(agy_panel, "_auto_save_active_if_needed", return_value=None), \
+                 mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value={"ok": True, "conflict": False}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=False)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.6)
+                    m_sw.assert_called_once_with(1, pdir=self.pdir, preferred_port=8899)
+                    self.assertNotIn("AGY_RESTORE_VPN_ON_RESTART", os.environ)
+
+        asyncio.run(_run())
+
+    def test_star_prompt_timing_and_one_time_persistence(self):
+        t0 = 1_700_000_000.0
+        # First seen -> records timestamp, does not show yet
+        self.assertFalse(agy_tui._should_show_star_prompt(self.pdir, now=t0))
+        # After 1 day -> still False
+        self.assertFalse(agy_tui._should_show_star_prompt(self.pdir, now=t0 + 86400))
+        # After 2 days -> True
+        self.assertTrue(agy_tui._should_show_star_prompt(self.pdir, now=t0 + 2 * 86400))
+        # Once completed -> never shows again
+        agy_tui._mark_star_prompt_completed(self.pdir, action="starred")
+        self.assertFalse(agy_tui._should_show_star_prompt(self.pdir, now=t0 + 10 * 86400))
+
+    def test_star_prompt_modal_blocks_cancel_and_confirms_already_starred(self):
+        st = _fake_status()
+        # Seed star_prompt.json 3 days in the past
+        agy_tui._save_star_prompt_state(
+            self.pdir,
+            {"first_seen_at": 1_000_000.0, "completed": False},
+        )
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value={"ok": True, "conflict": False}), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await pilot.pause(0.2)
+                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
+
+                    # Clicking X, Cancel, or pressing Escape must NOT close the modal
+                    await pilot.click("#btn-star-x")
+                    await pilot.pause(0.05)
+                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
+                    reaction = str(app.screen.query_one("#star-reaction").render())
+                    self.assertIn("poor little dev", reaction)
+
+                    await pilot.click("#btn-star-cancel")
+                    await pilot.pause(0.05)
+                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
+
+                    await pilot.press("escape")
+                    await pilot.pause(0.05)
+                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
+
+                    # First click on "I Already Starred" asks "Are you suuure????" and stays open
+                    await pilot.click("#btn-star-already")
+                    await pilot.pause(0.05)
+                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
+                    reaction2 = str(app.screen.query_one("#star-reaction").render())
+                    self.assertIn("Are you suuure????", reaction2)
+
+                    # Second click confirms and closes, persisting completion forever
+                    await pilot.click("#btn-star-already")
+                    await pilot.pause(0.1)
+                    self.assertNotIsInstance(app.screen, agy_tui.StarSupportModal)
+                    self.assertFalse(agy_tui._should_show_star_prompt(self.pdir))
+
+        asyncio.run(_run())
+
+    def test_star_prompt_modal_give_star_opens_repo_and_persists(self):
+        st = _fake_status()
+        agy_tui._save_star_prompt_state(
+            self.pdir,
+            {"first_seen_at": 1_000_000.0, "completed": False},
+        )
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value={"ok": True, "conflict": False}), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None), \
+                 mock.patch.object(agy_tui.webbrowser, "open", return_value=True) as m_open:
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await pilot.pause(0.2)
+                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
+                    await pilot.click("#btn-star-go")
+                    await pilot.pause(0.1)
+                    m_open.assert_called_once()
+                    self.assertNotIsInstance(app.screen, agy_tui.StarSupportModal)
+                    saved = agy_tui._load_star_prompt_state(self.pdir)
+                    self.assertTrue(saved.get("completed"))
+                    self.assertEqual(saved.get("action"), "starred")
+
+        asyncio.run(_run())
+
+    def test_tiny_terminal_does_not_crash(self):
+        st = _fake_status()
+        doc = {"ok": True, "conflict": False, "saved_count": 1, "unique_emails": ["work@example.com"]}
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value=doc), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(10, 10)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    self.assertTrue(app.screen.has_class("too-small"))
+
+                    await pilot.resize_terminal(4, 4)
+                    await pilot.pause(0.1)
+                    self.assertTrue(app.screen.has_class("too-small"))
+
+                    await pilot.resize_terminal(100, 35)
+                    await pilot.pause(0.1)
+                    self.assertFalse(app.screen.has_class("too-small"))
+
+                    # Also verify an open modal survives shrinking to tiny sizes
+                    app.push_screen(agy_tui.ConfirmModal("Test", "Body"))
+                    await pilot.pause(0.1)
+                    self.assertIsInstance(app.screen, agy_tui.ConfirmModal)
+                    await pilot.resize_terminal(8, 8)
+                    await pilot.pause(0.1)
+                    self.assertTrue(app.screen.has_class("too-small"))
+                    await pilot.resize_terminal(100, 35)
+                    await pilot.pause(0.1)
+                    self.assertFalse(app.screen.has_class("too-small"))
+
+        asyncio.run(_run())
+
 
 if __name__ == "__main__":
     unittest.main()

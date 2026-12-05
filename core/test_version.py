@@ -116,8 +116,27 @@ class TestAgyVersion(unittest.TestCase):
                 fh.write(kit_dir + "\n")
 
             fake_script = os.path.join(pdir, "agy_version.py")
-            with mock.patch.object(agy_version, "__file__", fake_script):
+            with mock.patch.dict(os.environ, {"AGY_KIT_DIR": ""}, clear=False), \
+                 mock.patch.object(agy_version, "__file__", fake_script):
                 self.assertEqual(agy_version._default_kit_dir(), kit_dir)
+
+    def test_default_kit_dir_does_not_return_parent_config_dir_when_running_from_pdir(self):
+        with tempfile.TemporaryDirectory() as td:
+            pdir = os.path.join(td, "agy-proxy")
+            os.makedirs(pdir, exist_ok=True)
+            with open(os.path.join(pdir, "agy_proxy.py"), "w", encoding="utf-8") as fh:
+                fh.write("# marker\n")
+            fake_script = os.path.join(pdir, "agy_version.py")
+            with mock.patch.dict(os.environ, {"AGY_KIT_DIR": ""}, clear=False), \
+                 mock.patch.object(agy_version, "__file__", fake_script):
+                self.assertEqual(agy_version._default_kit_dir(pdir=pdir), pdir)
+
+    def test_resolve_update_proxy_uses_active_vpn_when_env_empty(self):
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": ""}, clear=False), \
+             mock.patch.object(agy_panel.agy_vpn, "get_active_proxy_url", return_value="http://127.0.0.1:10818"):
+            self.assertEqual(agy_panel._resolve_update_proxy("/tmp/pdir"), "http://127.0.0.1:10818")
+        with mock.patch.dict(os.environ, {"AGY_UPSTREAM_PROXY": "http://127.0.0.1:7890"}, clear=False):
+            self.assertEqual(agy_panel._resolve_update_proxy("/tmp/pdir"), "http://127.0.0.1:7890")
 
     def test_apply_update_zip_normalizes_windows_script_crlf(self):
         import io

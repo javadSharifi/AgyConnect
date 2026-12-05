@@ -2481,9 +2481,37 @@ def _open_community_link(url, label):
     return _cyan(f"{label}: {url}")
 
 
+def _resolve_update_proxy(pdir=None):
+    """Return upstream proxy from env or active Built-in VPN for GitHub update checks."""
+    up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip()
+    if up:
+        return up
+    try:
+        vpn_up = agy_vpn.get_active_proxy_url(pdir)
+        if vpn_up:
+            return vpn_up
+    except Exception:
+        pass
+    return None
+
+
+def _reexec_current_process(extra_env=None):
+    """Replace the current process with a fresh launch of the updated script."""
+    script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else os.path.abspath(__file__)
+    args = [sys.executable, script] + list(sys.argv[1:])
+    env = dict(os.environ)
+    env.pop("AGY_NO_REEXEC", None)
+    if extra_env:
+        env.update(extra_env)
+    if sys.platform == "win32":
+        rc = subprocess.call(args, env=env)
+        sys.exit(rc)
+    os.execve(sys.executable, args, env)
+
+
 def _interactive_auto_update(pdir):
     """Check GitHub for updates and automatically download/apply them if confirmed."""
-    up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+    up = _resolve_update_proxy(pdir)
     info = _run_with_spinner(
         "Checking GitHub for the latest AgyConnect release...",
         lambda: agy_version.check_for_updates(pdir=pdir, proxy_url=up, timeout=5.0, force=True),
@@ -2516,11 +2544,23 @@ def _interactive_auto_update(pdir):
         return _red(res.get("message") or "Update failed.")
 
     print("  " + _green(res.get("message") or "Update complete!"))
-    _prompt(_dim("  Press Enter to reload Control Center with the new version..."))
-    if sys.platform == "win32":
-        rc = subprocess.call([sys.executable] + sys.argv)
-        sys.exit(rc)
-    os.execv(sys.executable, [sys.executable] + sys.argv)
+    print("  " + _cyan("Restarting AgyConnect with the updated version..."))
+    vpn_was_enabled = False
+    try:
+        st_v = agy_vpn.load_vpn_state(pdir)
+        vpn_was_enabled = bool(st_v.get("enabled"))
+        if vpn_was_enabled:
+            agy_vpn.disable_builtin_vpn(pdir=pdir)
+    except Exception:
+        pass
+    try:
+        disable_proxy_service(agy_launcher.DEFAULT_PORT, pdir=pdir)
+    except Exception:
+        pass
+    time.sleep(0.5)
+    _reexec_current_process(
+        extra_env={"AGY_RESTORE_VPN_ON_RESTART": "1"} if vpn_was_enabled else None
+    )
     return _green(res.get("message") or "Update complete!")
 
 
@@ -2591,6 +2631,16 @@ def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, c
         tui_rc = _launch_tui_if_available(preferred_port, pdir)
         if tui_rc is not None:
             return tui_rc
+    if (os.environ.pop("AGY_RESTORE_VPN_ON_RESTART", "") or "").strip() == "1":
+        try:
+            enable_proxy_service(preferred_port, pdir=pdir, launch_app=False)
+            vst = agy_vpn.load_vpn_state(pdir)
+            if vst.get("servers") and not agy_vpn.maintenance_mode():
+                agy_vpn.switch_vpn_server(
+                    int(vst.get("active_index") or 0), pdir=pdir, preferred_port=preferred_port
+                )
+        except Exception:
+            pass
     update_box = [None]
     cleaned_up = [False]
 
@@ -2624,7 +2674,7 @@ def run_interactive_panel(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, c
     try:
         def _bg_update_check():
             try:
-                up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+                up = _resolve_update_proxy(pdir)
                 update_box[0] = agy_version.check_for_updates(pdir=pdir, proxy_url=up, timeout=2.0)
             except Exception:
                 update_box[0] = None

@@ -151,6 +151,34 @@ class TestAccountSwitcherCore(unittest.TestCase):
         # Rolled back to 'two'
         self.assertEqual(kr.read(), t2)
 
+    def test_switch_heals_stale_profile_fingerprint_and_verifies_written_token(self):
+        t1 = _make_keyring_blob("one@example.com", "ref-1")
+        t2 = _make_keyring_blob("two@example.com", "ref-2")
+        kr = FakeKeyring(t1)
+        p1 = agy_accounts.save_current_account("one", pdir=self.pdir, keyring=kr)
+        kr.write(t2)
+        agy_accounts.save_current_account("two", pdir=self.pdir, keyring=kr)
+
+        # Simulate a profile saved with a stale/mismatched fingerprint metadata field
+        p1_path = agy_accounts._profile_path("one", agy_accounts.accounts_dir(self.pdir))
+        p1["fingerprint"] = "0" * 64
+        with open(p1_path, "w", encoding="utf-8") as f:
+            json.dump(p1, f)
+
+        res = agy_accounts.switch_account("one", restart=False, pdir=self.pdir, keyring=kr)
+        expected_fp = agy_accounts.token_fingerprint(t1)
+        self.assertEqual(kr.read(), t1)
+        self.assertEqual(res["profile"]["fingerprint"], expected_fp)
+        reloaded = agy_accounts._load_profile(p1_path)
+        self.assertEqual(reloaded["fingerprint"], expected_fp)
+
+        # Still fails and rolls back if keyring write silently leaves the wrong token
+        with mock.patch.object(kr, "write", side_effect=lambda _secret: None):
+            with self.assertRaises(agy_accounts.AccountSwitcherError) as ctx:
+                agy_accounts.switch_account("two", restart=False, pdir=self.pdir, keyring=kr)
+        self.assertIn("fingerprint mismatch", str(ctx.exception))
+        self.assertEqual(kr.read(), t1)
+
     def test_cancel_safe_add_account_flow(self):
         t1 = _make_keyring_blob("first@example.com", "ref-first")
         kr = FakeKeyring(t1)

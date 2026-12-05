@@ -10,6 +10,7 @@ Provides a clean, non-confusing, animated dashboard with:
 - Tactile hover-highlighted buttons, mouse & keyboard support, and toast notifications
 """
 import atexit
+import json
 import os
 import signal
 import subprocess
@@ -808,6 +809,37 @@ ModalScreen {
     background: rgba(8, 10, 18, 0.78);
 }
 
+ModalScreen.too-small .modal-box {
+    display: none;
+}
+
+/* Too-small terminal guard (prevents zero/negative wrap widths) */
+#too-small-banner {
+    display: none;
+    width: 100%;
+    height: 1fr;
+    padding: 0;
+    border: none;
+    content-align: center middle;
+    text-align: center;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    color: #e0af68;
+    background: #0f111a;
+}
+
+Screen.too-small #too-small-banner {
+    display: block;
+}
+
+Screen.too-small #top-bar,
+Screen.too-small #startup-gate,
+Screen.too-small #app-shell,
+Screen.too-small #scroll-hint-bar,
+Screen.too-small Footer {
+    display: none;
+}
+
 .modal-box {
     width: 74;
     max-width: 94%;
@@ -862,6 +894,54 @@ ModalScreen {
     min-width: 0;
     margin-left: 0;
     padding: 0 1;
+}
+
+#star-modal-box {
+    border: round #e0af68;
+}
+
+#star-header-row {
+    layout: horizontal;
+    width: 100%;
+    height: auto;
+    align: left middle;
+    margin-bottom: 1;
+}
+
+#star-header-row .modal-title {
+    width: 1fr;
+    margin-bottom: 0;
+    color: #e0af68;
+}
+
+#btn-star-x {
+    width: 5;
+    min-width: 5;
+    height: 1;
+    padding: 0;
+    border: none;
+    background: #2b2338;
+    color: #f7768e;
+    text-style: bold;
+}
+
+#btn-star-x:hover {
+    background: #f7768e;
+    color: #151722;
+}
+
+#star-reaction {
+    width: 100%;
+    padding: 0 1;
+    margin-bottom: 1;
+    background: #232036;
+    border: round #e0af68;
+    color: #ff9e64;
+    text-style: bold;
+}
+
+#star-reaction.hidden {
+    display: none;
 }
 
 .field-row {
@@ -1012,13 +1092,18 @@ class BaseModal(ModalScreen):
         self.call_after_refresh(self._update_modal_scroll_hint)
 
     def _fit_modal_body(self) -> None:
+        try:
+            screen_w = self.app.size.width or 80
+            screen_h = self.app.size.height or 24
+        except Exception:
+            screen_w, screen_h = 80, 24
+        if screen_w < 36 or screen_h < 10:
+            self.add_class("too-small")
+            return
+        self.remove_class("too-small")
         vs = self._get_modal_scroller()
         if vs is None:
             return
-        try:
-            screen_h = self.app.size.height or 24
-        except Exception:
-            screen_h = 24
         vs.styles.max_height = max(5, screen_h - 14)
 
     def _on_scroll_changed(self, _widget=None) -> None:
@@ -1643,6 +1728,150 @@ class AddAccountModal(BaseModal):
             self.app.call_from_thread(self._set_step1_ready, f"Save failed: {exc}", True)
 
 
+STAR_PROMPT_DELAY_SECONDS = 2 * 24 * 60 * 60
+
+
+def _star_prompt_path(pdir):
+    return os.path.join(pdir, "star_prompt.json")
+
+
+def _load_star_prompt_state(pdir):
+    if not pdir:
+        return {}
+    path = _star_prompt_path(pdir)
+    if not os.path.isfile(path):
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_star_prompt_state(pdir, state):
+    if not pdir:
+        return
+    try:
+        os.makedirs(pdir, exist_ok=True)
+        path = _star_prompt_path(pdir)
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        pass
+
+
+def _should_show_star_prompt(pdir, now=None):
+    """Return True once after 2 days from first_seen_at; persists across updates."""
+    if not pdir:
+        return False
+    now_ts = time.time() if now is None else float(now)
+    state = _load_star_prompt_state(pdir)
+    if state.get("completed"):
+        return False
+    first_seen = state.get("first_seen_at")
+    if not isinstance(first_seen, (int, float)):
+        state["first_seen_at"] = now_ts
+        state["completed"] = False
+        _save_star_prompt_state(pdir, state)
+        return False
+    return (now_ts - float(first_seen)) >= STAR_PROMPT_DELAY_SECONDS
+
+
+def _mark_star_prompt_completed(pdir, action="starred"):
+    state = _load_star_prompt_state(pdir)
+    if "first_seen_at" not in state:
+        state["first_seen_at"] = time.time()
+    state["completed"] = True
+    state["action"] = action
+    state["completed_at"] = time.time()
+    _save_star_prompt_state(pdir, state)
+
+
+class StarSupportModal(BaseModal):
+    """Playful one-time modal after 2 days asking for a free GitHub Star."""
+
+    _ESCAPE_MESSAGES = (
+        "🥺 Come on, go give a star — I'm just a poor little dev! (It's 100% free :) )",
+        "😭 Trying to escape again?! Just one tiny ⭐ Star on GitHub, pleaseee!",
+        "😂 Nice try! The X & Cancel buttons are on strike until you pick ⭐ Give a Star or 'I Already Starred'!",
+        "🙈 Nope, still not closing! One ⭐ Star = +100 karma & faster updates.",
+    )
+
+    def __init__(self, pdir):
+        super().__init__()
+        self._pdir = pdir
+        self._escape_attempts = 0
+        self._already_confirming = False
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal-box", id="star-modal-box"):
+            with Horizontal(id="star-header-row"):
+                yield Label("⭐ Enjoying AgyConnect? Support Us for Free!", classes="modal-title")
+                yield Button("✕", id="btn-star-x")
+            with VerticalScroll(classes="modal-body-scroll"):
+                yield Static(
+                    "You've been using AgyConnect for 2+ days now! 🚀\n\n"
+                    "AgyConnect is 100% free & open-source — no ads, no paywalls.\n"
+                    "If it's been helpful, come support the project for free by giving\n"
+                    "it a ⭐ Star on GitHub! It keeps the project alive & motivates updates.",
+                    classes="modal-desc",
+                )
+                yield Static("", id="star-reaction", classes="hidden")
+            yield Static("", classes="modal-scroll-hint hidden")
+            with ItemGrid(classes="modal-buttons", min_column_width=18):
+                yield Button("Cancel", id="btn-star-cancel")
+                yield Button("I Already Starred ⭐", variant="primary", id="btn-star-already")
+                yield Button("⭐ Give a Star on GitHub", variant="success", id="btn-star-go")
+
+    def _show_reaction(self, text: str) -> None:
+        box = self.query_one("#star-reaction", Static)
+        box.update(text)
+        box.remove_class("hidden")
+        self.call_after_refresh(self._update_modal_scroll_hint)
+
+    @on(Button.Pressed, "#btn-star-x")
+    @on(Button.Pressed, "#btn-star-cancel")
+    def action_cancel(self) -> None:
+        msg = self._ESCAPE_MESSAGES[min(self._escape_attempts, len(self._ESCAPE_MESSAGES) - 1)]
+        self._escape_attempts += 1
+        self._show_reaction(msg)
+
+    @on(Button.Pressed, "#btn-star-already")
+    def _on_already_starred(self) -> None:
+        if not self._already_confirming:
+            self._already_confirming = True
+            self._show_reaction(
+                "🧐 Are you suuure???? Be honest — did you really hit that ⭐ Star button?"
+            )
+            btn = self.query_one("#btn-star-already", Button)
+            btn.label = "Yes, I really starred! 😇"
+            btn.variant = "warning"
+            return
+        _mark_star_prompt_completed(self._pdir, action="already_starred")
+        try:
+            self.app.notify("Alright, I trust you... mostly 😉❤️", timeout=4.5)
+        except Exception:
+            pass
+        self.dismiss("already_starred")
+
+    @on(Button.Pressed, "#btn-star-go")
+    def _on_give_star(self) -> None:
+        url = agy_panel._github_repo_url()
+        try:
+            webbrowser.open(url)
+        except Exception:
+            pass
+        _mark_star_prompt_completed(self._pdir, action="starred")
+        try:
+            self.app.notify("Thank you so much for the ⭐ Star! You're awesome ❤️", timeout=5.0)
+        except Exception:
+            pass
+        self.dismiss("starred")
+
+
 class AgyConnectTUI(App):
     """AgyConnect Modern Terminal Control Center."""
 
@@ -1688,6 +1917,7 @@ class AgyConnectTUI(App):
             except Exception:
                 pass
         self._startup_dismissed = bool(skip_startup)
+        self._star_prompt_checked = False
         self._blink_state = False
         self._spin_idx = 0
         self._spinner_frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
@@ -1714,6 +1944,7 @@ class AgyConnectTUI(App):
         ]
 
     def compose(self) -> ComposeResult:
+        yield Static("Terminal too small — resize to >= 36x10", id="too-small-banner")
         with Container(id="top-bar"):
             yield Label(f"◆ AgyConnect  [dim]v{agy_version.VERSION}[/dim]", id="brand-title")
             with Horizontal(id="top-actions"):
@@ -1884,7 +2115,7 @@ class AgyConnectTUI(App):
         self.query_one("#btn-dash-acc-add", Button).tooltip = "Add Account"
         self.query_one("#btn-dash-acc-switch", Button).tooltip = "Switch Selected Account"
 
-        self._apply_responsive_layout(self.size.width)
+        self._apply_responsive_layout(self.size.width, self.size.height)
         self._render_startup_steps()
         self.set_interval(0.15, self._tick_animations)
         self.set_interval(0.65, self._tick_update_blink)
@@ -1893,13 +2124,30 @@ class AgyConnectTUI(App):
         if not self.skip_startup:
             self.set_timer(STARTUP_HARD_TIMEOUT_SEC, self._startup_hard_timeout)
             self._run_startup_worker()
+        else:
+            self._maybe_show_star_prompt()
         self.call_after_refresh(self._update_scroll_hint)
 
     def on_resize(self, event) -> None:
-        self._apply_responsive_layout(event.size.width)
+        self._apply_responsive_layout(event.size.width, event.size.height)
         self.call_after_refresh(self._update_scroll_hint)
 
-    def _apply_responsive_layout(self, width: int) -> None:
+    def _apply_responsive_layout(self, width: int, height=None) -> None:
+        h = self.size.height if height is None else height
+        too_small = width < 36 or (h is not None and h < 10)
+        try:
+            if too_small:
+                self.screen.add_class("too-small")
+                try:
+                    self.query_one("#too-small-banner", Static).update(
+                        f"Terminal too small ({width}x{h})\nResize to >= 36x10"
+                    )
+                except Exception:
+                    pass
+                return
+            self.screen.remove_class("too-small")
+        except Exception:
+            pass
         compact = width < 96
         narrow_top = width < 108
         for cid in (
@@ -2128,6 +2376,14 @@ class AgyConnectTUI(App):
         self.query_one("#startup-gate").add_class("hidden")
         self.query_one("#app-shell").remove_class("hidden")
         self._refresh_all_views()
+        self._maybe_show_star_prompt()
+
+    def _maybe_show_star_prompt(self) -> None:
+        if self._star_prompt_checked:
+            return
+        self._star_prompt_checked = True
+        if _should_show_star_prompt(self.pdir):
+            self.call_after_refresh(lambda: self.push_screen(StarSupportModal(self.pdir)))
 
     def _startup_hard_timeout(self) -> None:
         """Never let a slow/third-party VPN check block the dashboard forever."""
@@ -2211,7 +2467,23 @@ class AgyConnectTUI(App):
                     msg_att = str(exc)
                 self.call_from_thread(self._set_step, 2, "ok" if ok_att else "warn", msg_att)
 
-                # Step 3: IP check + saved VPN quick ping
+                # Step 3: Restore Built-in VPN (if restarting after update) + IP check
+                restore_vpn = (os.environ.pop("AGY_RESTORE_VPN_ON_RESTART", "") or "").strip() == "1"
+                if restore_vpn and not agy_vpn.maintenance_mode():
+                    try:
+                        vst_restore = agy_vpn.load_vpn_state(self.pdir)
+                        if vst_restore.get("servers"):
+                            self.call_from_thread(
+                                self._set_step, 3, "run", "Reconnecting Built-in VPN"
+                            )
+                            agy_vpn.switch_vpn_server(
+                                int(vst_restore.get("active_index") or 0),
+                                pdir=self.pdir,
+                                preferred_port=self.preferred_port,
+                            )
+                    except Exception:
+                        pass
+
                 self.call_from_thread(self._set_step, 3, "run", "Checking outbound IP & Antigravity endpoints")
                 ip_rep = None
                 ip_lbl = "Outbound IP check skipped"
@@ -2368,7 +2640,7 @@ class AgyConnectTUI(App):
             up = self.update_info
             if check_update:
                 try:
-                    proxy_up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+                    proxy_up = agy_panel._resolve_update_proxy(self.pdir)
                     up = agy_version.check_for_updates(pdir=self.pdir, proxy_url=proxy_up, timeout=2.5)
                 except Exception:
                     up = None
@@ -3819,7 +4091,7 @@ class AgyConnectTUI(App):
 
     @work(thread=True)
     def _check_and_prompt_update(self) -> None:
-        up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+        up = agy_panel._resolve_update_proxy(self.pdir)
         self.call_from_thread(self.notify, "Checking GitHub for updates...", timeout=2.0)
         try:
             info = agy_version.check_for_updates(pdir=self.pdir, proxy_url=up, timeout=5.0, force=True)
@@ -3854,26 +4126,29 @@ class AgyConnectTUI(App):
             _after_confirm,
         )
 
+    def _schedule_restart_after_update(self, note: str) -> None:
+        self.notify(note, severity="information", timeout=4.0)
+        self.set_timer(0.8, lambda: self.exit(_RESTART_SENTINEL))
+
     @work(thread=True)
     def _apply_update_worker(self, tag: str) -> None:
-        up = (os.environ.get("AGY_UPSTREAM_PROXY") or "").strip() or None
+        up = agy_panel._resolve_update_proxy(self.pdir)
         self.call_from_thread(self.notify, "Downloading & applying AgyConnect update...", timeout=4.0)
         try:
             res = agy_version.apply_update(pdir=self.pdir, proxy_url=up, tag=tag)
             if res.get("ok"):
+                msg = res.get("message") or "Update complete!"
                 self.call_from_thread(
-                    self.notify,
-                    res.get("message") or "Update complete! Restart AgyConnect to use new version.",
-                    severity="information",
-                    timeout=6.0,
+                    self._schedule_restart_after_update,
+                    f"{msg} Restarting AgyConnect...",
                 )
-            else:
-                self.call_from_thread(
-                    self.notify,
-                    res.get("message") or "Update failed.",
-                    severity="error",
-                    timeout=5.0,
-                )
+                return
+            self.call_from_thread(
+                self.notify,
+                res.get("message") or "Update failed.",
+                severity="error",
+                timeout=5.0,
+            )
         except Exception as exc:
             self.call_from_thread(self.notify, f"Update failed: {exc}", severity="error")
         self.call_from_thread(self._refresh_status_worker, True)
@@ -3895,6 +4170,9 @@ class AgyConnectTUI(App):
         except Exception:
             pass
         self.notify(f"GitHub Repo: {url}", timeout=4.0)
+
+
+_RESTART_SENTINEL = "__AGY_RESTART__"
 
 
 def run_tui(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, skip_startup=False):
@@ -3929,10 +4207,16 @@ def run_tui(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, skip_startup=Fa
                     pass
 
     atexit.register(_disconnect_vpn_on_exit)
+    result = None
+    vpn_was_enabled = False
     try:
         app = AgyConnectTUI(preferred_port=preferred_port, pdir=pdir, skip_startup=skip_startup)
-        app.run()
-        return 0
+        result = app.run()
+        if result == _RESTART_SENTINEL:
+            try:
+                vpn_was_enabled = bool(agy_vpn.load_vpn_state(pdir).get("enabled"))
+            except Exception:
+                vpn_was_enabled = False
     finally:
         _disconnect_vpn_on_exit()
         try:
@@ -3944,3 +4228,12 @@ def run_tui(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, skip_startup=Fa
                 signal.signal(sig, prev_h)
             except (ValueError, OSError):
                 pass
+    if result == _RESTART_SENTINEL:
+        try:
+            agy_panel.disable_proxy_service(preferred_port, pdir=pdir)
+        except Exception:
+            pass
+        agy_panel._reexec_current_process(
+            extra_env={"AGY_RESTORE_VPN_ON_RESTART": "1"} if vpn_was_enabled else None
+        )
+    return 0

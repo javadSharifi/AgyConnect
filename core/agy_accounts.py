@@ -647,6 +647,23 @@ def _primary_db_token(dbs):
     return ""
 
 
+def _primary_token_from_state(state, include_keyring=True, require_usable=False):
+    """Return the primary token string from a live/profile state dict."""
+    if not isinstance(state, dict):
+        return ""
+    candidates = []
+    if include_keyring:
+        candidates.append(state.get("keyring"))
+    files = state.get("files") or {}
+    for cat in ("standaloneToken", "cliToken", "oauthCreds"):
+        candidates.append(files.get(cat))
+    for cand in candidates:
+        if isinstance(cand, str) and cand.strip():
+            if not require_usable or _has_usable_token(cand):
+                return cand
+    return _primary_db_token(state.get("dbs"))
+
+
 def _extract_email_from_dbs(dbs):
     if not isinstance(dbs, dict):
         return ""
@@ -695,13 +712,7 @@ def capture_live_state(keyring=None):
         if vals:
             dbs[p] = vals
 
-    primary_raw = (
-        kr_val
-        or files.get("standaloneToken")
-        or files.get("cliToken")
-        or files.get("oauthCreds")
-        or _primary_db_token(dbs)
-    )
+    primary_raw = _primary_token_from_state({"keyring": kr_val, "files": files, "dbs": dbs})
     email = extract_email(primary_raw)
     if not email:
         for val in files.values():
@@ -1168,11 +1179,19 @@ def switch_account(name, restart=True, attach_proxy=True, pdir=None, acc_dir=Non
                     "Could not close Antigravity cleanly. Please quit Antigravity and retry."
                 )
 
+        expected_raw = _primary_token_from_state(
+            target,
+            include_keyring=kr.available(),
+            require_usable=True,
+        )
+        expected_fp = token_fingerprint(expected_raw) if expected_raw else (target.get("fingerprint") or "")
+        expected_email = normalize_email(target.get("email")) or extract_email(expected_raw)
+
         try:
             apply_live_state(target, keyring=kr, clear_missing=True)
             ok, reason = verify_live_state(
-                normalize_email(target.get("email")),
-                target.get("fingerprint", ""),
+                expected_email,
+                expected_fp,
                 keyring=kr,
             )
             if not ok:
@@ -1187,6 +1206,10 @@ def switch_account(name, restart=True, attach_proxy=True, pdir=None, acc_dir=Non
                 ) from exc
             raise AccountSwitcherError(f"Switch failed ({exc}); previous account restored.") from exc
 
+        if expected_fp and target.get("fingerprint") != expected_fp:
+            target["fingerprint"] = expected_fp
+        if expected_email and not normalize_email(target.get("email")):
+            target["email"] = expected_email
         target["last_switched_at"] = _utc_now_iso()
         _save_profile_file(target, adir)
         _clear_pending_add_snapshot(adir)

@@ -14,7 +14,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-VERSION = "1.2.1"
+VERSION = "1.2.2"
 
 # Set this to "owner/repo" once published on GitHub (or set AGY_GITHUB_REPO,
 # or clone via git so `origin` remote is detected automatically).
@@ -44,7 +44,7 @@ def is_newer(latest, current=VERSION):
     return a_pad > b_pad
 
 
-def _default_kit_dir():
+def _default_kit_dir(pdir=None):
     env_dir = (os.environ.get("AGY_KIT_DIR") or "").strip()
     if env_dir and os.path.isdir(env_dir):
         return env_dir
@@ -52,19 +52,25 @@ def _default_kit_dir():
     parent = os.path.dirname(here)
     if os.path.isfile(os.path.join(parent, "core", "agy_proxy.py")):
         return parent
-    kit_file = os.path.join(here, "kit_dir.txt")
-    if os.path.isfile(kit_file):
-        try:
-            with open(kit_file, "r", encoding="utf-8") as fh:
-                saved = fh.read().strip()
-            if saved and os.path.isdir(saved):
-                return saved
-        except OSError:
-            pass
+    seen = []
+    for base in (pdir, here):
+        if base and base not in seen:
+            seen.append(base)
+            kit_file = os.path.join(base, "kit_dir.txt")
+            if os.path.isfile(kit_file):
+                try:
+                    with open(kit_file, "r", encoding="utf-8") as fh:
+                        saved = fh.read().strip()
+                    if saved and os.path.isdir(saved):
+                        return saved
+                except OSError:
+                    pass
+    if os.path.isfile(os.path.join(here, "agy_proxy.py")):
+        return here
     return parent if os.path.isdir(parent) else here
 
 
-def detect_github_repo(kit_dir=None):
+def detect_github_repo(kit_dir=None, pdir=None):
     """Resolve GitHub 'owner/repo' from env, default constant, or git remote."""
     env_repo = (os.environ.get("AGY_GITHUB_REPO") or "").strip()
     if env_repo:
@@ -72,7 +78,7 @@ def detect_github_repo(kit_dir=None):
     if DEFAULT_GITHUB_REPO:
         return DEFAULT_GITHUB_REPO.strip("/")
 
-    target = kit_dir or _default_kit_dir()
+    target = kit_dir or _default_kit_dir(pdir=pdir)
     if not os.path.isdir(os.path.join(target, ".git")):
         return ""
     try:
@@ -147,7 +153,7 @@ def _fetch_latest_from_github(repo, timeout=2.5, proxy_url=None):
 
 def check_for_updates(pdir=None, repo=None, proxy_url=None, timeout=2.5, force=False, kit_dir=None):
     """Check GitHub for a newer AgyConnect version, using a 6h cache unless force=True."""
-    resolved_repo = (repo or detect_github_repo(kit_dir=kit_dir)).strip("/")
+    resolved_repo = (repo or detect_github_repo(kit_dir=kit_dir, pdir=pdir)).strip("/")
     base = {
         "status": "unconfigured",
         "current": VERSION,
@@ -280,10 +286,10 @@ def _sync_core_to_pdir(kit_core_dir, pdir):
             )
 
 
-def apply_update(pdir=None, repo=None, proxy_url=None, kit_dir=None, tag="", timeout=25.0):
+def apply_update(pdir=None, repo=None, proxy_url=None, kit_dir=None, tag="", timeout=60.0):
     """Download and apply the latest AgyConnect update via git pull or GitHub ZIP archive."""
-    target = kit_dir or _default_kit_dir()
-    resolved_repo = (repo or detect_github_repo(kit_dir=target)).strip("/")
+    target = kit_dir or _default_kit_dir(pdir=pdir)
+    resolved_repo = (repo or detect_github_repo(kit_dir=target, pdir=pdir)).strip("/")
     if not resolved_repo:
         return {
             "ok": False,
