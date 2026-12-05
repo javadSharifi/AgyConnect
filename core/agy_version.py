@@ -112,22 +112,45 @@ def build_update_command(kit_dir=None, release_url=""):
     return "Download the latest AgyConnect release from GitHub and re-run the starter script."
 
 
+def _http_get_bytes(url, headers, timeout, proxy_url=None, max_bytes=None):
+    try:
+        import agy_checker
+        st, _, _, body, _ = agy_checker.proxy_http_request(
+            proxy_url,
+            "GET",
+            url,
+            headers=headers,
+            timeout=timeout,
+            max_redirects=8,
+            max_bytes=max_bytes,
+        )
+        if st >= 400:
+            raise urllib.error.HTTPError(url, st, f"HTTP {st}", {}, None)
+        return body
+    except ImportError:
+        req = urllib.request.Request(url, headers=headers)
+        if proxy_url:
+            opener = urllib.request.build_opener(
+                urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+            )
+            with opener.open(req, timeout=timeout) as resp:
+                return resp.read()
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+
+
 def _fetch_json(url, timeout=2.5, proxy_url=None):
-    req = urllib.request.Request(
+    body = _http_get_bytes(
         url,
         headers={
             "User-Agent": f"AgyConnect/{VERSION}",
             "Accept": "application/vnd.github+json",
         },
+        timeout=timeout,
+        proxy_url=proxy_url,
+        max_bytes=2 * 1024 * 1024,
     )
-    if proxy_url:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-        )
-        with opener.open(req, timeout=timeout) as resp:
-            return json.loads(resp.read().decode("utf-8", errors="replace"))
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return json.loads(resp.read().decode("utf-8", errors="replace"))
+    return json.loads(body.decode("utf-8", errors="replace"))
 
 
 def _fetch_latest_from_github(repo, timeout=2.5, proxy_url=None):
@@ -217,18 +240,22 @@ _PRESERVE_ON_UPDATE = {"configs.txt", "healthy_configs.txt"}
 
 
 def _download_bytes(url, timeout=25.0, proxy_url=None):
-    req = urllib.request.Request(
+    return _http_get_bytes(
         url,
         headers={"User-Agent": f"AgyConnect/{VERSION}"},
+        timeout=timeout,
+        proxy_url=proxy_url,
+        max_bytes=None,
     )
-    if proxy_url:
-        opener = urllib.request.build_opener(
-            urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
-        )
-        with opener.open(req, timeout=timeout) as resp:
-            return resp.read()
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+
+
+def _safe_extract_zip(zf, extract_dir):
+    dest_abs = os.path.abspath(extract_dir)
+    for member in zf.infolist():
+        target = os.path.abspath(os.path.join(dest_abs, member.filename))
+        if not (target == dest_abs or target.startswith(dest_abs + os.sep)):
+            raise ValueError(f"Unsafe path in update archive: {member.filename!r}")
+    zf.extractall(dest_abs)
 
 
 def _read_version_from_file(version_py_path):
@@ -348,7 +375,7 @@ def apply_update(pdir=None, repo=None, proxy_url=None, kit_dir=None, tag="", tim
                 fh.write(zip_bytes)
             extract_dir = os.path.join(td, "ext")
             with zipfile.ZipFile(zip_path, "r") as zf:
-                zf.extractall(extract_dir)
+                _safe_extract_zip(zf, extract_dir)
             entries = [os.path.join(extract_dir, e) for e in os.listdir(extract_dir)]
             roots = [e for e in entries if os.path.isdir(e)]
             src_root = roots[0] if len(roots) == 1 else extract_dir

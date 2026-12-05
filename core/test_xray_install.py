@@ -37,18 +37,18 @@ class InstallXrayTests(unittest.TestCase):
         self.exe = agy_checker._xray_exe_name()
 
     def _mock_request(self, body, content_type="application/zip", status=200):
-        captured = {}
+        calls = []
 
         def fake_request(proxy_url, method, url, **kwargs):
-            captured.update(kwargs)
+            calls.append(dict(kwargs))
             return status, url, {"content-type": content_type}, body, 1
 
-        return fake_request, captured
+        return fake_request, calls
 
     def test_downloads_archive_larger_than_probe_cap(self):
         size = 5 * 1024 * 1024  # > 2 MiB default probe cap
         body = _make_zip(self.exe, size)
-        fake, captured = self._mock_request(body)
+        fake, calls = self._mock_request(body)
 
         with mock.patch.object(agy_checker, "proxy_http_request", side_effect=fake):
             path = agy_checker.install_xray(pdir=self.pdir)
@@ -56,8 +56,9 @@ class InstallXrayTests(unittest.TestCase):
         self.assertTrue(os.path.isfile(path))
         self.assertEqual(os.path.getsize(path), size)
         # The binary download must explicitly opt out of the 2 MiB cap.
-        self.assertIn("max_bytes", captured)
-        self.assertIsNone(captured["max_bytes"])
+        self.assertGreaterEqual(len(calls), 1)
+        self.assertIn("max_bytes", calls[0])
+        self.assertIsNone(calls[0]["max_bytes"])
 
     def test_html_response_raises_clear_error(self):
         body = b"<!DOCTYPE html><html><body>blocked</body></html>"

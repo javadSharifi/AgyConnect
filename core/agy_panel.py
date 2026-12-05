@@ -207,7 +207,7 @@ def collect_system_status(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
 
     pids = agy_launcher._list_antigravity_pids()
     app_running = bool(pids)
-    attached = bool(pids) and all(agy_launcher.is_process_attached(p, pdir) for p in pids)
+    attached = app_running and not bool(agy_launcher.find_unattached_antigravity(pdir))
 
     svc_kind, svc_installed, svc_enabled = _service_status(pdir)
     up_res = agy_launcher.check_upstream_proxy(preferred_port, pdir)
@@ -216,7 +216,7 @@ def collect_system_status(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
     vpn_state = agy_vpn.load_vpn_state(pdir)
     vpn_rt = agy_vpn.load_vpn_runtime(pdir)
     if port is not None:
-        live_rt = agy_vpn.send_proxy_control(port, "/_agy_vpn_status", timeout=0.5)
+        live_rt = agy_vpn.send_proxy_control(port, "/_agy_vpn_status", timeout=0.5, pdir=pdir)
         if isinstance(live_rt, dict) and live_rt.get("supported"):
             vpn_rt = live_rt
 
@@ -253,38 +253,49 @@ def enable_proxy_service(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, la
         return False, "OpenSSL not found. Install OpenSSL before enabling proxy.", None
 
     if sys.platform == "darwin":
-        plist = os.path.expanduser("~/Library/LaunchAgents/com.agy-proxy.plist")
-        disabled_plist = plist + ".disabled"
-        if os.path.isfile(disabled_plist) and not os.path.isfile(plist):
-            os.replace(disabled_plist, plist)
-        if os.path.isfile(plist):
-            uid = os.getuid() if hasattr(os, "getuid") else 0
-            fallbacks = _use_fallbacks(preferred_port, pdir)
-            already_healthy = agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=fallbacks)
-            svc_loaded = (
-                subprocess.run(["launchctl", "print", f"gui/{uid}/com.agy-proxy"], capture_output=True).returncode == 0
-            )
-            if not (already_healthy is not None and svc_loaded):
-                if already_healthy is not None and not svc_loaded:
-                    # Stop orphaned non-launchd proxy before handing ownership to LaunchAgent
-                    old_pid = _read_pid_file(os.path.join(pdir, "proxy.pid"))
-                    if old_pid:
-                        _stop_pid(old_pid)
-                subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", plist], capture_output=True)
-                subprocess.run(["launchctl", "kickstart", "-k", f"gui/{uid}/com.agy-proxy"], capture_output=True)
-                wait_until = time.monotonic() + 3.5
-                while time.monotonic() < wait_until:
-                    if agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=fallbacks) is not None:
-                        break
-                    time.sleep(0.15)
+        uid = os.getuid() if hasattr(os, "getuid") else 0
+        fallbacks = _use_fallbacks(preferred_port, pdir)
+        for label, fname in (
+            ("com.agy-proxy", "com.agy-proxy.plist"),
+            ("com.agy-proxy.watchdog", "com.agy-proxy.watchdog.plist"),
+        ):
+            plist = os.path.expanduser(f"~/Library/LaunchAgents/{fname}")
+            disabled_plist = plist + ".disabled"
+            if os.path.isfile(disabled_plist) and not os.path.isfile(plist):
+                os.replace(disabled_plist, plist)
+            if os.path.isfile(plist):
+                already_healthy = (
+                    agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=fallbacks)
+                    if label == "com.agy-proxy"
+                    else None
+                )
+                svc_loaded = (
+                    subprocess.run(["launchctl", "print", f"gui/{uid}/{label}"], capture_output=True).returncode == 0
+                )
+                if not svc_loaded and not (label == "com.agy-proxy" and already_healthy is not None and svc_loaded):
+                    if label == "com.agy-proxy" and already_healthy is not None:
+                        # Stop orphaned non-launchd proxy before handing ownership to LaunchAgent
+                        old_pid = _read_pid_file(os.path.join(pdir, "proxy.pid"))
+                        if old_pid:
+                            _stop_pid(old_pid)
+                    subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", plist], capture_output=True)
+                    subprocess.run(["launchctl", "kickstart", "-k", f"gui/{uid}/{label}"], capture_output=True)
+                    if label == "com.agy-proxy":
+                        wait_until = time.monotonic() + 3.5
+                        while time.monotonic() < wait_until:
+                            if agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=fallbacks) is not None:
+                                break
+                            time.sleep(0.15)
     elif sys.platform == "win32":
         startup_lnk = _win_startup_shortcut()
         if os.path.isfile(startup_lnk + ".disabled") and not os.path.isfile(startup_lnk):
             os.replace(startup_lnk + ".disabled", startup_lnk)
     else:
-        svc = os.path.expanduser("~/.config/systemd/user/agy-proxy.service")
-        if os.path.isfile(svc) and shutil.which("systemctl"):
-            subprocess.run(["systemctl", "--user", "enable", "--now", "agy-proxy.service"], capture_output=True)
+        if shutil.which("systemctl"):
+            for unit in ("agy-proxy.service", "agy-proxy-watch.service"):
+                svc = os.path.expanduser(f"~/.config/systemd/user/{unit}")
+                if os.path.isfile(svc):
+                    subprocess.run(["systemctl", "--user", "enable", "--now", unit], capture_output=True)
 
     port, issue = agy_launcher.start_proxy_if_needed(proxy_script, preferred_port=preferred_port, proxy_dir=pdir)
     if issue is not None:
@@ -305,19 +316,24 @@ def disable_proxy_service(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
     pdir = pdir or _proxy_dir()
 
     if sys.platform == "darwin":
-        plist = os.path.expanduser("~/Library/LaunchAgents/com.agy-proxy.plist")
-        disabled_plist = plist + ".disabled"
         uid = os.getuid() if hasattr(os, "getuid") else 0
-        subprocess.run(["launchctl", "bootout", f"gui/{uid}/com.agy-proxy"], capture_output=True)
-        if os.path.isfile(plist):
-            os.replace(plist, disabled_plist)
+        for label, fname in (
+            ("com.agy-proxy.watchdog", "com.agy-proxy.watchdog.plist"),
+            ("com.agy-proxy", "com.agy-proxy.plist"),
+        ):
+            plist = os.path.expanduser(f"~/Library/LaunchAgents/{fname}")
+            disabled_plist = plist + ".disabled"
+            subprocess.run(["launchctl", "bootout", f"gui/{uid}/{label}"], capture_output=True)
+            if os.path.isfile(plist):
+                os.replace(plist, disabled_plist)
     elif sys.platform == "win32":
         startup_lnk = _win_startup_shortcut()
         if os.path.isfile(startup_lnk):
             os.replace(startup_lnk, startup_lnk + ".disabled")
     else:
         if shutil.which("systemctl"):
-            subprocess.run(["systemctl", "--user", "disable", "--now", "agy-proxy.service"], capture_output=True)
+            for unit in ("agy-proxy-watch.service", "agy-proxy.service"):
+                subprocess.run(["systemctl", "--user", "disable", "--now", unit], capture_output=True)
 
     watch_pid = _read_pid_file(os.path.join(pdir, "watch.pid"))
     if watch_pid:
@@ -345,7 +361,7 @@ def disable_proxy_service(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
         preferred_port, pdir, check_fallbacks=_use_fallbacks(preferred_port, pdir)
     )
     if still_up is None:
-        for fname in ("proxy.pid", "proxy.port"):
+        for fname in ("proxy.pid", "proxy.port", "proxy.token"):
             fp = os.path.join(pdir, fname)
             if os.path.isfile(fp):
                 try:
@@ -665,7 +681,7 @@ def startup_with_checklist(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None, 
     def _step_attach():
         pids = agy_launcher._list_antigravity_pids()
         app_running = bool(pids)
-        attached = bool(pids) and all(agy_launcher.is_process_attached(p, pdir) for p in pids)
+        attached = app_running and not bool(agy_launcher.find_unattached_antigravity(pdir))
         if app_running and not attached:
             args = types.SimpleNamespace(port=preferred_port, keep=False, lang="en", no_gui=True)
             rc = agy_launcher.run_one_click(args)
@@ -763,7 +779,7 @@ def auto_startup_connect(preferred_port=agy_launcher.DEFAULT_PORT, pdir=None):
 
     pids = agy_launcher._list_antigravity_pids()
     app_running = bool(pids)
-    attached = bool(pids) and all(agy_launcher.is_process_attached(p, pdir) for p in pids)
+    attached = app_running and not bool(agy_launcher.find_unattached_antigravity(pdir))
 
     if app_running and not attached:
         args = types.SimpleNamespace(port=preferred_port, keep=False, lang="en", no_gui=True)
@@ -930,7 +946,7 @@ _IP_PROVIDERS = (
     "https://ipinfo.io/json",
 )
 _IPV4_PROBE = "https://api4.ipify.org?format=json"
-_UNSUPPORTED_COUNTRIES = {"IR", "CU", "KP", "SY", "RU", "BY", "CN"}
+_UNSUPPORTED_COUNTRIES = agy_checker.UNSUPPORTED_COUNTRIES
 _DATACENTER_HINTS = (
     "leaseweb", "hetzner", "digitalocean", "ovh", "vultr", "contabo",
     "linode", "akamai", "aws", "amazon", "google cloud", "azure", "choopa",

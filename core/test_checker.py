@@ -520,6 +520,7 @@ class TestPanelScannerCLI(unittest.TestCase):
             with mock.patch.object(agy_panel.agy_launcher, "run_diagnostics", return_value=ok_diag), \
                  mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", 8899)), \
                  mock.patch.object(agy_panel.agy_launcher, "_list_antigravity_pids", return_value=[123]), \
+                 mock.patch.object(agy_panel.agy_launcher, "find_unattached_antigravity", return_value=[]), \
                  mock.patch.object(agy_panel.agy_launcher, "is_process_attached", return_value=True), \
                  mock.patch.object(agy_panel, "check_ip_deep", return_value=fake_ip):
                 ok, msg, rep = agy_panel.startup_with_checklist(preferred_port=8899, pdir=tmpdir, check_ip=True)
@@ -689,6 +690,65 @@ class TestDohFallback(unittest.TestCase):
         self.assertIs(psock, fake_sock)
         fake_sock.connect.assert_called_once_with(("142.250.1.1", 443))
         m_p_doh.assert_called_once()
+
+    def test_frag_proxy_idle_connection_survival(self):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(4)
+        target_port = srv.getsockname()[1]
+        stop_ev = threading.Event()
+
+        def echo_loop():
+            srv.settimeout(0.2)
+            while not stop_ev.is_set():
+                try:
+                    c, _ = srv.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    break
+                try:
+                    while True:
+                        data = c.recv(1024)
+                        if not data:
+                            break
+                        c.sendall(data)
+                finally:
+                    c.close()
+
+        th = threading.Thread(target=echo_loop, daemon=True)
+        th.start()
+        cfg = agy_checker.FragCfg(
+            hello=False,
+            p_from=1,
+            p_to=3,
+            len_min=[2],
+            len_max=[4],
+            del_min=[0],
+            del_max=[1],
+            split_min=0,
+            split_max=0,
+        )
+        fp = agy_checker.FragProxy("127.0.0.1", target_port, [cfg])
+        fp.start()
+        try:
+            with socket.create_connection(("127.0.0.1", fp.port), timeout=2.0) as cli:
+                # Remain idle before sending first bytes to ensure FragProxy does not drop idle connections
+                time.sleep(0.35)
+                cli.sendall(b"PING-FRAG")
+                cli.shutdown(socket.SHUT_WR)
+                resp = b""
+                while len(resp) < len(b"PING-FRAG"):
+                    chunk = cli.recv(64)
+                    if not chunk:
+                        break
+                    resp += chunk
+                self.assertEqual(resp, b"PING-FRAG")
+        finally:
+            fp.close()
+            stop_ev.set()
+            srv.close()
+            th.join(timeout=2.0)
 
 
 if __name__ == "__main__":

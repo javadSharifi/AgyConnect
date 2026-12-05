@@ -26,6 +26,7 @@ import sys
 import time
 import urllib.parse
 import webbrowser
+from pathlib import Path
 
 
 DEFAULT_HOST = "127.0.0.1"
@@ -500,30 +501,58 @@ def _is_antigravity_running():
 
 
 def _list_win32_antigravity_pairs():
-    """Return list of (pid, ppid) tuples for running Antigravity.exe processes on Windows."""
-    ps_cmd = (
-        "Get-CimInstance Win32_Process -Filter \"Name='Antigravity.exe'\" | "
-        "ForEach-Object { \"$($_.ProcessId):$($_.ParentProcessId)\" }"
-    )
+    """Return list of (pid, ppid) tuples for running Antigravity.exe processes via Win32 API."""
+    if sys.platform != "win32":
+        return []
     try:
-        r = subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps_cmd],
-            capture_output=True,
-            text=True,
-            timeout=5.0,
-            **_subprocess_flags(),
-        )
+        import ctypes
+        from ctypes import wintypes
+
+        TH32CS_SNAPPROCESS = 0x00000002
+        INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", wintypes.LONG),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", ctypes.c_wchar * 260),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32FirstW.restype = wintypes.BOOL
+        kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        kernel32.Process32NextW.restype = wintypes.BOOL
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+
+        snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+        if snap == INVALID_HANDLE_VALUE or not snap:
+            return []
+        pairs = []
+        try:
+            entry = PROCESSENTRY32W()
+            entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if kernel32.Process32FirstW(snap, ctypes.byref(entry)):
+                while True:
+                    if entry.szExeFile.lower() == "antigravity.exe":
+                        pairs.append((int(entry.th32ProcessID), int(entry.th32ParentProcessID)))
+                    if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
+                        break
+        finally:
+            kernel32.CloseHandle(snap)
+        return pairs
     except Exception:
         return []
-    pairs = []
-    for line in (r.stdout or "").splitlines():
-        line = line.strip()
-        if ":" not in line:
-            continue
-        a, b = line.split(":", 1)
-        if a.strip().isdigit() and b.strip().isdigit():
-            pairs.append((int(a.strip()), int(b.strip())))
-    return pairs
 
 
 def _list_antigravity_pids():
@@ -618,11 +647,132 @@ def _record_attached_pids(proxy_dir, pids):
         pass
 
 
+def _win32_process_has_proxy_env(pid):
+    """Return True if a Windows process environment contains agy-proxy injection markers."""
+    if sys.platform != "win32" or not pid or pid <= 0:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        # Offsets below are for native 64-bit processes under 64-bit Python.
+        if ctypes.sizeof(ctypes.c_void_p) != 8:
+            return False
+
+        PROCESS_QUERY_INFORMATION = 0x0400
+        PROCESS_VM_READ = 0x0010
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        ntdll = ctypes.WinDLL("ntdll")
+
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.ReadProcessMemory.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_size_t,
+            ctypes.POINTER(ctypes.c_size_t),
+        ]
+        kernel32.ReadProcessMemory.restype = wintypes.BOOL
+        kernel32.IsWow64Process.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.BOOL)]
+        kernel32.IsWow64Process.restype = wintypes.BOOL
+
+        class PROCESS_BASIC_INFORMATION(ctypes.Structure):
+            _fields_ = [
+                ("Reserved1", ctypes.c_void_p),
+                ("PebBaseAddress", ctypes.c_void_p),
+                ("Reserved2", ctypes.c_void_p * 2),
+                ("UniqueProcessId", ctypes.c_void_p),
+                ("Reserved3", ctypes.c_void_p),
+            ]
+
+        ntdll.NtQueryInformationProcess.argtypes = [
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.ULONG,
+            ctypes.POINTER(wintypes.ULONG),
+        ]
+        ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+
+        handle = kernel32.OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, False, int(pid))
+        if not handle:
+            return False
+        try:
+            is_wow64 = wintypes.BOOL()
+            if kernel32.IsWow64Process(handle, ctypes.byref(is_wow64)) and is_wow64.value:
+                return False
+
+            pbi = PROCESS_BASIC_INFORMATION()
+            ret_len = wintypes.ULONG()
+            status = ntdll.NtQueryInformationProcess(
+                handle, 0, ctypes.byref(pbi), ctypes.sizeof(pbi), ctypes.byref(ret_len)
+            )
+            if status != 0 or not pbi.PebBaseAddress:
+                return False
+
+            read_bytes = ctypes.c_size_t()
+            proc_params = ctypes.c_void_p()
+            if not kernel32.ReadProcessMemory(
+                handle,
+                ctypes.c_void_p(pbi.PebBaseAddress + 0x20),
+                ctypes.byref(proc_params),
+                ctypes.sizeof(proc_params),
+                ctypes.byref(read_bytes),
+            ) or not proc_params.value:
+                return False
+
+            env_ptr = ctypes.c_void_p()
+            env_size = ctypes.c_size_t()
+            if not kernel32.ReadProcessMemory(
+                handle,
+                ctypes.c_void_p(proc_params.value + 0x80),
+                ctypes.byref(env_ptr),
+                ctypes.sizeof(env_ptr),
+                ctypes.byref(read_bytes),
+            ) or not env_ptr.value:
+                return False
+
+            if not kernel32.ReadProcessMemory(
+                handle,
+                ctypes.c_void_p(proc_params.value + 0x3F0),
+                ctypes.byref(env_size),
+                ctypes.sizeof(env_size),
+                ctypes.byref(read_bytes),
+            ):
+                return False
+
+            size = int(env_size.value or 0)
+            if size <= 0:
+                return False
+            buf = ctypes.create_string_buffer(min(size, 262144))
+            if not kernel32.ReadProcessMemory(handle, env_ptr, buf, len(buf), ctypes.byref(read_bytes)):
+                return False
+
+            env_text = buf.raw[: read_bytes.value].decode("utf-16-le", errors="ignore")
+            proxy_prefix = f"https_proxy=http://{DEFAULT_HOST}:"
+            for entry in env_text.split("\x00"):
+                if not entry:
+                    continue
+                low = entry.lower()
+                if low == "agy_proxy_attached=1" or low.startswith(proxy_prefix):
+                    return True
+            return False
+        finally:
+            kernel32.CloseHandle(handle)
+    except Exception:
+        return False
+
+
 def is_process_attached(pid, proxy_dir=None):
     """Return True if Antigravity PID already has agy-proxy environment injected."""
     pdir = proxy_dir or _proxy_dir()
     if pid in _read_attached_pids(pdir):
         return True
+    if sys.platform == "win32":
+        return _win32_process_has_proxy_env(pid)
     if sys.platform == "darwin":
         try:
             r = subprocess.run(
@@ -659,8 +809,13 @@ def find_unattached_antigravity(proxy_dir=None):
         # Electron on Windows spawns child/helper/updater processes after launch and
         # may hand off single-instance launches to an already-attached session.
         # If any running Antigravity.exe or its parent is already recorded as attached,
+        # or actually carries AGY_PROXY_ATTACHED=1 / local HTTPS_PROXY in its env block,
         # record the live tree and do not kill/relaunch the IDE.
-        if any(p in attached for p in all_pids) or any(ppid in attached for _, ppid in pairs):
+        if (
+            any(p in attached for p in all_pids)
+            or any(ppid in attached for _, ppid in pairs)
+            or any(_win32_process_has_proxy_env(p) for p in all_pids)
+        ):
             _record_attached_pids(pdir, all_pids)
             return []
         roots = [pid for pid, ppid in pairs if ppid not in all_pids]
@@ -915,10 +1070,14 @@ def launch_antigravity_app(app_path, port, ca_only, cert_file, keep_running=Fals
         )
         pids_to_record = [proc.pid]
         if sys.platform == "win32":
-            time.sleep(0.4)
-            for lp, _ in _list_win32_antigravity_pairs():
-                if lp not in pids_to_record:
-                    pids_to_record.append(lp)
+            for step in range(8):
+                time.sleep(0.2)
+                live_pairs = _list_win32_antigravity_pairs()
+                for lp, _ in live_pairs:
+                    if lp not in pids_to_record:
+                        pids_to_record.append(lp)
+                if step >= 2 and len(live_pairs) > 1:
+                    break
         _record_attached_pids(pdir, pids_to_record)
         return None
     except OSError as exc:
@@ -1237,7 +1396,7 @@ def show_native_dialog(title, message, is_error=True, report_path=None):
         try:
             res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
             if "OPEN" in (res.stdout or "") and report_path:
-                webbrowser.open(f"file://{report_path}")
+                webbrowser.open(Path(report_path).resolve().as_uri())
             return True
         except Exception:
             pass
@@ -1254,7 +1413,7 @@ def show_native_dialog(title, message, is_error=True, report_path=None):
                 msg = message + "\n\nOpen full diagnostic & solution report in your browser?"
                 res = ctypes.windll.user32.MessageBoxW(0, msg, title, MB_YESNO | icon)
                 if res == 6:  # IDYES
-                    webbrowser.open(f"file://{report_path}")
+                    webbrowser.open(Path(report_path).resolve().as_uri())
             else:
                 ctypes.windll.user32.MessageBoxW(0, message, title, MB_OK | icon)
             return True
@@ -1270,7 +1429,7 @@ def show_native_dialog(title, message, is_error=True, report_path=None):
             try:
                 res = subprocess.run(cmd, capture_output=True, text=True)
                 if "Open Help Report" in (res.stdout or "") and report_path:
-                    webbrowser.open(f"file://{report_path}")
+                    webbrowser.open(Path(report_path).resolve().as_uri())
                 return True
             except Exception:
                 pass
@@ -1279,7 +1438,7 @@ def show_native_dialog(title, message, is_error=True, report_path=None):
             try:
                 subprocess.run(["kdialog", flag, message, "--title", title], capture_output=True)
                 if is_error and report_path:
-                    webbrowser.open(f"file://{report_path}")
+                    webbrowser.open(Path(report_path).resolve().as_uri())
                 return True
             except Exception:
                 pass
@@ -1290,7 +1449,7 @@ def show_native_dialog(title, message, is_error=True, report_path=None):
         print(f"Diagnostic report: {report_path}", file=sys.stderr)
         if os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY") or sys.platform in ("darwin", "win32"):
             try:
-                webbrowser.open(f"file://{report_path}")
+                webbrowser.open(Path(report_path).resolve().as_uri())
             except Exception:
                 pass
     return False
@@ -1360,7 +1519,9 @@ def run_one_click(args):
 
     _auto_save_connected_account(pdir)
 
-    launch_issue = launch_antigravity_app(app_path, port, ca_only, cert_file, keep_running=args.keep)
+    launch_issue = launch_antigravity_app(
+        app_path, port, ca_only, cert_file, keep_running=args.keep, proxy_dir=pdir
+    )
     if launch_issue is not None:
         _report_failure(launch_issue, run_diagnostics(args.port, pdir), pdir, lang, no_gui=args.no_gui)
         return 1

@@ -218,7 +218,7 @@ function Install-PortablePython {
 
         Write-Host "[*] Downloading portable Python $pyVer ($archLabel) -- no system install needed..." -ForegroundColor Cyan
         Write-KitLog -Level "INFO" -EnMsg "Downloading portable embeddable Python from $url"
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $url -OutFile $zipPath -UseBasicParsing -TimeoutSec 120
         if (-not (Test-Path -LiteralPath $zipPath) -or ((Get-Item -LiteralPath $zipPath).Length -lt 1048576)) {
             throw "Downloaded portable Python zip is incomplete or empty."
@@ -296,7 +296,7 @@ function Install-PythonAuto {
         $url = "https://www.python.org/ftp/python/3.12.8/python-3.12.8$archSuffix.exe"
         $inst = Join-Path $env:TEMP "agy-python-3.12-$archLabel.exe"
         Write-Host "[*] Downloading official Python 3.12 installer ($archLabel)..." -ForegroundColor Cyan
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $url -OutFile $inst -UseBasicParsing -TimeoutSec 120
         if (-not (Test-Path -LiteralPath $inst) -or ((Get-Item -LiteralPath $inst).Length -lt 1048576)) {
             throw "Downloaded Python installer is incomplete or empty."
@@ -430,18 +430,42 @@ if (-not (Test-Path -LiteralPath $DstPortableExe)) {
         }
     }
 }
-Copy-Item -Force $SrcProxy (Join-Path $ProxyDir "agy_proxy.py")
-Copy-Item -Force $SrcLauncher (Join-Path $ProxyDir "agy_launcher.py")
-foreach ($extra in @("agy_accounts.py", "agy_panel.py", "agy_tui.py", "agy_checker.py", "agy_browser_region.py", "agy_version.py", "agy_vpn.py")) {
-    $srcExtra = Join-Path $ScriptDir $extra
-    if (Test-Path -LiteralPath $srcExtra) {
-        Copy-Item -Force $srcExtra (Join-Path $ProxyDir $extra)
+function Get-AgyVersion {
+    param([string]$Path)
+    if (-not (Test-Path -LiteralPath $Path)) { return "" }
+    $m = Select-String -LiteralPath $Path -Pattern '^\s*VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+    if ($m -and $m.Matches.Count -gt 0) { return $m.Matches[0].Groups[1].Value }
+    return ""
+}
+
+$CoreExtraFiles = @("agy_accounts.py", "agy_panel.py", "agy_tui.py", "agy_checker.py", "agy_browser_region.py", "agy_version.py", "agy_vpn.py")
+$SrcVer = Get-AgyVersion -Path (Join-Path $ScriptDir "agy_version.py")
+$DstVer = Get-AgyVersion -Path (Join-Path $ProxyDir "agy_version.py")
+$AllCorePresent = (Test-Path -LiteralPath (Join-Path $ProxyDir "agy_proxy.py")) -and (Test-Path -LiteralPath (Join-Path $ProxyDir "agy_launcher.py"))
+if ($AllCorePresent) {
+    foreach ($extra in $CoreExtraFiles) {
+        if ((Test-Path -LiteralPath (Join-Path $ScriptDir $extra)) -and -not (Test-Path -LiteralPath (Join-Path $ProxyDir $extra))) {
+            $AllCorePresent = $false
+            break
+        }
+    }
+}
+$VersionMatches = ($SrcVer -ne "" -and $SrcVer -eq $DstVer -and $AllCorePresent)
+
+if (-not $VersionMatches) {
+    Copy-Item -Force $SrcProxy (Join-Path $ProxyDir "agy_proxy.py")
+    Copy-Item -Force $SrcLauncher (Join-Path $ProxyDir "agy_launcher.py")
+    foreach ($extra in $CoreExtraFiles) {
+        $srcExtra = Join-Path $ScriptDir $extra
+        if (Test-Path -LiteralPath $srcExtra) {
+            Copy-Item -Force $srcExtra (Join-Path $ProxyDir $extra)
+        }
     }
 }
 
 $SrcVendor = Join-Path $ScriptDir "vendor"
 $DstVendor = Join-Path $ProxyDir "vendor"
-if (Test-Path -LiteralPath $SrcVendor) {
+if ((Test-Path -LiteralPath $SrcVendor) -and (-not $VersionMatches -or -not (Test-Path -LiteralPath $DstVendor))) {
     if (Test-Path -LiteralPath $DstVendor) {
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $DstVendor
     }
@@ -532,8 +556,10 @@ if ($StartMenuDir -and (Test-Path -LiteralPath $StartMenuDir)) {
 
 $BgWinStyle = if ($PythonwExe -eq $PythonExe) { 7 } else { 1 }
 $StartupDir = [Environment]::GetFolderPath("Startup")
-if ($StartupDir -and (Test-Path -LiteralPath $StartupDir)) {
-    New-AgyShortcut -Path (Join-Path $StartupDir "AgyConnect Auto-Attach.lnk") `
+$StartupShortcut = if ($StartupDir) { Join-Path $StartupDir "AgyConnect Auto-Attach.lnk" } else { "" }
+$StartupDisabled = ($StartupShortcut -ne "" -and (Test-Path -LiteralPath ($StartupShortcut + ".disabled")))
+if ($StartupDir -and (Test-Path -LiteralPath $StartupDir) -and -not $StartupDisabled) {
+    New-AgyShortcut -Path $StartupShortcut `
         -Args "`"$LauncherPath`" --watch" `
         -Desc "Background watcher that automatically attaches AgyConnect when Antigravity starts" `
         -WindowStyle $BgWinStyle
@@ -541,7 +567,7 @@ if ($StartupDir -and (Test-Path -LiteralPath $StartupDir)) {
 
 Write-Host "Installed 1-click shortcuts and background auto-attach watcher." -ForegroundColor Green
 
-# Restart stale auto-attach watcher (if running from an older version) and start fresh
+# Restart stale auto-attach watcher (if running from an older version) and start fresh unless disabled
 $WatchPidFile = Join-Path $ProxyDir "watch.pid"
 if (Test-Path -LiteralPath $WatchPidFile) {
     try {
@@ -552,4 +578,8 @@ if (Test-Path -LiteralPath $WatchPidFile) {
         Remove-Item -Force -ErrorAction SilentlyContinue $WatchPidFile
     } catch {}
 }
-Start-Process -FilePath $PythonwExe -ArgumentList "`"$LauncherPath`" --watch" -WorkingDirectory $ProxyDir -WindowStyle Hidden
+if (-not $StartupDisabled) {
+    Start-Process -FilePath $PythonwExe -ArgumentList "`"$LauncherPath`" --watch" -WorkingDirectory $ProxyDir -WindowStyle Hidden
+} else {
+    Write-Host "Auto-attach watcher is disabled (.disabled marker present); keeping it disabled." -ForegroundColor Yellow
+}

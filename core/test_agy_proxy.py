@@ -1810,6 +1810,7 @@ class TestPipeAndUtilities(unittest.TestCase):
             agy_proxy.handle = orig_handle
 
 
+@unittest.skipIf(sys.platform == "win32", "POSIX bash wrapper")
 class TestAgyWrapper(unittest.TestCase):
     def test_agy_wrapper_sets_bundle_and_runs_real_binary(self):
         home = tempfile.mkdtemp(prefix="agy_wrap_test_")

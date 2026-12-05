@@ -285,17 +285,38 @@ for bundled_py in "$CORE_DIR/python" "$ROOT_DIR/python"; do
     break
   fi
 done
-cp "$CORE_DIR/agy_proxy.py" "$PROXY_DIR/agy_proxy.py"
-cp "$CORE_DIR/agy_launcher.py" "$PROXY_DIR/agy_launcher.py"
-chmod +x "$PROXY_DIR/agy_proxy.py" "$PROXY_DIR/agy_launcher.py"
-for extra in agy_accounts.py agy_panel.py agy_tui.py agy_checker.py agy_browser_region.py agy_version.py agy_vpn.py; do
-  if [ -f "$CORE_DIR/$extra" ]; then
-    cp "$CORE_DIR/$extra" "$PROXY_DIR/$extra"
-    chmod +x "$PROXY_DIR/$extra"
+_extract_ver() {
+  [ -f "$1" ] || return 0
+  sed -n 's/^[[:space:]]*VERSION[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' "$1" | head -n 1
+}
+
+SRC_VER="$(_extract_ver "$CORE_DIR/agy_version.py")"
+DST_VER="$(_extract_ver "$PROXY_DIR/agy_version.py")"
+ALL_CORE_PRESENT=1
+for req in agy_proxy.py agy_launcher.py agy_accounts.py agy_panel.py agy_tui.py agy_checker.py agy_browser_region.py agy_version.py agy_vpn.py; do
+  if [ -f "$CORE_DIR/$req" ] && [ ! -f "$PROXY_DIR/$req" ]; then
+    ALL_CORE_PRESENT=0
+    break
   fi
 done
+VERSION_MATCHES=0
+if [ -n "$SRC_VER" ] && [ "$SRC_VER" = "$DST_VER" ] && [ "$ALL_CORE_PRESENT" -eq 1 ]; then
+  VERSION_MATCHES=1
+fi
 
-if [ -d "$CORE_DIR/vendor" ]; then
+if [ "$VERSION_MATCHES" -eq 0 ]; then
+  cp "$CORE_DIR/agy_proxy.py" "$PROXY_DIR/agy_proxy.py"
+  cp "$CORE_DIR/agy_launcher.py" "$PROXY_DIR/agy_launcher.py"
+  chmod +x "$PROXY_DIR/agy_proxy.py" "$PROXY_DIR/agy_launcher.py"
+  for extra in agy_accounts.py agy_panel.py agy_tui.py agy_checker.py agy_browser_region.py agy_version.py agy_vpn.py; do
+    if [ -f "$CORE_DIR/$extra" ]; then
+      cp "$CORE_DIR/$extra" "$PROXY_DIR/$extra"
+      chmod +x "$PROXY_DIR/$extra"
+    fi
+  done
+fi
+
+if [ -d "$CORE_DIR/vendor" ] && { [ "$VERSION_MATCHES" -eq 0 ] || [ ! -d "$PROXY_DIR/vendor" ]; }; then
   rm -rf "$PROXY_DIR/vendor"
   cp -R "$CORE_DIR/vendor" "$PROXY_DIR/vendor"
 fi
@@ -399,14 +420,16 @@ WRAPPER
   done
 
   mkdir -p "$HOME/Library/LaunchAgents"
-  if [ -f "$CORE_DIR/com.agy-proxy.plist" ]; then
-    sed "s|/usr/bin/env python3|\"$PYTHON_BIN\"|g" "$CORE_DIR/com.agy-proxy.plist" > "$HOME/Library/LaunchAgents/com.agy-proxy.plist"
+  PROXY_PLIST="$HOME/Library/LaunchAgents/com.agy-proxy.plist"
+  if [ -f "$CORE_DIR/com.agy-proxy.plist" ] && [ ! -f "$PROXY_PLIST.disabled" ]; then
+    sed "s|/usr/bin/env python3|\"$PYTHON_BIN\"|g" "$CORE_DIR/com.agy-proxy.plist" > "$PROXY_PLIST"
     launchctl bootout "gui/$(id -u)/com.agy-proxy" >/dev/null 2>&1 || true
-    launchctl bootstrap "gui/$(id -u)" "$HOME/Library/LaunchAgents/com.agy-proxy.plist" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$(id -u)" "$PROXY_PLIST" >/dev/null 2>&1 || true
   fi
 
   WATCH_PLIST="$HOME/Library/LaunchAgents/com.agy-proxy.watchdog.plist"
-  cat > "$WATCH_PLIST" <<WATCHPLIST
+  if [ ! -f "$WATCH_PLIST.disabled" ]; then
+    cat > "$WATCH_PLIST" <<WATCHPLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -433,8 +456,9 @@ WRAPPER
 </dict>
 </plist>
 WATCHPLIST
-  launchctl bootout "gui/$(id -u)/com.agy-proxy.watchdog" >/dev/null 2>&1 || true
-  launchctl bootstrap "gui/$(id -u)" "$WATCH_PLIST" >/dev/null 2>&1 || true
+    launchctl bootout "gui/$(id -u)/com.agy-proxy.watchdog" >/dev/null 2>&1 || true
+    launchctl bootstrap "gui/$(id -u)" "$WATCH_PLIST" >/dev/null 2>&1 || true
+  fi
 
 elif [ "$OS_NAME" = "Linux" ]; then
   APPS_DIR="$HOME/.local/share/applications"
@@ -483,9 +507,20 @@ PANELDESKTOP
   chmod +x "$PANEL_DESKTOP"
 
   if [ -f "$CORE_DIR/agy-proxy.service" ] && command -v systemctl >/dev/null 2>&1; then
-    mkdir -p "$HOME/.config/systemd/user"
-    sed "s|/usr/bin/env python3|\"$PYTHON_BIN\"|g" "$CORE_DIR/agy-proxy.service" > "$HOME/.config/systemd/user/agy-proxy.service"
-    cat > "$HOME/.config/systemd/user/agy-proxy-watch.service" <<WATCHSVC
+    SYSTEMD_DIR="$HOME/.config/systemd/user"
+    mkdir -p "$SYSTEMD_DIR"
+    PROXY_SVC="$SYSTEMD_DIR/agy-proxy.service"
+    WATCH_SVC="$SYSTEMD_DIR/agy-proxy-watch.service"
+    PROXY_WAS_DISABLED=0
+    WATCH_WAS_DISABLED=0
+    if [ -f "$PROXY_SVC.disabled" ] || { [ -f "$PROXY_SVC" ] && [ "$(systemctl --user is-enabled agy-proxy.service 2>/dev/null || true)" = "disabled" ]; }; then
+      PROXY_WAS_DISABLED=1
+    fi
+    if [ -f "$WATCH_SVC.disabled" ] || { [ -f "$WATCH_SVC" ] && [ "$(systemctl --user is-enabled agy-proxy-watch.service 2>/dev/null || true)" = "disabled" ]; }; then
+      WATCH_WAS_DISABLED=1
+    fi
+    sed "s|/usr/bin/env python3|\"$PYTHON_BIN\"|g" "$CORE_DIR/agy-proxy.service" > "$PROXY_SVC"
+    cat > "$WATCH_SVC" <<WATCHSVC
 [Unit]
 Description=Antigravity auto-attach proxy watcher
 After=default.target
@@ -500,8 +535,12 @@ RestartSec=3
 WantedBy=default.target
 WATCHSVC
     systemctl --user daemon-reload >/dev/null 2>&1 || true
-    systemctl --user enable --now agy-proxy.service >/dev/null 2>&1 || true
-    systemctl --user enable --now agy-proxy-watch.service >/dev/null 2>&1 || true
+    if [ "$PROXY_WAS_DISABLED" -eq 0 ]; then
+      systemctl --user enable --now agy-proxy.service >/dev/null 2>&1 || true
+    fi
+    if [ "$WATCH_WAS_DISABLED" -eq 0 ]; then
+      systemctl --user enable --now agy-proxy-watch.service >/dev/null 2>&1 || true
+    fi
   fi
 
   if [ -f "/usr/share/applications/antigravity.desktop" ]; then

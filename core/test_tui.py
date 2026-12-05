@@ -136,7 +136,7 @@ class TestAgyConnectTUI(unittest.TestCase):
                  mock.patch.object(agy_accounts, "switch_account", return_value={"profile": {"name": "work", "email": "work@example.com"}}) as m_sw_acc, \
                  mock.patch("webbrowser.open", return_value=True) as m_wb:
                 app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
-                self.assertFalse(app.ALLOW_SELECT)
+                self.assertTrue(app.ALLOW_SELECT)
                 async with app.run_test(size=(120, 42)) as pilot:
                     await app.workers.wait_for_complete()
                     await pilot.pause(0.2)
@@ -764,34 +764,46 @@ class TestAgyConnectTUI(unittest.TestCase):
                  mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
                 app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
                 async with app.run_test(size=(120, 42)) as pilot:
-                    await pilot.pause(0.2)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.35)
                     self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
 
-                    # Clicking X, Cancel, or pressing Escape must NOT close the modal
+                    # Clicking X, Cancel, or pressing Escape dismisses the modal cleanly
                     await pilot.click("#btn-star-x")
-                    await pilot.pause(0.05)
-                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
-                    reaction = str(app.screen.query_one("#star-reaction").render())
-                    self.assertIn("poor little dev", reaction)
+                    await pilot.pause(0.1)
+                    self.assertNotIsInstance(app.screen, agy_tui.StarSupportModal)
+                    self.assertFalse(agy_tui._should_show_star_prompt(self.pdir))
 
-                    await pilot.click("#btn-star-cancel")
-                    await pilot.pause(0.05)
-                    self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
+        asyncio.run(_run())
 
-                    await pilot.press("escape")
-                    await pilot.pause(0.05)
+    def test_star_prompt_modal_already_starred_confirms_and_persists(self):
+        st = _fake_status()
+        agy_tui._save_star_prompt_state(
+            self.pdir,
+            {"first_seen_at": 1_000_000.0, "completed": False},
+        )
+
+        async def _run():
+            with mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value={"ok": True, "conflict": False}), \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.35)
                     self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
 
                     # First click on "I Already Starred" asks "Are you suuure????" and stays open
                     await pilot.click("#btn-star-already")
-                    await pilot.pause(0.05)
+                    await pilot.pause(0.15)
                     self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
                     reaction2 = str(app.screen.query_one("#star-reaction").render())
                     self.assertIn("Are you suuure????", reaction2)
 
                     # Second click confirms and closes, persisting completion forever
                     await pilot.click("#btn-star-already")
-                    await pilot.pause(0.1)
+                    await pilot.pause(0.25)
                     self.assertNotIsInstance(app.screen, agy_tui.StarSupportModal)
                     self.assertFalse(agy_tui._should_show_star_prompt(self.pdir))
 
@@ -812,7 +824,8 @@ class TestAgyConnectTUI(unittest.TestCase):
                  mock.patch.object(agy_tui.webbrowser, "open", return_value=True) as m_open:
                 app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=True)
                 async with app.run_test(size=(120, 42)) as pilot:
-                    await pilot.pause(0.2)
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.35)
                     self.assertIsInstance(app.screen, agy_tui.StarSupportModal)
                     await pilot.click("#btn-star-go")
                     await pilot.pause(0.1)
@@ -896,6 +909,29 @@ class TestAgyConnectTUI(unittest.TestCase):
                             if "0xRadikal/Free-v2ray-Configs" in str(c.args[0])
                         ]
                         self.assertEqual(len(repo_toasts), 1)
+
+        asyncio.run(_run())
+
+    def test_startup_worker_checks_find_unattached_antigravity(self):
+        st = _fake_status(proxy_on=True)
+        ok_diag = [agy_panel.agy_launcher.CheckResult("Python", True, "ok")]
+
+        async def _run():
+            with mock.patch.object(agy_panel.agy_launcher, "run_diagnostics", return_value=ok_diag), \
+                 mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", 8899)), \
+                 mock.patch.object(agy_panel.agy_launcher, "_is_antigravity_running", return_value=True), \
+                 mock.patch.object(agy_panel.agy_launcher, "find_unattached_antigravity", return_value=[999]) as m_unatt, \
+                 mock.patch.object(agy_panel.agy_launcher, "run_one_click", return_value=0) as m_launch, \
+                 mock.patch.object(agy_panel, "check_ip_deep", return_value={"ok": True, "geo": {"ip": "1.2.3.4", "country_code": "DE"}, "google_ms": 40}), \
+                 mock.patch.object(agy_panel, "collect_system_status", return_value=st), \
+                 mock.patch.object(agy_accounts, "doctor_accounts", return_value={"ok": True, "conflict": False}), \
+                 mock.patch.object(agy_panel.agy_version, "check_for_updates", return_value=None):
+                app = agy_tui.AgyConnectTUI(preferred_port=8899, pdir=self.pdir, skip_startup=False)
+                async with app.run_test(size=(120, 42)) as pilot:
+                    await app.workers.wait_for_complete()
+                    await pilot.pause(0.1)
+                    m_unatt.assert_called()
+                    m_launch.assert_called_once()
 
         asyncio.run(_run())
 

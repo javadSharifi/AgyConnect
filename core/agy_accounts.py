@@ -47,7 +47,7 @@ DB_AUTH_KEYS = (
     "antigravityAuthStatus",
     "google.google-antigravity",
 )
-DB_SESSION_KEYS = tuple(k for k in DB_AUTH_KEYS if k != "google.google-antigravity")
+DB_SESSION_KEYS = DB_AUTH_KEYS
 APP_STORAGE_KEYS = (
     "agy.onboarding.lastLoginUsername",
     "agy.onboarding.lastLoginIsGcpTos",
@@ -360,11 +360,24 @@ class KeyringBackend:
 
         if self.platform == "darwin":
             sec = "/usr/bin/security" if os.path.isfile("/usr/bin/security") else shutil.which("security")
-            res = subprocess.run(
-                [sec, "add-generic-password", "-U", "-s", KEYRING_SERVICE, "-a", KEYRING_ACCOUNT, "-w", secret],
-                capture_output=True,
-                text=True,
-            )
+            if "\n" not in secret and "\r" not in secret:
+                escaped = secret.replace("\\", "\\\\").replace('"', '\\"')
+                cmd_line = (
+                    f'add-generic-password -U -s "{KEYRING_SERVICE}" '
+                    f'-a "{KEYRING_ACCOUNT}" -w "{escaped}"\n'
+                )
+                res = subprocess.run(
+                    [sec, "-i"],
+                    input=cmd_line,
+                    capture_output=True,
+                    text=True,
+                )
+            else:
+                res = subprocess.run(
+                    [sec, "add-generic-password", "-U", "-s", KEYRING_SERVICE, "-a", KEYRING_ACCOUNT, "-w", secret],
+                    capture_output=True,
+                    text=True,
+                )
             if res.returncode != 0:
                 raise AccountSwitcherError(
                     f"macOS Keychain write failed: {(res.stderr or res.stdout or '').strip()}"
@@ -568,48 +581,48 @@ def switch_lock(acc_dir=None):
     _ensure_secure_dir(adir)
     lock_path = os.path.join(adir, ".switch.lock")
 
+    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     acquired = False
-    for _ in range(10):
-        try:
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            try:
-                os.write(fd, json.dumps({"pid": os.getpid(), "at": time.time()}).encode("utf-8"))
-            finally:
-                os.close(fd)
-            acquired = True
-            break
-        except FileExistsError:
-            stale = False
-            try:
-                with open(lock_path, encoding="utf-8") as f:
-                    info = json.load(f)
-                pid = info.get("pid")
-                at = float(info.get("at", 0))
-                if (time.time() - at) > LOCK_STALE_SECONDS or (
-                    isinstance(pid, int) and not agy_launcher._pid_alive(pid)
-                ):
-                    stale = True
-            except Exception:
-                try:
-                    if (time.time() - os.path.getmtime(lock_path)) > LOCK_STALE_SECONDS:
-                        stale = True
-                except OSError:
-                    stale = True
-            if stale:
-                try:
-                    os.remove(lock_path)
-                    continue
-                except OSError:
-                    pass
-            time.sleep(0.15)
-
-    if not acquired:
-        raise AccountSwitcherError("Another account switch operation is currently in progress.")
     try:
+        for _ in range(10):
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                acquired = True
+                break
+            except OSError:
+                time.sleep(0.15)
+
+        if not acquired:
+            raise AccountSwitcherError("Another account switch operation is currently in progress.")
+
+        try:
+            os.ftruncate(fd, 0)
+            os.lseek(fd, 0, os.SEEK_SET)
+            os.write(fd, json.dumps({"pid": os.getpid(), "at": time.time()}).encode("utf-8"))
+        except OSError:
+            pass
+
         yield
     finally:
+        if acquired:
+            try:
+                if sys.platform == "win32":
+                    import msvcrt
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
         try:
-            os.remove(lock_path)
+            os.close(fd)
         except OSError:
             pass
 
@@ -808,17 +821,129 @@ def _profile_path(name, acc_dir=None):
     return os.path.join(acc_dir or accounts_dir(), f"{validate_profile_name(name)}.json")
 
 
+_DPAPI_PREFIX = "dpapi-b64:"
+
+
+def _dpapi_dlls(blob_cls):
+    import ctypes.wintypes as wt
+
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    blob_ptr = ctypes.POINTER(blob_cls)
+    crypt32.CryptProtectData.argtypes = [
+        blob_ptr,
+        wt.LPCWSTR,
+        blob_ptr,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wt.DWORD,
+        blob_ptr,
+    ]
+    crypt32.CryptProtectData.restype = wt.BOOL
+
+    crypt32.CryptUnprotectData.argtypes = [
+        blob_ptr,
+        ctypes.POINTER(wt.LPWSTR),
+        blob_ptr,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+        wt.DWORD,
+        blob_ptr,
+    ]
+    crypt32.CryptUnprotectData.restype = wt.BOOL
+
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    return crypt32, kernel32
+
+
+def _dpapi_protect(text):
+    if sys.platform != "win32" or not isinstance(text, str) or not text or text.startswith(_DPAPI_PREFIX):
+        return text
+    import ctypes.wintypes as wt
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    crypt32, kernel32 = _dpapi_dlls(DATA_BLOB)
+    raw = text.encode("utf-8")
+    in_buf = (ctypes.c_byte * len(raw)).from_buffer_copy(raw)
+    in_blob = DATA_BLOB(len(raw), in_buf)
+    out_blob = DATA_BLOB()
+    if not crypt32.CryptProtectData(ctypes.byref(in_blob), "agy", None, None, None, 0, ctypes.byref(out_blob)):
+        return text
+    try:
+        enc = ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        return _DPAPI_PREFIX + base64.b64encode(enc).decode("ascii")
+    finally:
+        kernel32.LocalFree(out_blob.pbData)
+
+
+def _dpapi_unprotect(text):
+    if sys.platform != "win32" or not isinstance(text, str) or not text.startswith(_DPAPI_PREFIX):
+        return text
+    import ctypes.wintypes as wt
+
+    class DATA_BLOB(ctypes.Structure):
+        _fields_ = [("cbData", wt.DWORD), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+    crypt32, kernel32 = _dpapi_dlls(DATA_BLOB)
+    raw = base64.b64decode(text[len(_DPAPI_PREFIX):].encode("ascii"))
+    in_buf = (ctypes.c_byte * len(raw)).from_buffer_copy(raw)
+    in_blob = DATA_BLOB(len(raw), in_buf)
+    out_blob = DATA_BLOB()
+    if not crypt32.CryptUnprotectData(ctypes.byref(in_blob), None, None, None, None, 0, ctypes.byref(out_blob)):
+        raise AccountSwitcherError("Failed to decrypt saved Windows profile token (DPAPI).")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData).decode("utf-8")
+    finally:
+        kernel32.LocalFree(out_blob.pbData)
+
+
+def _transform_state_secrets(state, fn):
+    out = dict(state)
+    if isinstance(out.get("keyring"), str) and out["keyring"]:
+        out["keyring"] = fn(out["keyring"])
+    if isinstance(out.get("files"), dict):
+        out["files"] = {
+            k: (fn(v) if isinstance(v, str) else v)
+            for k, v in out["files"].items()
+        }
+    if isinstance(out.get("dbs"), dict):
+        new_dbs = {}
+        for db_path, kv in out["dbs"].items():
+            if isinstance(kv, dict):
+                new_dbs[db_path] = {
+                    k: (fn(v) if isinstance(v, str) else v)
+                    for k, v in kv.items()
+                }
+            else:
+                new_dbs[db_path] = kv
+        out["dbs"] = new_dbs
+    return out
+
+
+def _protect_state_dict(state):
+    return _transform_state_secrets(state, _dpapi_protect)
+
+
+def _unprotect_state_dict(state):
+    return _transform_state_secrets(state, _dpapi_unprotect)
+
+
 def _load_profile(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     if not isinstance(data, dict):
         raise ValueError("invalid profile json")
-    return data
+    return _unprotect_state_dict(data)
 
 
 def _save_profile_file(profile, acc_dir=None):
     path = _profile_path(profile["name"], acc_dir)
-    _write_secure_text(path, json.dumps(profile, indent=2, ensure_ascii=False) + "\n")
+    to_write = _protect_state_dict(profile)
+    _write_secure_text(path, json.dumps(to_write, indent=2, ensure_ascii=False) + "\n")
     return path
 
 
@@ -1066,17 +1191,28 @@ def _lock_is_active(adir):
     if not os.path.isfile(lock_path):
         return False
     try:
-        with open(lock_path, encoding="utf-8") as f:
-            info = json.load(f)
-        pid = info.get("pid")
-        at = float(info.get("at", 0))
-        if (time.time() - at) > LOCK_STALE_SECONDS:
-            return False
-        if isinstance(pid, int) and not agy_launcher._pid_alive(pid):
-            return False
-        return True
-    except Exception:
+        fd = os.open(lock_path, os.O_RDWR)
+    except OSError:
         return False
+    try:
+        if sys.platform == "win32":
+            import msvcrt
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            os.lseek(fd, 0, os.SEEK_SET)
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    except OSError:
+        return True
+    finally:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def auto_save_active_account(pdir=None, acc_dir=None, keyring=None):
@@ -1171,7 +1307,10 @@ def switch_account(name, restart=True, attach_proxy=True, pdir=None, acc_dir=Non
     with switch_lock(adir):
         previous = capture_live_state(keyring=kr)
         rollback_path = os.path.join(adir, ".rollback.json")
-        _write_secure_text(rollback_path, json.dumps(previous, indent=2, ensure_ascii=False))
+        _write_secure_text(
+            rollback_path,
+            json.dumps(_protect_state_dict(previous), indent=2, ensure_ascii=False),
+        )
 
         if restart and agy_launcher._is_antigravity_running():
             if not agy_launcher._quit_antigravity(timeout=8.0):
@@ -1213,6 +1352,11 @@ def switch_account(name, restart=True, attach_proxy=True, pdir=None, acc_dir=Non
         target["last_switched_at"] = _utc_now_iso()
         _save_profile_file(target, adir)
         _clear_pending_add_snapshot(adir)
+        try:
+            if os.path.isfile(rollback_path):
+                os.remove(rollback_path)
+        except OSError:
+            pass
 
     launch_warning = None
     if restart:
@@ -1241,7 +1385,7 @@ def begin_add_account(pdir=None, acc_dir=None, keyring=None, attach_proxy=True):
 
     with switch_lock(adir):
         previous = capture_live_state(keyring=kr)
-        snapshot_data = dict(previous)
+        snapshot_data = _protect_state_dict(previous)
         snapshot_data["started_pid"] = os.getpid()
         snapshot_path = os.path.join(adir, ".pending_add_rollback.json")
         _write_secure_text(snapshot_path, json.dumps(snapshot_data, indent=2, ensure_ascii=False))

@@ -401,7 +401,7 @@ class TestManagedTunnelAndLiveFailover(unittest.TestCase):
             self.assertTrue(agy_launcher.is_proxy_healthy(proxy_port))
 
             # Verify initial status and traffic goes through srv1
-            st0 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+            st0 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status", pdir=self.tmpdir)
             self.assertEqual(st0["status"], "connected")
             self.assertEqual(st0["active_name"], "srv1")
 
@@ -431,7 +431,7 @@ class TestManagedTunnelAndLiveFailover(unittest.TestCase):
             sw_deadline = time.monotonic() + 6.0
             switched = False
             while time.monotonic() < sw_deadline:
-                st1 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+                st1 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status", pdir=self.tmpdir)
                 if st1 and st1.get("active_name") == "srv2" and st1.get("status") == "connected":
                     switched = True
                     break
@@ -452,7 +452,7 @@ class TestManagedTunnelAndLiveFailover(unittest.TestCase):
             # Disable Built-in VPN live without stopping proxy port
             ok_off, _ = agy_vpn.disable_builtin_vpn(pdir=self.tmpdir, preferred_port=proxy_port)
             self.assertTrue(ok_off)
-            st2 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+            st2 = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status", pdir=self.tmpdir)
             self.assertEqual(st2["status"], "off")
             self.assertTrue(agy_launcher.is_proxy_healthy(proxy_port))
         finally:
@@ -827,7 +827,7 @@ class TestPanelUXAndCLIFlows(unittest.TestCase):
                 timeout=8.0,
             )
             self.assertEqual(proc2.returncode, 0)
-            st = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status")
+            st = agy_vpn.send_proxy_control(proxy_port, "/_agy_vpn_status", pdir=self.tmpdir)
             self.assertEqual(st["status"], "connected")
             self.assertEqual(st["active_name"], "srv1")
         finally:
@@ -854,6 +854,7 @@ class TestPanelUXAndCLIFlows(unittest.TestCase):
         with mock.patch.object(agy_launcher, "run_diagnostics", return_value=ok_diag), \
              mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", 8899)), \
              mock.patch.object(agy_launcher, "_list_antigravity_pids", return_value=[123]), \
+             mock.patch.object(agy_launcher, "find_unattached_antigravity", return_value=[]), \
              mock.patch.object(agy_launcher, "is_process_attached", return_value=True), \
              mock.patch.object(agy_panel, "check_ip_deep", return_value=fake_ip), \
              mock.patch.object(agy_checker, "probe_reach", return_value=("error", 0, "timeout")):

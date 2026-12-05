@@ -85,19 +85,21 @@ if not defined PYEXE (
     exit /b 1
 )
 
-if "%GUI_MODE%"=="1" (
-    set "EXTRA_ARGS="
-    :gui_arg_loop
-    if "%~1"=="" goto :gui_arg_done
-    set "EXTRA_ARGS=!EXTRA_ARGS! "%~1""
-    shift
-    goto :gui_arg_loop
-    :gui_arg_done
-    for %%F in ("%PYEXE%") do set "PYW=%%~dpFpythonw.exe"
-    if not exist "!PYW!" set "PYW=%PYEXE%"
-    start "" "!PYW!" "%TARGET%" !EXTRA_ARGS!
-    exit /b 0
-)
+if not "%GUI_MODE%"=="1" goto :run_panel
 
+set "EXTRA_ARGS="
+:gui_arg_loop
+if "%~1"=="" goto :gui_arg_done
+set "EXTRA_ARGS=!EXTRA_ARGS! "%~1""
+shift
+goto :gui_arg_loop
+
+:gui_arg_done
+for %%F in ("%PYEXE%") do set "PYW=%%~dpFpythonw.exe"
+if not exist "!PYW!" set "PYW=%PYEXE%"
+start "" "!PYW!" "%TARGET%" !EXTRA_ARGS!
+exit /b 0
+
+:run_panel
 "%PYEXE%" "%TARGET%" %*
 exit /b %ERRORLEVEL%

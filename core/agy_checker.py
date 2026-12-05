@@ -409,7 +409,7 @@ def _resolve_doh(host, timeout=3.0):
             return list(cached[1])
 
     qname = urllib.parse.quote(key, safe="")
-    ctx = ssl.create_default_context()
+    ctx = _build_tls_context()
     per_try = max(1.0, min(float(timeout), 3.0))
     for rtype, rcode in (("A", 1), ("AAAA", 28)):
         for doh_ip, path_prefix in _DOH_ENDPOINTS:
@@ -1484,7 +1484,7 @@ def chain_writers(cfgs, sink):
 class FragProxy:
     """Local TCP forwarder applying finalmask fragment rules in front of an entry hop."""
 
-    def __init__(self, target_host, target_port, cfgs):
+    def __init__(self, target_host, target_port, cfgs, max_conns=128):
         self.target_host = target_host
         self.target_port = int(target_port)
         self.cfgs = cfgs
@@ -1492,6 +1492,7 @@ class FragProxy:
         self.port = 0
         self._stop = False
         self._thread = None
+        self._sem = threading.BoundedSemaphore(max_conns)
 
     def start(self):
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1516,13 +1517,28 @@ class FragProxy:
                 continue
             except OSError:
                 break
-            threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+            if not self._sem.acquire(blocking=False):
+                try:
+                    client.close()
+                except OSError:
+                    pass
+                continue
+            try:
+                threading.Thread(target=self._handle, args=(client,), daemon=True).start()
+            except Exception:
+                self._sem.release()
+                try:
+                    client.close()
+                except OSError:
+                    pass
 
     def _handle(self, client):
         upstream = None
         up_thread = None
         try:
             upstream = socket.create_connection((self.target_host, self.target_port), timeout=10.0)
+            upstream.settimeout(None)
+            client.settimeout(None)
             up_thread = threading.Thread(
                 target=self._pipe_up_to_client, args=(upstream, client), daemon=True
             )
@@ -1561,6 +1577,7 @@ class FragProxy:
         except OSError:
             pass
         finally:
+            self._sem.release()
             for s in (client, upstream):
                 if s is not None:
                     try:
@@ -1681,7 +1698,7 @@ def build_tunnel_outbounds(link, base_text="", anti_dpi=None):
 
 def build_managed_xray_config(outbounds, port, log_file=None):
     """Build an Xray JSON dict with a mixed (HTTP+SOCKS5) loopback inbound."""
-    outs = [copy.deepcopy(o) for o in outbounds]
+    outs = [to_classic(copy.deepcopy(o)) for o in outbounds]
     if not any(o.get("tag") == "direct" for o in outs):
         outs.append({"tag": "direct", "protocol": "freedom"})
     if not any(o.get("tag") == "block" for o in outs):
@@ -1914,6 +1931,7 @@ def install_xray(pdir=None, proxy_url=None, timeout=120.0):
             )
         return final_u, data
 
+    used_proxy = proxy_url
     try:
         final_url, body = _download_with(proxy_url)
     except Exception as first_exc:
@@ -1921,6 +1939,7 @@ def install_xray(pdir=None, proxy_url=None, timeout=120.0):
             sys_px = _detect_system_proxy_url(pdir)
             if sys_px:
                 try:
+                    used_proxy = sys_px
                     final_url, body = _download_with(sys_px)
                 except CheckerError:
                     raise
@@ -1934,6 +1953,32 @@ def install_xray(pdir=None, proxy_url=None, timeout=120.0):
             raise
         else:
             raise CheckerError(f"Failed to download {asset}: {first_exc}") from first_exc
+
+    dgst_url = f"{url}.dgst"
+    try:
+        st_d, _, _, dgst_body, _ = proxy_http_request(
+            used_proxy,
+            "GET",
+            dgst_url,
+            timeout=min(timeout, 20.0),
+            max_redirects=8,
+            max_bytes=65536,
+        )
+        if st_d == 200 and dgst_body:
+            dgst_text = dgst_body.decode("utf-8", "replace")
+            m = re.search(r"SHA2-256\s*=\s*([0-9a-fA-F]{64})", dgst_text)
+            if m:
+                import hashlib
+                actual_sha = hashlib.sha256(body).hexdigest().lower()
+                expected_sha = m.group(1).lower()
+                if actual_sha != expected_sha:
+                    raise CheckerError(
+                        f"SHA-256 mismatch for {asset} (expected {expected_sha[:12]}, got {actual_sha[:12]})."
+                    )
+    except CheckerError:
+        raise
+    except Exception:
+        log_kit_event("WARN", "install-xray", f"Could not verify .dgst checksum for {asset}", pdir=pdir)
 
     exe = _xray_exe_name()
     dest = os.path.join(bin_dir, exe)
@@ -1984,65 +2029,90 @@ class XrayInstance:
         self.port = 0
         self.proc = None
         self._cfg_path = None
+        self._err_path = None
 
     @property
     def socks_url(self):
         return f"socks5h://127.0.0.1:{self.port}"
 
     def __enter__(self):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            s.bind(("127.0.0.1", 0))
-            self.port = s.getsockname()[1]
+        outs = [to_classic(copy.deepcopy(o)) for o in self.outbounds]
+        last_err = None
+        for attempt in range(3):
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+                s.bind(("127.0.0.1", 0))
+                self.port = s.getsockname()[1]
 
-        cfg = {
-            "log": {"loglevel": "none"},
-            "inbounds": [{
-                "tag": "in",
-                "listen": "127.0.0.1",
-                "port": self.port,
-                "protocol": "socks",
-                "settings": {"auth": "noauth"},
-            }],
-            "outbounds": self.outbounds,
-        }
-        fd, self._cfg_path = tempfile.mkstemp(prefix="agy_xray_", suffix=".json")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(cfg, f)
-        except Exception:
+            cfg = {
+                "log": {"loglevel": "none"},
+                "inbounds": [{
+                    "tag": "in",
+                    "listen": "127.0.0.1",
+                    "port": self.port,
+                    "protocol": "socks",
+                    "settings": {"auth": "noauth"},
+                }],
+                "outbounds": outs,
+            }
+            fd, self._cfg_path = tempfile.mkstemp(prefix="agy_xray_", suffix=".json")
             try:
-                os.close(fd)
-            except OSError:
-                pass
-            raise
-
-        self.proc = subprocess.Popen(
-            [self.xray_bin, "run", "-c", self._cfg_path],
-            env=clean_proxy_env(),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            **_subprocess_flags(),
-        )
-        deadline = time.monotonic() + self.startup_timeout
-        while time.monotonic() < deadline:
-            if self.proc.poll() is not None:
-                rc = self.proc.returncode
-                err_txt = ""
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f)
+            except Exception:
                 try:
-                    err_txt = (self.proc.stderr.read() or b"").decode("utf-8", "replace").strip()
-                except Exception:
+                    os.close(fd)
+                except OSError:
                     pass
-                self._cleanup()
-                raise CheckerError(err_txt or f"xray exited with code {rc}")
+                raise
+
+            err_fd, self._err_path = tempfile.mkstemp(prefix="agy_xray_err_", suffix=".log")
+            err_fh = os.fdopen(err_fd, "wb")
             try:
-                with socket.create_connection(("127.0.0.1", self.port), timeout=0.2):
-                    return self
-            except OSError:
-                time.sleep(0.05)
+                self.proc = subprocess.Popen(
+                    [self.xray_bin, "run", "-c", self._cfg_path],
+                    env=clean_proxy_env(),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=err_fh,
+                    **_subprocess_flags(),
+                )
+            finally:
+                err_fh.close()
+            deadline = time.monotonic() + self.startup_timeout
+            bind_conflict = False
+            while time.monotonic() < deadline:
+                if self.proc.poll() is not None:
+                    rc = self.proc.returncode
+                    err_txt = ""
+                    if self._err_path and os.path.isfile(self._err_path):
+                        try:
+                            with open(self._err_path, encoding="utf-8", errors="replace") as ef:
+                                err_txt = ef.read(4096).strip()
+                        except OSError:
+                            pass
+                    low_err = err_txt.lower()
+                    self._cleanup()
+                    if attempt < 2 and (
+                        "address already in use" in low_err
+                        or "only one usage of each socket address" in low_err
+                        or "bind" in low_err
+                    ):
+                        last_err = err_txt or f"xray exited with code {rc}"
+                        bind_conflict = True
+                        break
+                    raise CheckerError(err_txt or f"xray exited with code {rc}")
+                try:
+                    with socket.create_connection(("127.0.0.1", self.port), timeout=0.2):
+                        return self
+                except OSError:
+                    time.sleep(0.05)
+            if bind_conflict:
+                continue
+            self._cleanup()
+            raise CheckerError(last_err or "xray failed to listen on local SOCKS port in time")
 
         self._cleanup()
-        raise CheckerError("xray failed to listen on local SOCKS port in time")
+        raise CheckerError(last_err or "xray failed to bind local SOCKS port")
 
     def _cleanup(self):
         if self.proc is not None:
@@ -2056,18 +2126,15 @@ class XrayInstance:
                         self.proc.wait(timeout=1.0)
                     except Exception:
                         pass
-            if self.proc.stderr is not None:
-                try:
-                    self.proc.stderr.close()
-                except Exception:
-                    pass
             self.proc = None
-        if self._cfg_path and os.path.isfile(self._cfg_path):
-            try:
-                os.remove(self._cfg_path)
-            except OSError:
-                pass
-            self._cfg_path = None
+        for attr in ("_cfg_path", "_err_path"):
+            p = getattr(self, attr, None)
+            if p and os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            setattr(self, attr, None)
 
     def __exit__(self, *args):
         self._cleanup()

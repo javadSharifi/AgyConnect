@@ -166,6 +166,23 @@ class TestAgyVersion(unittest.TestCase):
                 self.assertIn(b"\r\n", raw, rel)
                 self.assertNotIn(b"\n", raw.replace(b"\r\n", b""), rel)
 
+    def test_safe_extract_zip_rejects_zip_slip(self):
+        import io
+        import zipfile
+
+        for evil_name in ("../../evil.txt", "/tmp/evil_abs.txt"):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as zf:
+                zf.writestr(evil_name, b"pwned")
+            buf.seek(0)
+            with tempfile.TemporaryDirectory() as td:
+                dest = os.path.join(td, "out")
+                os.makedirs(dest, exist_ok=True)
+                with zipfile.ZipFile(buf, "r") as zf:
+                    with self.assertRaises(ValueError):
+                        agy_version._safe_extract_zip(zf, dest)
+                self.assertFalse(os.path.exists(os.path.join(td, "evil.txt")))
+
 
 if __name__ == "__main__":
     unittest.main()

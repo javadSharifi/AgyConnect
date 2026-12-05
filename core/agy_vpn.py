@@ -429,7 +429,9 @@ def cleanup_orphan_vpn_configs(pdir=None):
     removed = 0
     try:
         for name in os.listdir(pdir):
-            if name.startswith("agy_vpn_") and name.endswith(".json"):
+            if (name.startswith("agy_vpn_") and name.endswith(".json")) or (
+                name.startswith("agy_xray_err_") and name.endswith(".log")
+            ):
                 try:
                     os.remove(os.path.join(pdir, name))
                     removed += 1
@@ -455,6 +457,7 @@ class ManagedTunnel:
         self.proc = None
         self.xray_pid = None
         self._cfg_path = None
+        self._err_path = None
         self._stop_frag = lambda: None
         self.protocol = ""
         self.label = ""
@@ -491,56 +494,80 @@ class ManagedTunnel:
                     "Xray-core binary not found. Run `agy-panel install-xray` or open Scanner to auto-download."
                 )
 
-            self.port = _free_loopback_port()
             os.makedirs(self.pdir, exist_ok=True)
-            cfg = agy_checker.build_managed_xray_config(
-                outs, self.port, log_file=_xray_log_path(self.pdir)
-            )
-            fd, self._cfg_path = tempfile.mkstemp(prefix="agy_vpn_", suffix=".json", dir=self.pdir)
-            try:
-                with os.fdopen(fd, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, indent=2)
-            except Exception:
+            last_err = None
+            for attempt in range(3):
+                self.port = _free_loopback_port()
+                cfg = agy_checker.build_managed_xray_config(
+                    outs, self.port, log_file=_xray_log_path(self.pdir)
+                )
+                fd, self._cfg_path = tempfile.mkstemp(prefix="agy_vpn_", suffix=".json", dir=self.pdir)
                 try:
-                    os.close(fd)
-                except OSError:
-                    pass
-                raise
-
-            self.proc = subprocess.Popen(
-                [xray_bin, "run", "-c", self._cfg_path],
-                env=agy_checker.clean_proxy_env(),
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                **agy_checker._subprocess_flags(),
-            )
-            self.xray_pid = self.proc.pid
-            if self.track_pid:
-                try:
-                    pid_file = os.path.join(self.pdir, "vpn_xray.pid")
-                    with open(pid_file, "w", encoding="utf-8") as pf:
-                        pf.write(f"{self.xray_pid}\n")
-                except OSError:
-                    pass
-            deadline = time.monotonic() + self.startup_timeout
-            while time.monotonic() < deadline:
-                if self.proc.poll() is not None:
-                    rc = self.proc.returncode
-                    err_txt = ""
+                    with os.fdopen(fd, "w", encoding="utf-8") as f:
+                        json.dump(cfg, f, indent=2)
+                except Exception:
                     try:
-                        err_txt = (self.proc.stderr.read() or b"").decode("utf-8", "replace").strip()
-                    except Exception:
+                        os.close(fd)
+                    except OSError:
                         pass
-                    raise agy_checker.CheckerError(err_txt or f"xray exited with code {rc}")
-                try:
-                    with socket.create_connection(("127.0.0.1", self.port), timeout=0.25):
-                        self.proxy_url = f"http://127.0.0.1:{self.port}"
-                        return self
-                except OSError:
-                    time.sleep(0.05)
+                    raise
 
-            raise agy_checker.CheckerError("xray did not open local port in time")
+                err_fd, self._err_path = tempfile.mkstemp(
+                    prefix="agy_xray_err_", suffix=".log", dir=self.pdir
+                )
+                err_fh = os.fdopen(err_fd, "wb")
+                try:
+                    self.proc = subprocess.Popen(
+                        [xray_bin, "run", "-c", self._cfg_path],
+                        env=agy_checker.clean_proxy_env(),
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=err_fh,
+                        **agy_checker._subprocess_flags(),
+                    )
+                finally:
+                    err_fh.close()
+                self.xray_pid = self.proc.pid
+                if self.track_pid:
+                    try:
+                        pid_file = os.path.join(self.pdir, "vpn_xray.pid")
+                        with open(pid_file, "w", encoding="utf-8") as pf:
+                            pf.write(f"{self.xray_pid}\n")
+                    except OSError:
+                        pass
+                deadline = time.monotonic() + self.startup_timeout
+                bind_conflict = False
+                while time.monotonic() < deadline:
+                    if self.proc.poll() is not None:
+                        rc = self.proc.returncode
+                        err_txt = ""
+                        if self._err_path and os.path.isfile(self._err_path):
+                            try:
+                                with open(self._err_path, encoding="utf-8", errors="replace") as ef:
+                                    err_txt = ef.read(4096).strip()
+                            except OSError:
+                                pass
+                        low_err = err_txt.lower()
+                        if attempt < 2 and (
+                            "address already in use" in low_err
+                            or "only one usage of each socket address" in low_err
+                            or "bind" in low_err
+                        ):
+                            last_err = err_txt or f"xray exited with code {rc}"
+                            bind_conflict = True
+                            break
+                        raise agy_checker.CheckerError(err_txt or f"xray exited with code {rc}")
+                    try:
+                        with socket.create_connection(("127.0.0.1", self.port), timeout=0.25):
+                            self.proxy_url = f"http://127.0.0.1:{self.port}"
+                            return self
+                    except OSError:
+                        time.sleep(0.05)
+                if bind_conflict:
+                    self.stop()
+                    continue
+                raise agy_checker.CheckerError(last_err or "xray did not open local port in time")
+            raise agy_checker.CheckerError(last_err or "xray failed to bind local port")
         except Exception:
             self.stop()
             raise
@@ -578,12 +605,14 @@ class ManagedTunnel:
             except OSError:
                 pass
         self.xray_pid = None
-        if self._cfg_path and os.path.isfile(self._cfg_path):
-            try:
-                os.remove(self._cfg_path)
-            except OSError:
-                pass
-            self._cfg_path = None
+        for attr in ("_cfg_path", "_err_path"):
+            p = getattr(self, attr, None)
+            if p and os.path.isfile(p):
+                try:
+                    os.remove(p)
+                except OSError:
+                    pass
+            setattr(self, attr, None)
         try:
             self._stop_frag()
         except Exception:
@@ -956,7 +985,7 @@ def clear_saved_vpn_pool(pdir=None, preferred_port=8899):
             )
             port = agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=is_default)
             if port is not None:
-                send_proxy_control(port, "/_agy_vpn_reload", timeout=4.0)
+                send_proxy_control(port, "/_agy_vpn_reload", timeout=4.0, pdir=pdir)
         save_vpn_runtime(default_vpn_runtime(), pdir=pdir)
     return True, (
         f"Cleared {count} saved server(s) from Built-in VPN pool."
@@ -1001,6 +1030,7 @@ class VpnSupervisor:
         self._last_probe_at = 0.0
         self._degraded_retry_at = 0.0
         self._cooldown_until = {}  # index -> monotonic timestamp
+        self._gen = 0
 
     def _log(self, msg):
         try:
@@ -1062,76 +1092,93 @@ class VpnSupervisor:
     def _activate_index(self, idx, reason="", verify_probe=False):
         if maintenance_mode():
             return False, MAINTENANCE_MESSAGE_EN
-        servers = self._state.get("servers") or []
-        if not (0 <= idx < len(servers)):
-            return False, "invalid server index"
-        srv = servers[idx]
-        link = srv.get("link") or ""
-        tun = ManagedTunnel(
-            link,
-            base_text=self._state.get("base_text") or "",
-            anti_dpi=bool(self._state.get("anti_dpi")),
-            pdir=self.pdir,
-        )
+        with self._lock:
+            servers = self._state.get("servers") or []
+            if not (0 <= idx < len(servers)):
+                return False, "invalid server index"
+            srv_snapshot = copy.deepcopy(servers[idx])
+            base_text = self._state.get("base_text") or ""
+            anti_dpi = bool(self._state.get("anti_dpi"))
+            my_gen = self._gen
+
+        link = srv_snapshot.get("link") or ""
+        tun = ManagedTunnel(link, base_text=base_text, anti_dpi=anti_dpi, pdir=self.pdir)
+        ms = 0
         try:
             tun.start()
             if verify_probe:
                 st, ms, err = self._probe_fn(tun.proxy_url, check_antigravity=True)
                 if st != "ok":
                     raise agy_checker.CheckerError(err or f"probe status: {st}")
-                if ms > 0:
-                    srv["ping_ms"] = ms
         except Exception as exc:
             tun.stop()
-            srv["fail_count"] = int(srv.get("fail_count") or 0) + 1
-            srv["last_error"] = agy_checker._shorten(str(exc))
-            self._cooldown_until[idx] = time.monotonic() + FAILURE_COOLDOWN_SEC
-            return False, srv["last_error"]
+            err_short = agy_checker._shorten(str(exc))
+            with self._lock:
+                servers = self._state.get("servers") or []
+                if 0 <= idx < len(servers):
+                    servers[idx]["fail_count"] = int(servers[idx].get("fail_count") or 0) + 1
+                    servers[idx]["last_error"] = err_short
+                self._cooldown_until[idx] = time.monotonic() + FAILURE_COOLDOWN_SEC
+            return False, err_short
 
-        old = self._tunnel
-        self._tunnel = tun
-        try:
-            self._set_upstream_cb(tun.proxy_url)
-        except Exception as exc:
-            self._tunnel = old
-            tun.stop()
-            return False, str(exc)
+        with self._lock:
+            if self._stop_ev.is_set() or self._gen != my_gen or not self._state.get("enabled"):
+                tun.stop()
+                return False, "superseded by newer state"
+
+            servers = self._state.get("servers") or []
+            if not (0 <= idx < len(servers)):
+                tun.stop()
+                return False, "server list changed"
+            srv = servers[idx]
+            if ms > 0:
+                srv["ping_ms"] = ms
+
+            old = self._tunnel
+            self._tunnel = tun
+            try:
+                self._set_upstream_cb(tun.proxy_url)
+            except Exception as exc:
+                self._tunnel = old
+                tun.stop()
+                return False, str(exc)
+
+            prev_idx = int(self._state.get("active_index") or 0)
+            self._state["active_index"] = idx
+            if reason:
+                self._state["last_switch_reason"] = reason
+                self._runtime["switch_count"] = int(self._runtime.get("switch_count") or 0) + 1
+                self._runtime["last_switch_reason"] = reason
+            srv["fail_count"] = 0
+            srv["last_error"] = ""
+            srv["status"] = "ok"
+            if idx != prev_idx or reason:
+                save_vpn_state(self._state, self.pdir)
+                self._state_mtime = self._read_state_mtime()
+
+            self._consec_failures = 0
+            self._blocked_hits = 0
+            self._degraded_retry_at = 0.0
+            self._last_probe_at = time.monotonic()
+            self._runtime.update({
+                "enabled": True,
+                "status": "connected",
+                "proxy_url": tun.proxy_url,
+                "listen_port": tun.port,
+                "active_index": idx,
+                "active_name": srv.get("name") or f"Server #{idx + 1}",
+                "active_cc": srv.get("country_code") or "",
+                "active_ip": srv.get("ip") or "",
+                "active_speed_kbps": float(srv.get("speed_kbps") or 0.0),
+                "active_ping_ms": int(srv.get("ping_ms") or 0),
+                "pool_size": len(servers),
+                "last_error": "",
+                "xray_pid": tun.xray_pid,
+            })
+            self._write_runtime()
+
         if old is not None:
             old.stop()
-
-        prev_idx = int(self._state.get("active_index") or 0)
-        self._state["active_index"] = idx
-        if reason:
-            self._state["last_switch_reason"] = reason
-            self._runtime["switch_count"] = int(self._runtime.get("switch_count") or 0) + 1
-            self._runtime["last_switch_reason"] = reason
-        srv["fail_count"] = 0
-        srv["last_error"] = ""
-        srv["status"] = "ok"
-        if idx != prev_idx or reason:
-            save_vpn_state(self._state, self.pdir)
-            self._state_mtime = self._read_state_mtime()
-
-        self._consec_failures = 0
-        self._blocked_hits = 0
-        self._degraded_retry_at = 0.0
-        self._last_probe_at = time.monotonic()
-        self._runtime.update({
-            "enabled": True,
-            "status": "connected",
-            "proxy_url": tun.proxy_url,
-            "listen_port": tun.port,
-            "active_index": idx,
-            "active_name": srv.get("name") or f"Server #{idx + 1}",
-            "active_cc": srv.get("country_code") or "",
-            "active_ip": srv.get("ip") or "",
-            "active_speed_kbps": float(srv.get("speed_kbps") or 0.0),
-            "active_ping_ms": int(srv.get("ping_ms") or 0),
-            "pool_size": len(servers),
-            "last_error": "",
-            "xray_pid": tun.xray_pid,
-        })
-        self._write_runtime()
         self._log(
             f"connected #{idx + 1}/{len(servers)}: {self._runtime['active_name']} "
             f"({self._runtime['active_cc'] or '?'}) via {tun.proxy_url}"
@@ -1140,19 +1187,21 @@ class VpnSupervisor:
         return True, ""
 
     def _activate_with_fallback(self, start_idx=0, reason="", verify_probe=False, deadline=None):
-        servers = self._state.get("servers") or []
-        if not servers:
-            self._clear_active_tunnel(status="error", error="no servers configured")
-            return False
+        with self._lock:
+            servers = self._state.get("servers") or []
+            if not servers:
+                self._clear_active_tunnel(status="error", error="no servers configured")
+                return False
+            n_servers = len(servers)
+            my_gen = self._gen
+            order = [((start_idx + off) % n_servers) for off in range(n_servers)]
+            now = time.monotonic()
+            fresh = [i for i in order if self._cooldown_until.get(i, 0) <= now]
+            stale = [i for i in order if i not in fresh]
 
-        order = [((start_idx + off) % len(servers)) for off in range(len(servers))]
-        now = time.monotonic()
-        # Try non-cooled-down servers first, then cooled-down ones as last resort
-        fresh = [i for i in order if self._cooldown_until.get(i, 0) <= now]
-        stale = [i for i in order if i not in fresh]
         last_err = ""
         for idx in fresh + stale:
-            if self._stop_ev.is_set():
+            if self._stop_ev.is_set() or self._gen != my_gen:
                 return False
             if deadline is not None and time.monotonic() >= deadline:
                 break
@@ -1162,25 +1211,29 @@ class VpnSupervisor:
             last_err = err
             self._log(f"server #{idx + 1} failed ({err}); trying next backup...")
 
-        err_msg = last_err or "all servers unavailable"
-        tun_ip = detect_tun_interface_ip()
-        if tun_ip:
-            err_msg = (
-                f"{err_msg} (external TUN VPN {tun_ip} active — disable external TUN "
-                f"or keep Built-in VPN OFF to avoid double-tunneling)"
+        with self._lock:
+            if self._stop_ev.is_set() or self._gen != my_gen:
+                return False
+            err_msg = last_err or "all servers unavailable"
+            tun_ip = detect_tun_interface_ip()
+            if tun_ip:
+                err_msg = (
+                    f"{err_msg} (external TUN VPN {tun_ip} active — disable external TUN "
+                    f"or keep Built-in VPN OFF to avoid double-tunneling)"
+                )
+            self._degraded_retry_at = time.monotonic() + DEGRADED_RETRY_SEC
+            self._clear_active_tunnel(status="degraded", error=err_msg)
+            agy_checker.log_kit_event(
+                "WARN",
+                "vpn:all-failed",
+                f"All {n_servers} Built-in VPN servers failed: {err_msg}",
+                pdir=self.pdir,
             )
-        self._degraded_retry_at = time.monotonic() + DEGRADED_RETRY_SEC
-        self._clear_active_tunnel(status="degraded", error=err_msg)
-        agy_checker.log_kit_event(
-            "WARN",
-            "vpn:all-failed",
-            f"All {len(servers)} Built-in VPN servers failed: {err_msg}",
-            pdir=self.pdir,
-        )
         return False
 
     def _apply_loaded_state(self, initial_wait=None):
         with self._lock:
+            self._gen += 1
             if maintenance_mode():
                 disable_for_maintenance(self.pdir)
                 self._state = load_vpn_state(self.pdir)
@@ -1197,13 +1250,15 @@ class VpnSupervisor:
 
             deadline = (time.monotonic() + initial_wait) if initial_wait else None
             idx = int(self._state.get("active_index") or 0)
-            ok = self._activate_with_fallback(
-                start_idx=idx,
-                reason="",
-                verify_probe=False,
-                deadline=deadline,
-            )
-            if not ok and deadline is not None and time.monotonic() >= deadline:
+
+        ok = self._activate_with_fallback(
+            start_idx=idx,
+            reason="",
+            verify_probe=False,
+            deadline=deadline,
+        )
+        if not ok and deadline is not None and time.monotonic() >= deadline:
+            with self._lock:
                 self._degraded_retry_at = 0.0
                 self._probe_requested = True
                 self._wake_ev.set()
@@ -1212,7 +1267,8 @@ class VpnSupervisor:
         with self._lock:
             self._stop_ev.clear()
             cleanup_orphan_vpn_configs(self.pdir)
-            self._apply_loaded_state(initial_wait=initial_wait)
+        self._apply_loaded_state(initial_wait=initial_wait)
+        with self._lock:
             if maintenance_mode():
                 self._stop_ev.set()
                 return
@@ -1223,8 +1279,10 @@ class VpnSupervisor:
                 self._thread.start()
 
     def stop(self):
-        self._stop_ev.set()
-        self._wake_ev.set()
+        with self._lock:
+            self._gen += 1
+            self._stop_ev.set()
+            self._wake_ev.set()
         th = self._thread
         if th is not None and th.is_alive() and th is not threading.current_thread():
             th.join(timeout=2.0)
@@ -1233,10 +1291,11 @@ class VpnSupervisor:
 
     def reload(self):
         with self._lock:
+            self._gen += 1
             self._cooldown_until.clear()
             self._degraded_retry_at = 0.0
-            self._apply_loaded_state(initial_wait=None)
-            return self.status()
+        self._apply_loaded_state(initial_wait=None)
+        return self.status()
 
     def status(self):
         with self._lock:
@@ -1291,11 +1350,11 @@ class VpnSupervisor:
                 f"Switching Built-in VPN away from server #{cur + 1}: {reason}",
                 pdir=self.pdir,
             )
-            return self._activate_with_fallback(
-                start_idx=next_idx,
-                reason=reason,
-                verify_probe=True,
-            )
+        return self._activate_with_fallback(
+            start_idx=next_idx,
+            reason=reason,
+            verify_probe=True,
+        )
 
     def _monitor_loop(self):
         while not self._stop_ev.is_set():
@@ -1303,6 +1362,13 @@ class VpnSupervisor:
             self._wake_ev.clear()
             if self._stop_ev.is_set():
                 break
+
+            need_reload = False
+            failover_reason = None
+            need_probe = False
+            reactive = False
+            blocked_flag = False
+            proxy_url = ""
 
             with self._lock:
                 cur_mtime = self._read_state_mtime()
@@ -1315,30 +1381,37 @@ class VpnSupervisor:
                         self._state_mtime = cur_mtime
                     else:
                         self._cooldown_until.clear()
-                        self._apply_loaded_state(initial_wait=None)
+                        need_reload = True
+
+                if not need_reload:
+                    if not self._state.get("enabled") or not self._state.get("servers"):
                         continue
 
-                if not self._state.get("enabled") or not self._state.get("servers"):
-                    continue
+                    tun = self._tunnel
+                    if tun is None or not tun.is_alive():
+                        if self._runtime.get("status") == "degraded" and time.monotonic() < self._degraded_retry_at:
+                            continue
+                        failover_reason = "tunnel process exited" if tun is not None else "retrying degraded pool"
+                    else:
+                        now = time.monotonic()
+                        need_probe = self._probe_requested or (now - self._last_probe_at >= self.watchdog_interval)
+                        reactive = self._probe_requested
+                        blocked_flag = self._blocked_hits > 0
+                        self._probe_requested = False
+                        proxy_url = tun.proxy_url
 
-                tun = self._tunnel
-                if tun is None or not tun.is_alive():
-                    if self._runtime.get("status") == "degraded" and time.monotonic() < self._degraded_retry_at:
-                        continue
-                    self._failover("tunnel process exited" if tun is not None else "retrying degraded pool")
-                    continue
-
-                now = time.monotonic()
-                need_probe = self._probe_requested or (now - self._last_probe_at >= self.watchdog_interval)
-                reactive = self._probe_requested
-                blocked_flag = self._blocked_hits > 0
-                self._probe_requested = False
-                proxy_url = tun.proxy_url
+            if need_reload:
+                self._apply_loaded_state(initial_wait=None)
+                continue
+            if failover_reason is not None:
+                self._failover(failover_reason)
+                continue
 
             if not need_probe or not proxy_url:
                 continue
 
             st, ms, err = self._probe_fn(proxy_url, check_antigravity=(blocked_flag or reactive))
+            failover_reason2 = None
             with self._lock:
                 self._last_probe_at = time.monotonic()
                 # Ensure state/tunnel didn't change mid-probe
@@ -1352,22 +1425,45 @@ class VpnSupervisor:
                         self._write_runtime()
                     continue
                 if st == "blocked":
-                    self._failover(f"blocked ({err or 'HTTP 403'})")
+                    failover_reason2 = f"blocked ({err or 'HTTP 403'})"
                 elif reactive or self._consec_failures >= 1:
-                    self._failover(err or f"probe {st}")
+                    failover_reason2 = err or f"probe {st}"
                 else:
                     # Wait for one more strike on background idle probes to avoid transient jitter
                     self._consec_failures += 1
                     self._probe_requested = True
+            if failover_reason2 is not None:
+                self._failover(failover_reason2)
 
 
-def send_proxy_control(port, path="/_agy_vpn_status", timeout=5.0):
+def _read_control_token(pdir=None):
+    path = os.path.join(_proxy_dir(pdir), "proxy.token")
+    try:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as f:
+                return f.read().strip()
+    except OSError:
+        pass
+    return ""
+
+
+def send_proxy_control(port, path="/_agy_vpn_status", timeout=5.0, pdir=None):
     """Query `127.0.0.1:<port>` directly for `/_agy_vpn_status` or `/_agy_vpn_reload`."""
+    method = "POST" if path == "/_agy_vpn_reload" else "GET"
+    tok = _read_control_token(pdir)
+    hdrs = [
+        f"{method} {path} HTTP/1.1",
+        f"Host: 127.0.0.1:{port}",
+        "Connection: close",
+    ]
+    if method == "POST":
+        hdrs.append("Content-Length: 0")
+    if tok:
+        hdrs.append(f"X-Agy-Token: {tok}")
     try:
         with socket.create_connection(("127.0.0.1", int(port)), timeout=timeout) as s:
             s.settimeout(timeout)
-            req = f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-            s.sendall(req.encode("ascii"))
+            s.sendall(("\r\n".join(hdrs) + "\r\n\r\n").encode("ascii"))
             buf = b""
             while True:
                 chunk = s.recv(8192)
@@ -1399,7 +1495,7 @@ def sync_proxy_daemon(preferred_port=8899, pdir=None, timeout=6.0):
     )
     port = agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=is_default)
     if port is not None:
-        res = send_proxy_control(port, "/_agy_vpn_reload", timeout=timeout)
+        res = send_proxy_control(port, "/_agy_vpn_reload", timeout=timeout, pdir=pdir)
         if (
             isinstance(res, dict)
             and res.get("supported")
@@ -1413,8 +1509,16 @@ def sync_proxy_daemon(preferred_port=8899, pdir=None, timeout=6.0):
                 with open(pid_file, encoding="utf-8") as f:
                     raw = f.read().strip()
                 if raw.isdigit():
-                    import signal
-                    os.kill(int(raw), signal.SIGTERM)
+                    old_pid = int(raw)
+                    if sys.platform == "win32":
+                        subprocess.run(
+                            ["taskkill", "/PID", str(old_pid), "/T", "/F"],
+                            capture_output=True,
+                            **agy_checker._subprocess_flags(),
+                        )
+                    else:
+                        import signal
+                        os.kill(old_pid, signal.SIGTERM)
                     deadline = time.monotonic() + 2.5
                     while time.monotonic() < deadline and agy_launcher.is_proxy_healthy(port):
                         time.sleep(0.1)
@@ -1429,7 +1533,7 @@ def sync_proxy_daemon(preferred_port=8899, pdir=None, timeout=6.0):
     )
     if issue is not None:
         return False, issue.problem_en, load_vpn_runtime(pdir)
-    res = send_proxy_control(new_port, "/_agy_vpn_status", timeout=3.0) or load_vpn_runtime(pdir)
+    res = send_proxy_control(new_port, "/_agy_vpn_status", timeout=3.0, pdir=pdir) or load_vpn_runtime(pdir)
     return True, f"Proxy & Built-in VPN ready on 127.0.0.1:{new_port}.", res
 
 
@@ -1520,7 +1624,7 @@ def disable_builtin_vpn(pdir=None, preferred_port=8899):
     )
     port = agy_launcher.find_healthy_port(preferred_port, pdir, check_fallbacks=is_default)
     if port is not None:
-        res = send_proxy_control(port, "/_agy_vpn_reload", timeout=4.0)
+        res = send_proxy_control(port, "/_agy_vpn_reload", timeout=4.0, pdir=pdir)
         if isinstance(res, dict) and res.get("supported"):
             return True, "Built-in VPN turned OFF (local Antigravity proxy stays active)."
     save_vpn_runtime(default_vpn_runtime(), pdir=pdir)

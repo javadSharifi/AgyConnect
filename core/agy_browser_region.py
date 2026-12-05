@@ -291,16 +291,6 @@ class _CDPWebSocket:
     def settimeout(self, timeout):
         self._sock.settimeout(timeout)
 
-    def _recv_exact(self, n):
-        while len(self._buf) < n:
-            chunk = self._sock.recv(max(4096, n - len(self._buf)))
-            if not chunk:
-                raise EOFError("WebSocket closed")
-            self._buf.extend(chunk)
-        out = bytes(self._buf[:n])
-        del self._buf[:n]
-        return out
-
     def _send_frame(self, opcode, payload_bytes):
         mask_key = os.urandom(4)
         length = len(payload_bytes)
@@ -322,20 +312,39 @@ class _CDPWebSocket:
         data = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         self._send_frame(0x1, data)
 
+    def _ensure_bytes(self, n):
+        while len(self._buf) < n:
+            chunk = self._sock.recv(max(4096, n - len(self._buf)))
+            if not chunk:
+                raise EOFError("WebSocket closed")
+            self._buf.extend(chunk)
+
     def recv_json(self):
         chunks = []
         while True:
-            b1, b2 = self._recv_exact(2)
+            self._ensure_bytes(2)
+            b1, b2 = self._buf[0], self._buf[1]
             fin = (b1 & 0x80) != 0
             opcode = b1 & 0x0F
             masked = (b2 & 0x80) != 0
             length = b2 & 0x7F
+            offset = 2
             if length == 126:
-                length = struct.unpack("!H", self._recv_exact(2))[0]
+                self._ensure_bytes(4)
+                length = struct.unpack("!H", self._buf[2:4])[0]
+                offset = 4
             elif length == 127:
-                length = struct.unpack("!Q", self._recv_exact(8))[0]
-            mask_key = self._recv_exact(4) if masked else None
-            payload = self._recv_exact(length)
+                self._ensure_bytes(10)
+                length = struct.unpack("!Q", self._buf[2:10])[0]
+                offset = 10
+            mask_len = 4 if masked else 0
+            total = offset + mask_len + length
+            self._ensure_bytes(total)
+
+            mask_key = bytes(self._buf[offset:offset + 4]) if masked else None
+            payload = bytes(self._buf[offset + mask_len:total])
+            del self._buf[:total]
+
             if mask_key:
                 payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
 
@@ -536,7 +545,7 @@ class BrowserSession:
             exe,
             f"--user-data-dir={prof}",
             f"--remote-debugging-port={self.port}",
-            "--remote-allow-origins=*",
+            "--lang=en-US",
             "--no-first-run",
             "--no-default-browser-check",
             "--disable-sync",

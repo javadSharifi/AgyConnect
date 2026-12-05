@@ -234,8 +234,65 @@ class TestAutoAttachWatcherAndConflicts(unittest.TestCase):
         with open(os.path.join(pdir, "attached.pids"), "w", encoding="utf-8") as f:
             f.write("1001\n")
         with mock.patch.object(agy_launcher.sys, "platform", "win32"), \
+             mock.patch.object(agy_launcher, "_win32_process_has_proxy_env", return_value=False), \
              mock.patch.object(agy_launcher, "_list_win32_antigravity_pairs", return_value=[(4004, 500), (4005, 4004)]):
             self.assertEqual(agy_launcher.find_unattached_antigravity(pdir), [4004])
+
+        # Case 4: attached.pids is empty/stale, but process env already has AGY_PROXY_ATTACHED=1 -> should NOT relaunch
+        with open(os.path.join(pdir, "attached.pids"), "w", encoding="utf-8") as f:
+            f.write("")
+        with mock.patch.object(agy_launcher.sys, "platform", "win32"), \
+             mock.patch.object(agy_launcher, "_pid_alive", return_value=True), \
+             mock.patch.object(agy_launcher, "_win32_process_has_proxy_env", side_effect=lambda p: p == 5005), \
+             mock.patch.object(agy_launcher, "_list_win32_antigravity_pairs", return_value=[(5005, 500), (5006, 5005)]):
+            self.assertEqual(agy_launcher.find_unattached_antigravity(pdir), [])
+            recorded = agy_launcher._read_attached_pids(pdir)
+            self.assertIn(5005, recorded)
+            self.assertIn(5006, recorded)
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows PEB env check only")
+    def test_win32_process_has_proxy_env_reads_process_peb(self):
+        base_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k.upper() not in ("AGY_PROXY_ATTACHED", "HTTPS_PROXY", "HTTP_PROXY")
+        }
+        attached_env = dict(base_env, AGY_PROXY_ATTACHED="1")
+        code = "import sys, time; sys.stdout.write('1\\n'); sys.stdout.flush(); time.sleep(5)"
+        p_clean = subprocess.Popen(
+            [sys.executable, "-c", code],
+            env=base_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        p_attached = subprocess.Popen(
+            [sys.executable, "-c", code],
+            env=attached_env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        try:
+            p_clean.stdout.readline()
+            p_attached.stdout.readline()
+            self.assertFalse(agy_launcher._win32_process_has_proxy_env(p_clean.pid))
+            self.assertTrue(agy_launcher._win32_process_has_proxy_env(p_attached.pid))
+        finally:
+            for p in (p_clean, p_attached):
+                try:
+                    if p.stdout:
+                        p.stdout.close()
+                except Exception:
+                    pass
+                try:
+                    p.terminate()
+                    p.wait(timeout=2)
+                except Exception:
+                    try:
+                        p.kill()
+                    except Exception:
+                        pass
 
     def test_run_watch_throttles_repeated_relaunches(self):
         import types

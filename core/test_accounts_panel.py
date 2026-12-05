@@ -255,7 +255,12 @@ class TestAccountSwitcherCore(unittest.TestCase):
         self.assertTrue(res1["profile_name"].startswith("account-"))
 
         # 2. When DB & app_storage appear later for the same account, auto_save syncs them
-        db_path = os.path.join(self.home, ".config", "Antigravity", "User", "globalStorage", "state.vscdb")
+        if sys.platform == "win32":
+            db_path = os.path.join(self.home, "AppData", "Roaming", "Antigravity", "User", "globalStorage", "state.vscdb")
+        elif sys.platform == "darwin":
+            db_path = os.path.join(self.home, "Library", "Application Support", "Antigravity", "User", "globalStorage", "state.vscdb")
+        else:
+            db_path = os.path.join(self.home, ".config", "Antigravity", "User", "globalStorage", "state.vscdb")
         os.makedirs(os.path.dirname(db_path), exist_ok=True)
         con = sqlite3.connect(db_path)
         con.execute("CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT)")
@@ -369,6 +374,7 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
         with mock.patch.object(agy_launcher, "run_diagnostics", return_value=ok_diag), \
              mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", port)), \
              mock.patch.object(agy_launcher, "_list_antigravity_pids", return_value=[111]), \
+             mock.patch.object(agy_launcher, "find_unattached_antigravity", return_value=[111]), \
              mock.patch.object(agy_launcher, "is_process_attached", return_value=False), \
              mock.patch.object(agy_launcher, "run_one_click", return_value=0) as m_launch:
             ok, msg = agy_panel.auto_startup_connect(preferred_port=port, pdir=self.pdir)
@@ -380,6 +386,7 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
         with mock.patch.object(agy_launcher, "run_diagnostics", return_value=ok_diag), \
              mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", port)), \
              mock.patch.object(agy_launcher, "_list_antigravity_pids", return_value=[111]), \
+             mock.patch.object(agy_launcher, "find_unattached_antigravity", return_value=[]), \
              mock.patch.object(agy_launcher, "is_process_attached", return_value=True), \
              mock.patch.object(agy_launcher, "run_one_click", return_value=0) as m_launch:
             ok, msg = agy_panel.auto_startup_connect(preferred_port=port, pdir=self.pdir)
@@ -415,6 +422,7 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
              mock.patch.object(agy_panel, "resolve_conflicting_unlockers", return_value=True) as m_res, \
              mock.patch.object(agy_panel, "enable_proxy_service", return_value=(True, "ok", port)), \
              mock.patch.object(agy_launcher, "_list_antigravity_pids", return_value=[111]), \
+             mock.patch.object(agy_launcher, "find_unattached_antigravity", return_value=[]), \
              mock.patch.object(agy_launcher, "is_process_attached", return_value=True):
             ok, msg = agy_panel.auto_startup_connect(preferred_port=port, pdir=self.pdir)
             self.assertTrue(ok, msg)
@@ -498,6 +506,48 @@ class TestTerminalPanelAndServiceToggle(unittest.TestCase):
         opened_urls = [c[0][0] for c in mock_open.call_args_list]
         self.assertEqual(opened_urls[0], "https://t.me/+oaiLS5lL1bk3OTk0")
         self.assertTrue(opened_urls[1].startswith("https://github.com/"))
+
+    def test_dpapi_roundtrip_and_state_protection(self):
+        sample = {
+            "name": "dpapi-test",
+            "keyring": "go-keyring-base64:eyJhY2Nlc3NfdG9rZW4iOiJzZWNyZXQifQ==",
+            "files": {"cli": '{"refresh_token":"ref-dpapi"}'},
+            "dbs": {"/tmp/state.vscdb": {"antigravityAuthStatus": '{"email":"u@example.com"}'}},
+        }
+        protected = agy_accounts._protect_state_dict(sample)
+        if sys.platform == "win32":
+            self.assertTrue(protected["keyring"].startswith(agy_accounts._DPAPI_PREFIX))
+            self.assertTrue(protected["files"]["cli"].startswith(agy_accounts._DPAPI_PREFIX))
+            self.assertTrue(
+                protected["dbs"]["/tmp/state.vscdb"]["antigravityAuthStatus"].startswith(
+                    agy_accounts._DPAPI_PREFIX
+                )
+            )
+        restored = agy_accounts._unprotect_state_dict(protected)
+        self.assertEqual(restored["keyring"], sample["keyring"])
+        self.assertEqual(restored["files"], sample["files"])
+        self.assertEqual(restored["dbs"], sample["dbs"])
+
+    def test_disable_proxy_service_stops_proxy_and_watchdog(self):
+        os.makedirs(self.pdir, exist_ok=True)
+        for fname, val in (
+            ("watch.pid", "11111\n"),
+            ("proxy.pid", "22222\n"),
+            ("proxy.port", "8899\n"),
+            ("proxy.token", "tok-123\n"),
+        ):
+            with open(os.path.join(self.pdir, fname), "w", encoding="utf-8") as fh:
+                fh.write(val)
+        stopped = []
+        with mock.patch.object(agy_panel, "_stop_pid", side_effect=lambda pid, **kw: stopped.append(pid) or True), \
+             mock.patch.object(agy_launcher, "find_healthy_port", return_value=None), \
+             mock.patch("subprocess.run", return_value=mock.Mock(returncode=0, stdout="", stderr="")):
+            ok, msg = agy_panel.disable_proxy_service(preferred_port=8899, pdir=self.pdir)
+        self.assertTrue(ok, msg)
+        self.assertIn(11111, stopped)
+        self.assertIn(22222, stopped)
+        for fname in ("watch.pid", "proxy.pid", "proxy.port", "proxy.token"):
+            self.assertFalse(os.path.exists(os.path.join(self.pdir, fname)), fname)
 
 
 if __name__ == "__main__":

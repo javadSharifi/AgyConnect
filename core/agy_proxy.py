@@ -38,6 +38,8 @@ LEAF_DIR = os.path.join(BASE, "leaves")
 LOG = os.path.join(BASE, "proxy.log")
 PORT_FILE = os.path.join(BASE, "proxy.port")
 PID_FILE = os.path.join(BASE, "proxy.pid")
+TOKEN_FILE = os.path.join(BASE, "proxy.token")
+_CONTROL_TOKEN = ""
 CA_CERT = os.path.join(CA_DIR, "ca.pem")
 CA_KEY = os.path.join(CA_DIR, "ca.key")
 CA_BUNDLE = os.path.join(CA_DIR, "ca-bundle.pem")
@@ -77,7 +79,14 @@ REPEAT_RUN = 50
 LISTEN_PORT = 8899
 FALLBACK_PORTS = tuple(range(8900, 8910))
 UPSTREAM_PROXY = None
+_UPSTREAM_LOCK = threading.Lock()
 VPN_SUPERVISOR = None
+
+
+def _get_runtime_upstream():
+    """Return the active UPSTREAM_PROXY under lock."""
+    with _UPSTREAM_LOCK:
+        return UPSTREAM_PROXY
 
 ALLOWED_METHODS = {
     b"GET", b"POST", b"PUT", b"DELETE", b"PATCH", b"HEAD", b"OPTIONS",
@@ -174,7 +183,7 @@ def _find_openssl():
         here_dir = os.path.dirname(os.path.abspath(__file__))
         win_candidates = [
             os.path.join(here_dir, "openssl", "openssl.exe"),
-            os.path.join(PROXY_DIR, "openssl", "openssl.exe"),
+            os.path.join(BASE, "openssl", "openssl.exe"),
         ]
         for env_var in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA", "SystemDrive"):
             root = os.environ.get(env_var)
@@ -926,7 +935,7 @@ def _resolve_doh_infos(host, port, timeout=3.0):
             ]
 
     qname = urllib.parse.quote(key, safe="")
-    ctx = ssl.create_default_context()
+    ctx = UPSTREAM_CTX
     per_try = max(1.0, min(float(timeout), 3.0))
     for rtype, rcode in (("A", 1), ("AAAA", 28)):
         for doh_ip, path_prefix in _DOH_ENDPOINTS:
@@ -1177,7 +1186,7 @@ def open_upstream_tcp(hhost, hport, budget=CONNECT_TIMEOUT):
     """Open raw TCP tunnel to `hhost:hport` (direct or via UPSTREAM_PROXY)."""
     last_exc = None
     for attempt in range(UPSTREAM_CONNECT_ATTEMPTS):
-        up = UPSTREAM_PROXY
+        up = _get_runtime_upstream()
         use_up = _upstream_usable(up, hhost, hport)
         sup = VPN_SUPERVISOR
         try:
@@ -1267,7 +1276,7 @@ def connect_upstream(hhost, hport=443):
     """Open + TLS-wrap the upstream connection with layered timeouts."""
     last_exc = None
     for attempt in range(UPSTREAM_CONNECT_ATTEMPTS):
-        up = UPSTREAM_PROXY
+        up = _get_runtime_upstream()
         use_up = _upstream_usable(up, hhost, hport)
         sup = VPN_SUPERVISOR
         raw = None
@@ -2511,7 +2520,14 @@ def handle(client, sem_acquired=False):
             except Exception:
                 pass
             return
-        if method_b in (b"GET", b"POST") and target_b in (b"/_agy_vpn_status", b"/_agy_vpn_reload"):
+        if target_b in (b"/_agy_vpn_status", b"/_agy_vpn_reload"):
+            ok, err_resp = _is_valid_control_request(head_bytes, method_b, target_b)
+            if not ok:
+                try:
+                    client.sendall(err_resp)
+                except Exception:
+                    pass
+                return
             _handle_vpn_control(client, target_b)
             return
 
@@ -2656,12 +2672,29 @@ def bind_listener(preferred_port=8899, strict=False):
 
 
 def _write_runtime_files(port):
+    global _CONTROL_TOKEN
     os.makedirs(BASE, exist_ok=True)
-    for path, val in ((PORT_FILE, str(port)), (PID_FILE, str(os.getpid()))):
+    if not _CONTROL_TOKEN:
+        _CONTROL_TOKEN = uuid.uuid4().hex
+    for path, val, mode in (
+        (PORT_FILE, str(port), None),
+        (PID_FILE, str(os.getpid()), None),
+        (TOKEN_FILE, _CONTROL_TOKEN, 0o600),
+    ):
         tmp = f"{path}.{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(val + "\n")
+        if mode is not None and os.name == "posix":
+            try:
+                os.chmod(tmp, mode)
+            except OSError:
+                pass
         os.replace(tmp, path)
+        if mode is not None and os.name == "posix":
+            try:
+                os.chmod(path, mode)
+            except OSError:
+                pass
 
 
 def _cleanup_runtime_files():
@@ -2672,12 +2705,33 @@ def _cleanup_runtime_files():
         return
     if owner_pid != str(os.getpid()):
         return
-    for path in (PORT_FILE, PID_FILE):
+    for path in (PORT_FILE, PID_FILE, TOKEN_FILE):
         try:
             if os.path.exists(path):
                 os.remove(path)
         except OSError:
             pass
+
+
+def _is_valid_control_request(head_bytes, method_b, target_b):
+    """Reject cross-origin / DNS-rebinding / unauthenticated control calls."""
+    if target_b == b"/_agy_vpn_reload" and method_b != b"POST":
+        return False, RESP_NOT_ALLOWED
+    if target_b == b"/_agy_vpn_status" and method_b not in (b"GET", b"POST"):
+        return False, RESP_NOT_ALLOWED
+
+    host_val = (_header_value(head_bytes, b"host") or b"").decode("latin1", "replace")
+    host_only = host_val.split(":", 1)[0].strip("[]").lower()
+    if host_only not in ("127.0.0.1", "localhost", "::1"):
+        return False, RESP_BAD_REQUEST
+
+    if _CONTROL_TOKEN:
+        tok = (_header_value(head_bytes, b"x-agy-token") or b"").decode("ascii", "replace")
+        if tok != _CONTROL_TOKEN:
+            return False, (
+                b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+    return True, None
 
 
 def _install_exception_hooks():
@@ -2694,6 +2748,8 @@ def _install_exception_hooks():
 
 def serve_forever(srv, stop_event=None):
     """Accept client connections, surviving transient errors and respecting CONN_SEM."""
+    if stop_event is not None:
+        srv.settimeout(0.5)
     while stop_event is None or not stop_event.is_set():
         try:
             c, _ = srv.accept()
@@ -2725,22 +2781,25 @@ def _set_runtime_upstream(proxy_url):
     """Atomically switch active UPSTREAM_PROXY (called by VPN supervisor)."""
     global UPSTREAM_PROXY
     if not proxy_url:
-        UPSTREAM_PROXY = None
+        with _UPSTREAM_LOCK:
+            UPSTREAM_PROXY = None
         return
     up = parse_upstream(proxy_url)
     validate_upstream_not_self(up, LISTEN_PORT)
-    UPSTREAM_PROXY = up
+    with _UPSTREAM_LOCK:
+        UPSTREAM_PROXY = up
 
 
 def _handle_vpn_control(client, target_b):
     """Respond to local loopback /_agy_vpn_status and /_agy_vpn_reload requests."""
     sup = VPN_SUPERVISOR
     if sup is None:
+        up = _get_runtime_upstream()
         payload = {
             "ok": True,
             "supported": False,
-            "mode": "manual" if UPSTREAM_PROXY else "direct",
-            "upstream": UPSTREAM_PROXY.display() if UPSTREAM_PROXY else "",
+            "mode": "manual" if up else "direct",
+            "upstream": up.display() if up else "",
         }
     elif target_b == b"/_agy_vpn_reload":
         payload = sup.reload()

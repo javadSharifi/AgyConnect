@@ -1275,11 +1275,8 @@ class SafePasteArea(TextArea):
         if self._buffered_text is not None:
             if self.text == self._preview_text:
                 return self._buffered_text
-            if not self.text.strip():
-                self._buffered_text = None
-                self._preview_text = None
-                return ""
-            return self._buffered_text
+            self._buffered_text = None
+            self._preview_text = None
         return self.text
 
     async def _on_paste(self, event) -> None:
@@ -1935,9 +1932,8 @@ class StarSupportModal(BaseModal):
     @on(Button.Pressed, "#btn-star-x")
     @on(Button.Pressed, "#btn-star-cancel")
     def action_cancel(self) -> None:
-        msg = self._ESCAPE_MESSAGES[min(self._escape_attempts, len(self._ESCAPE_MESSAGES) - 1)]
-        self._escape_attempts += 1
-        self._show_reaction(msg)
+        _mark_star_prompt_completed(self._pdir, action="dismissed")
+        self.dismiss("dismissed")
 
     @on(Button.Pressed, "#btn-star-already")
     def _on_already_starred(self) -> None:
@@ -1977,7 +1973,7 @@ class AgyConnectTUI(App):
 
     TITLE = f"AgyConnect v{agy_version.VERSION}"
     CSS = APP_CSS
-    ALLOW_SELECT = False
+    ALLOW_SELECT = True
 
     BINDINGS = [
         Binding("1", "switch_tab('tab-dashboard')", "Tabs", key_display="1-4"),
@@ -2044,6 +2040,11 @@ class AgyConnectTUI(App):
             ("pending", "Antigravity attachment"),
             ("pending", "Outbound IP & saved VPN ping check"),
         ]
+
+    def _set_state_fields(self, **kwargs) -> None:
+        """Apply state updates on the main UI thread."""
+        for k, v in kwargs.items():
+            setattr(self, k, v)
 
     def compose(self) -> ComposeResult:
         yield Static("Terminal too small — resize to >= 36x10", id="too-small-banner")
@@ -2470,6 +2471,7 @@ class AgyConnectTUI(App):
 
     def _finish_startup_gate(self) -> None:
         if self._startup_dismissed:
+            self._refresh_all_views()
             return
         self._startup_dismissed = True
         self.query_one("#startup-gate").add_class("hidden")
@@ -2548,7 +2550,7 @@ class AgyConnectTUI(App):
                 try:
                     pids = agy_launcher._list_antigravity_pids()
                     app_running = bool(pids)
-                    attached = bool(pids) and all(agy_launcher.is_process_attached(p, self.pdir) for p in pids)
+                    attached = app_running and not bool(agy_launcher.find_unattached_antigravity(self.pdir))
                     if app_running and not attached:
                         args = types.SimpleNamespace(port=self.preferred_port, keep=False, lang="en", no_gui=True)
                         rc = agy_launcher.run_one_click(args)
@@ -2618,7 +2620,7 @@ class AgyConnectTUI(App):
                 except Exception:
                     pass
 
-                self.ip_rep = ip_rep
+                self.call_from_thread(self._set_state_fields, ip_rep=ip_rep)
                 self.call_from_thread(self._set_step, 3, ip_state, ip_lbl)
             else:
                 self.call_from_thread(self._set_step, 2, "warn", "Skipped (proxy did not start)")
@@ -2633,18 +2635,27 @@ class AgyConnectTUI(App):
             agy_panel._auto_save_active_if_needed(self.pdir)
         except Exception:
             pass
+        new_sys_status = None
+        new_health_verdict = None
+        new_doctor_rep = None
         try:
-            self.sys_status = agy_panel.collect_system_status(self.preferred_port, self.pdir)
+            new_sys_status = agy_panel.collect_system_status(self.preferred_port, self.pdir)
         except Exception:
             pass
         try:
-            self.health_verdict = self._health_verdict(self.sys_status, self.ip_rep)
+            new_health_verdict = self._health_verdict(new_sys_status, self.ip_rep)
         except Exception:
-            self.health_verdict = None
+            new_health_verdict = None
         try:
-            self.doctor_rep = agy_accounts.doctor_accounts(pdir=self.pdir)
+            new_doctor_rep = agy_accounts.doctor_accounts(pdir=self.pdir)
         except Exception:
             pass
+        self.call_from_thread(
+            self._set_state_fields,
+            sys_status=new_sys_status,
+            health_verdict=new_health_verdict,
+            doctor_rep=new_doctor_rep,
+        )
 
         self.call_from_thread(
             lambda: self.query_one("#startup-subtitle", Static).update(
@@ -2692,8 +2703,7 @@ class AgyConnectTUI(App):
                     doc = agy_accounts.doctor_accounts(pdir=self.pdir)
                 except Exception:
                     doc = self.doctor_rep
-                self.sys_status = st
-                self.doctor_rep = doc
+                self.call_from_thread(self._set_state_fields, sys_status=st, doctor_rep=doc)
                 self.call_from_thread(self._refresh_all_views)
                 if saved_new:
                     label = res.get("email") or res.get("profile_name") or "account"
@@ -2727,7 +2737,10 @@ class AgyConnectTUI(App):
                         "google_error": str(exc),
                         "warnings": [str(exc)],
                     }
-                self.ip_rep = rep
+                self.call_from_thread(self._set_state_fields, ip_rep=rep)
+                cur_ip_rep = rep
+            else:
+                cur_ip_rep = self.ip_rep
             try:
                 st = agy_panel.collect_system_status(self.preferred_port, self.pdir)
             except Exception:
@@ -2743,15 +2756,19 @@ class AgyConnectTUI(App):
                     up = agy_version.check_for_updates(pdir=self.pdir, proxy_url=proxy_up, timeout=2.5)
                 except Exception:
                     up = None
-            self.sys_status = st
-            self.doctor_rep = doc
-            self.update_info = up
             try:
-                self.health_verdict = self._health_verdict(st, self.ip_rep)
+                hv = self._health_verdict(st, cur_ip_rep)
             except Exception:
-                self.health_verdict = None
-            if health and self.health_verdict:
-                verdict = self.health_verdict
+                hv = None
+            self.call_from_thread(
+                self._set_state_fields,
+                sys_status=st,
+                doctor_rep=doc,
+                update_info=up,
+                health_verdict=hv,
+            )
+            if health and hv:
+                verdict = hv
                 self.call_from_thread(
                     self.notify,
                     verdict["text"],
@@ -3453,7 +3470,7 @@ class AgyConnectTUI(App):
     def _run_ip_check(self, check_browser: bool = False) -> None:
         try:
             rep = agy_panel.check_ip_deep(check_browser=check_browser, pdir=self.pdir)
-            self.ip_rep = rep
+            self.call_from_thread(self._set_state_fields, ip_rep=rep)
             geo = rep.get("geo") or {}
             ip_s = geo.get("ip") or "-"
             cc_s = geo.get("country_code") or "?"
@@ -3466,14 +3483,17 @@ class AgyConnectTUI(App):
                 sev = "error"
             self.call_from_thread(self.notify, msg, severity=sev, timeout=5.0)
         except Exception as exc:
-            self.ip_rep = {
-                "ok": False,
-                "geo": {},
-                "antigravity_status": "error",
-                "antigravity_error": str(exc),
-                "google_error": str(exc),
-                "warnings": [str(exc)],
-            }
+            self.call_from_thread(
+                self._set_state_fields,
+                ip_rep={
+                    "ok": False,
+                    "geo": {},
+                    "antigravity_status": "error",
+                    "antigravity_error": str(exc),
+                    "google_error": str(exc),
+                    "warnings": [str(exc)],
+                },
+            )
             self.call_from_thread(self.notify, f"VPN / IP check failed: {exc}", severity="error", timeout=5.0)
         self.call_from_thread(self._refresh_status_worker, False)
 
@@ -3544,7 +3564,7 @@ class AgyConnectTUI(App):
         servers = vst.get("servers") or []
         if vst.get("enabled"):
             ok, msg = agy_vpn.disable_builtin_vpn(pdir=self.pdir, preferred_port=self.preferred_port)
-            self.ip_rep = None
+            self.call_from_thread(self._set_state_fields, ip_rep=None)
             self.call_from_thread(self.notify, msg, severity="information" if ok else "warning")
         elif servers:
             idx = int(vst.get("active_index") or 0)
@@ -3552,7 +3572,8 @@ class AgyConnectTUI(App):
             ok, msg, _ = agy_vpn.switch_vpn_server(idx, pdir=self.pdir, preferred_port=self.preferred_port)
             if ok:
                 try:
-                    self.ip_rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                    rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                    self.call_from_thread(self._set_state_fields, ip_rep=rep)
                 except Exception:
                     pass
             self.call_from_thread(self._hide_scan_progress)
@@ -3612,7 +3633,8 @@ class AgyConnectTUI(App):
             )
             if ok:
                 try:
-                    self.ip_rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                    rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                    self.call_from_thread(self._set_state_fields, ip_rep=rep)
                 except Exception:
                     pass
             self.call_from_thread(self.notify, msg, severity="information" if ok else "error")
@@ -3707,9 +3729,19 @@ class AgyConnectTUI(App):
             if hasattr(os, "startfile"):
                 os.startfile(active_cfg)  # type: ignore[attr-defined]
             elif sys.platform == "darwin":
-                subprocess.Popen(["open", active_cfg])
+                subprocess.Popen(
+                    ["open", active_cfg],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             else:
-                subprocess.Popen(["xdg-open", active_cfg])
+                subprocess.Popen(
+                    ["xdg-open", active_cfg],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
             self.notify(
                 f"Opened {active_cfg} ({count} config(s)). Paste/save there, then click Test configs.txt.",
                 timeout=5.0,
@@ -3946,14 +3978,17 @@ class AgyConnectTUI(App):
                 )
                 healthy = [r for r in results if r.status in ("ok", "reachable")]
 
-            self.last_scan_results = results
             source_kind = "free" if free_source else "custom"
-            self.last_scan_source = source_kind
+            self.call_from_thread(
+                self._set_state_fields,
+                last_scan_results=results,
+                last_scan_source=source_kind,
+            )
             active_cfg, _, _ = agy_panel._resolve_configs_file(self.pdir)
             agy_panel._save_healthy_configs(results, active_cfg, self.pdir)
 
             if not healthy:
-                self.vpn_table_mode = "scan"
+                self.call_from_thread(self._set_state_fields, vpn_table_mode="scan")
                 self.call_from_thread(
                     self.notify,
                     f"Scan complete ({len(results)} tested) — 0 healthy servers found.",
@@ -3975,10 +4010,11 @@ class AgyConnectTUI(App):
                 )
                 if ok_act:
                     try:
-                        self.ip_rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                        rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                        self.call_from_thread(self._set_state_fields, ip_rep=rep)
                     except Exception:
                         pass
-                self.vpn_table_mode = "pool"
+                self.call_from_thread(self._set_state_fields, vpn_table_mode="pool")
                 self.call_from_thread(
                     self.notify,
                     msg_act,
@@ -3986,7 +4022,7 @@ class AgyConnectTUI(App):
                     timeout=4.0,
                 )
             else:
-                self.vpn_table_mode = "scan"
+                self.call_from_thread(self._set_state_fields, vpn_table_mode="scan")
                 note = (
                     f" Scan/test only — Built-in VPN {agy_vpn.MAINTENANCE_LABEL}."
                     if connect_requested and agy_vpn.maintenance_mode()
@@ -4034,7 +4070,8 @@ class AgyConnectTUI(App):
         ok, msg, _ = agy_vpn.switch_vpn_server(idx, pdir=self.pdir, preferred_port=self.preferred_port)
         if ok:
             try:
-                self.ip_rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                self.call_from_thread(self._set_state_fields, ip_rep=rep)
             except Exception:
                 pass
         self.call_from_thread(self._hide_scan_progress)
@@ -4061,10 +4098,11 @@ class AgyConnectTUI(App):
         )
         if ok:
             try:
-                self.ip_rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                rep = agy_panel.check_ip_deep(timeout=5.0, pdir=self.pdir)
+                self.call_from_thread(self._set_state_fields, ip_rep=rep)
             except Exception:
                 pass
-        self.vpn_table_mode = "pool"
+        self.call_from_thread(self._set_state_fields, vpn_table_mode="pool")
         self.call_from_thread(self._hide_scan_progress)
         self.call_from_thread(self.notify, msg, severity="information" if ok else "error")
         self.call_from_thread(self._refresh_status_worker, False)
@@ -4208,7 +4246,7 @@ class AgyConnectTUI(App):
         self.call_from_thread(self.notify, "Checking GitHub for updates...", timeout=2.0)
         try:
             info = agy_version.check_for_updates(pdir=self.pdir, proxy_url=up, timeout=5.0, force=True)
-            self.update_info = info
+            self.call_from_thread(self._set_state_fields, update_info=info)
         except Exception as exc:
             self.call_from_thread(self.notify, f"Update check failed: {exc}", severity="error")
             return
