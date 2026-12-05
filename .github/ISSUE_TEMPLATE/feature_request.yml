@@ -1,0 +1,43 @@
+name: Feature Request
+description: Suggest a new feature or improvement for AgyConnect
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make AgyConnect better? Share it below!
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What problem does this feature solve, or what workflow would it improve?
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you would like this feature to work.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Target Platform(s)
+      options:
+        - All Platforms (macOS, Windows, Linux)
+        - macOS only
+        - Windows only
+        - Linux only
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context
+      description: Any extra details, screenshots, or references.

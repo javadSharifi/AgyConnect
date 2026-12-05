@@ -1,0 +1,70 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in AgyConnect
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug! Please fill in the details below and make sure to remove any personal proxy configs, subscription URLs, or account tokens before submitting.
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - macOS
+        - Windows
+        - Linux
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: AgyConnect & Python Version
+      description: Output of `python3 --version` and your AgyConnect release/commit.
+      placeholder: "e.g., Python 3.12.1, AgyConnect main / v1.x"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - Local Proxy / Region Fix
+        - Built-in V2Ray VPN / Scanner
+        - Account Switcher
+        - Control Center TUI / Classic Menu
+        - Installer / Launcher (Start-Mac / Start-Windows / Start-Linux)
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear and concise description of the bug.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce the issue?
+      placeholder: |
+        1. Run `...`
+        2. Click on `...`
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs (Sanitized)
+      description: Paste any relevant terminal output or sanitized lines from `agy-kit.log`. Remove personal IPs, configs, or tokens.
+      render: shell

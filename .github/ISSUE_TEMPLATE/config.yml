@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Telegram Community Support
+    url: https://t.me/+oaiLS5lL1bk3OTk0
+    about: Ask general usage questions and get help from the AgyConnect community.
+  - name: Security Vulnerability Report
+    url: https://github.com/javadSharifi/AgyConnect/security/advisories/new
+    about: Report security vulnerabilities privately instead of opening a public issue.
