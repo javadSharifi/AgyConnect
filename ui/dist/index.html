@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgyConnect — Control Center Dashboard</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2310141A'/%3E%3Cpath d='M36 8L14 36h16l-2 20 22-28H34l2-20z' fill='%234EDEA3'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&family=Geist:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="startup-overlay" class="startup-overlay">
+    <div class="startup-card">
+      <div class="spinner"></div>
+      <h3>Starting AgyConnect...</h3>
+      <p id="startup-step" class="muted small">Checking local proxy and environment...</p>
+    </div>
+  </div>
+
+  <!-- Top Command Bar -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" /></svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-title">AgyConnect</span>
+          <span id="version-badge" class="version-badge">2.0.0-dev</span>
+        </div>
+      </div>
+
+      <nav class="tabs" role="tablist" aria-label="Primary">
+        <button type="button" class="tab active" data-tab="dashboard">Dashboard</button>
+        <button type="button" class="tab" data-tab="vpn">VPN &amp; Scanner</button>
+        <button type="button" class="tab" data-tab="accounts">Accounts</button>
+        <button type="button" class="tab" data-tab="diagnostics">Diagnostics &amp; Updates</button>
+      </nav>
+
+      <div class="topbar-actions">
+        <button id="btn-notif-toggle" type="button" class="cmd-btn cmd-btn-secondary cmd-icon-btn" title="Disconnect &amp; IP Alerts" aria-label="Disconnect and IP Alerts">
+          <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+            <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+          </svg>
+        </button>
+        <a id="link-top-tg" href="https://t.me/+oaiLS5lL1bk3OTk0" target="_blank" rel="noopener noreferrer" class="cmd-btn cmd-btn-secondary cmd-icon-btn" title="Telegram Group" aria-label="Telegram Group">
+          <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71L12.6 16.3l-1.99 1.93c-.23.23-.42.42-.83.42z" />
+          </svg>
+        </a>
+        <a id="link-top-gh" href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="cmd-btn cmd-btn-secondary cmd-icon-btn" title="Star on GitHub" aria-label="Star on GitHub">
+          <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.58.11.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.54-3.88-1.54-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.78 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.39-5.25 5.67.41.35.78 1.05.78 2.12 0 1.53-.01 2.77-.01 3.14 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z" />
+          </svg>
+        </a>
+        <button id="btn-refresh" type="button" class="cmd-btn cmd-btn-secondary">
+          <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+          <span>Refresh</span>
+        </button>
+        <button id="btn-shutdown" type="button" class="cmd-btn cmd-btn-danger">
+          <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
+          </svg>
+          <span>Shutdown</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Tab 1: Dashboard -->
+    <section id="tab-dashboard" class="tab-panel active">
+      <div class="dash-workspace">
+        <!-- Persistent Status / Error Alert Banner -->
+        <div id="dash-alert-banner" class="dash-alert-banner hidden" role="alert">
+          <div class="dash-alert-content">
+            <span id="dash-alert-icon" class="dash-alert-icon" aria-hidden="true">!</span>
+            <div class="dash-alert-text">
+              <strong id="dash-alert-title" class="dash-alert-title">Connection Issue</strong>
+              <p id="dash-alert-desc" class="dash-alert-desc"></p>
+            </div>
+          </div>
+          <div id="dash-alert-actions" class="dash-alert-actions"></div>
+        </div>
+
+        <!-- Row 1: Core Connection Controls (Proxy + VPN & Exit IP) -->
+        <section aria-label="Core Services" class="dash-grid-2">
+          <!-- Card 1: Local MITM Proxy -->
+          <article class="dash-card">
+            <div class="dash-card-body">
+              <header class="dash-card-header">
+                <div class="dash-title-group">
+                  <svg class="dash-icon dash-icon-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  </svg>
+                  <h2 class="dash-heading">Local MITM Proxy</h2>
+                </div>
+                <span id="dash-proxy-badge" role="status" class="dash-pill is-primary">
+                  <span class="dash-pill-dot"></span>
+                  <span id="dash-proxy-status-text" class="dash-pill-text">Running</span>
+                </span>
+              </header>
+
+              <div class="dash-metrics-row">
+                <div class="dash-metric">
+                  <span class="dash-metric-label">Port</span>
+                  <span id="dash-proxy-port" class="dash-metric-lg">-</span>
+                </div>
+                <div class="dash-metric">
+                  <span class="dash-metric-label">CA Cert</span>
+                  <span id="dash-ca-cert" class="dash-metric-md dash-text-primary">-</span>
+                </div>
+                <div class="dash-metric">
+                  <span class="dash-metric-label">Antigravity</span>
+                  <span id="dash-agy-pids" class="dash-metric-md">0 PIDs</span>
+                </div>
+              </div>
+            </div>
+
+            <footer class="dash-card-footer">
+              <button id="btn-app-launch" type="button" class="dash-btn dash-btn-primary dash-btn-flex">
+                <svg class="dash-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+                  <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+                  <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+                  <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+                </svg>
+                <span>Launch Antigravity</span>
+              </button>
+              <button id="btn-proxy-enable" type="button" class="dash-btn dash-btn-secondary hidden">Enable Proxy</button>
+              <button id="btn-proxy-disable" type="button" class="dash-btn dash-btn-secondary">Disable Proxy</button>
+            </footer>
+
+            <div class="dash-sysproxy-box">
+              <div class="dash-sysproxy-row">
+                <span class="dash-sysproxy-label">System Proxy <span class="dash-sysproxy-opt">(Optional)</span></span>
+                <button id="btn-sysproxy-toggle" type="button" class="dash-btn-sm dash-btn-secondary" title="Route system &amp; browser traffic (e.g. Gemini, filtered sites) through AgyConnect">
+                  <svg class="dash-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="2" y1="12" x2="22" y2="12" />
+                    <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                  </svg>
+                  <span id="btn-sysproxy-text">System Proxy: Off</span>
+                </button>
+              </div>
+              <p class="dash-sysproxy-hint">Only needed if you want your browser or Windows apps (like Gemini web) to use AgyConnect's VPN. Antigravity doesn't need this when launched above.</p>
+            </div>
+          </article>
+
+          <!-- Card 2: Built-in VPN & Exit IP -->
+          <article class="dash-card">
+            <div class="dash-card-body">
+              <header class="dash-card-header">
+                <div class="dash-title-group">
+                  <svg class="dash-icon dash-icon-secondary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                  </svg>
+                  <h2 class="dash-heading">Built-in VPN &amp; Exit IP</h2>
+                </div>
+                <span id="dash-vpn-badge" role="status" class="dash-pill is-secondary">
+                  <span class="dash-pill-dot"></span>
+                  <span id="dash-vpn-status-text" class="dash-pill-text">Standby</span>
+                </span>
+              </header>
+
+              <div class="dash-exit-block">
+                <div class="dash-exit-top">
+                  <span id="dash-exit-ip" class="dash-metric-lg">Not probed</span>
+                  <span id="dash-exit-latency" class="dash-metric-md dash-text-secondary">-</span>
+                </div>
+                <p id="dash-vpn-active-node" class="dash-vpn-active-node hidden"></p>
+                <p id="dash-exit-org" class="dash-exit-subtitle">Click Check IP to probe exit address</p>
+              </div>
+            </div>
+
+            <footer class="dash-card-footer">
+              <button id="btn-start-wizard" type="button" class="dash-btn dash-btn-primary">Setup Wizard</button>
+              <button id="btn-dash-vpn-connect" type="button" class="dash-btn dash-btn-secondary-accent dash-btn-flex">Connect Top Node</button>
+              <button id="btn-check-ip" type="button" class="dash-btn dash-btn-secondary">Check IP</button>
+            </footer>
+          </article>
+        </section>
+
+        <!-- Row 2: VPN Pool & Accounts -->
+        <section aria-label="Pool and Accounts" class="dash-grid-12">
+          <!-- Left 7 cols: Minimal VPN Pool -->
+          <article class="dash-card dash-col-7 dash-pool-card">
+            <header class="dash-pool-header">
+              <div class="dash-title-group">
+                <h2 class="dash-heading">VPN Pool</h2>
+                <span id="dash-pool-count" class="dash-mono-muted">0 nodes ready</span>
+              </div>
+
+              <div class="dash-pool-controls">
+                <select id="dash-scan-mode" aria-label="Scan source" class="dash-scan-select">
+                  <option value="free">Free VPN</option>
+                  <option value="paste">Subscription / Links</option>
+                  <option value="configs_file">configs.txt</option>
+                </select>
+                <button id="btn-dash-scan" type="button" class="dash-btn-sm dash-btn-secondary">
+                  <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" />
+                    <path d="M2.29 9.62A10 10 0 1 0 21.31 8.35" />
+                    <path d="M16.24 7.76A6 6 0 1 0 8.23 16.67" />
+                    <circle cx="12" cy="12" r="2" />
+                  </svg>
+                  <span id="dash-scan-btn-text">Scan</span>
+                </button>
+              </div>
+            </header>
+
+            <div id="dash-scan-input-wrap" class="dash-scan-input-wrap hidden">
+              <input id="dash-scan-input" type="text" class="dash-scan-input" placeholder="Paste subscription URL or vless://, vmess://, trojan://, ss:// links..." />
+            </div>
+
+            <div class="dash-table-wrap">
+              <table class="dash-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Node</th>
+                    <th scope="col">Protocol</th>
+                    <th scope="col">Ping</th>
+                    <th scope="col" class="dash-th-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="dash-vpn-pool-tbody">
+                  <tr class="dash-empty-row"><td colspan="4">No VPN nodes in pool. Click Scan to populate.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+
+          <!-- Right 5 cols: Unified Accounts Card -->
+          <article class="dash-card dash-col-5">
+            <div class="dash-card-body">
+              <header class="dash-card-header">
+                <h2 class="dash-heading">Accounts</h2>
+                <button id="btn-dash-add-account" type="button" class="dash-btn-sm dash-btn-secondary">+ Add Account</button>
+              </header>
+
+              <div id="dash-accounts-list" class="dash-accounts-list">
+                <div class="dash-empty-acct">No saved accounts yet</div>
+              </div>
+            </div>
+
+            <footer class="dash-accounts-footer">
+              <span id="dash-account-status" class="dash-mono-muted">No active account</span>
+            </footer>
+          </article>
+        </section>
+
+        <!-- Minimal Endpoint Health Footer -->
+        <footer class="dash-health-footer">
+          <div class="dash-health-left">
+            <span id="dash-health-dot" class="dash-health-dot"></span>
+            <span id="dash-health-text" class="dash-health-text">Click "Check IP" or "Re-probe" to verify Google &amp; Antigravity endpoints</span>
+          </div>
+          <button id="btn-dash-reprobe" type="button" class="dash-reprobe-btn">
+            <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" />
+              <path d="M12 12l3 -3" />
+              <path d="M12 7v1" />
+            </svg>
+            <span>Re-probe</span>
+          </button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Tab 2: VPN & Scanner -->
+    <section id="tab-vpn" class="tab-panel">
+      <div class="vpn-workspace">
+        <!-- Section 1: Scanner & Pool Setup -->
+        <section aria-label="Scanner Setup" class="vpn-card vpn-scanner-card">
+          <div class="vpn-card-top">
+            <div class="vpn-title-group">
+              <svg class="vpn-icon vpn-icon-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" />
+                <path d="M4 6h.01" />
+                <path d="M2.29 9.62A10 10 0 1 0 21.31 8.35" />
+                <path d="M16.24 7.76A6 6 0 1 0 8.23 16.67" />
+                <path d="M12 18h.01" />
+                <path d="M17.99 11.66A6 6 0 0 1 15.77 16.67" />
+                <circle cx="12" cy="12" r="2" />
+              </svg>
+              <h2 class="vpn-heading">Scanner &amp; Pool Setup</h2>
+              <span id="scan-progress" class="vpn-mono-status">Idle</span>
+            </div>
+
+            <div class="vpn-controls-row">
+              <select id="scan-mode" aria-label="Scan preset" class="vpn-select">
+                <option value="free">Scan Free Preset</option>
+                <option value="configs_file">Scan configs.txt</option>
+                <option value="paste">Paste Links / Subscription URL</option>
+              </select>
+              <select id="scan-source" aria-label="Scan limit" class="vpn-select vpn-mono-select">
+                <option value="top100">top100</option>
+                <option value="verified">verified</option>
+                <option value="fast">fast</option>
+                <option value="secure">secure</option>
+                <option value="all">all</option>
+                <option value="heavy">heavy</option>
+              </select>
+              <label class="vpn-check-pill">
+                <input type="checkbox" id="scan-antidpi" checked />
+                <span>Anti-DPI</span>
+              </label>
+              <label class="vpn-check-pill">
+                <input type="checkbox" id="scan-connect" checked />
+                <span>Auto-Connect Top</span>
+              </label>
+              <button id="btn-scan-start" type="button" class="vpn-btn vpn-btn-primary">
+                <svg class="vpn-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+                <span>Start Scan</span>
+              </button>
+              <button id="btn-scan-stop" type="button" class="vpn-btn vpn-btn-danger hidden">
+                <svg class="vpn-btn-icon" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="1" />
+                </svg>
+                <span>Stop Scan</span>
+              </button>
+            </div>
+          </div>
+
+          <textarea id="scan-input" class="vpn-textarea hidden" rows="4" placeholder="Paste vless://, vmess://, trojan://, ss://, socks5://, or subscription URL..."></textarea>
+
+          <div class="vpn-progress-track">
+            <div id="scan-progress-bar" class="vpn-progress-fill" style="width: 0%;"></div>
+          </div>
+        </section>
+
+        <!-- Section 2: Saved VPN Pool -->
+        <section aria-label="Saved VPN Pool" class="vpn-card vpn-pool-card">
+          <header class="vpn-pool-header">
+            <div class="vpn-pool-title-group">
+              <h2 class="vpn-heading">Saved VPN Pool</h2>
+              <span id="vpn-pool-status" class="badge muted">Disconnected</span>
+              <div class="vpn-filter-group" role="group" aria-label="Protocol filter">
+                <button type="button" data-proto-filter="all" class="vpn-filter-btn active">All (0)</button>
+                <button type="button" data-proto-filter="shadowsocks" class="vpn-filter-btn">Shadowsocks</button>
+                <button type="button" data-proto-filter="vmess" class="vpn-filter-btn">VMess</button>
+                <button type="button" data-proto-filter="vless" class="vpn-filter-btn">VLESS</button>
+              </div>
+            </div>
+
+            <div class="vpn-pool-actions">
+              <input id="input-pool-search" type="search" placeholder="Search node..." aria-label="Search VPN nodes" class="vpn-search-input" />
+              <button type="button" id="btn-vpn-connect" class="vpn-btn vpn-btn-primary">Connect</button>
+              <button type="button" id="btn-vpn-disconnect" class="vpn-btn vpn-btn-secondary hidden">Disconnect</button>
+              <button type="button" id="btn-vpn-clear" class="vpn-btn vpn-btn-danger">Clear Pool</button>
+            </div>
+          </header>
+
+          <div class="vpn-table-wrap">
+            <table class="vpn-table">
+              <thead>
+                <tr>
+                  <th scope="col">#</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Proto</th>
+                  <th scope="col">CC</th>
+                  <th scope="col">Ping</th>
+                  <th scope="col">Speed</th>
+                  <th scope="col">State</th>
+                  <th scope="col" class="vpn-th-right">Action</th>
+                </tr>
+              </thead>
+              <tbody id="vpn-pool-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Minimal Exit Status Footer -->
+        <footer class="vpn-footer">
+          <div class="vpn-footer-left">
+            <span id="vpn-footer-dot" class="vpn-status-dot"></span>
+            <span id="vpn-footer-status" class="vpn-footer-text">No active VPN node — Disconnected</span>
+          </div>
+          <button id="btn-copy-exclusion" type="button" class="vpn-copy-exclusion-btn">
+            <svg class="vpn-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+            <span>Copy VPN Exclusion Path</span>
+          </button>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Tab 3: Accounts -->
+    <section id="tab-accounts" class="tab-panel">
+      <div class="acct-workspace">
+        <div id="account-conflict-banner" class="banner hidden"></div>
+
+        <!-- Section 1: Active Session & Save Profile -->
+        <section aria-label="Active Session" class="acct-card acct-active-card">
+          <div class="acct-active-user">
+            <div id="active-avatar" class="acct-avatar">-</div>
+            <div class="acct-user-meta">
+              <div class="acct-user-top">
+                <h1 id="active-name" class="acct-active-name">No active account</h1>
+                <span id="active-status-pill" class="acct-status-pill">Inactive</span>
+              </div>
+              <span id="active-email" class="acct-active-email">Sign in inside Antigravity or switch to a saved profile</span>
+            </div>
+          </div>
+
+          <div class="acct-controls-row">
+            <input id="save-account-name" type="text" placeholder="Profile name (optional)" aria-label="Profile name" class="acct-input" />
+            <button id="btn-account-save" type="button" class="acct-btn acct-btn-secondary">Save Current</button>
+            <button id="btn-account-add" type="button" class="acct-btn acct-btn-primary">+ Add Account</button>
+          </div>
+        </section>
+
+        <!-- Section 2: Saved Accounts Table -->
+        <section aria-label="Saved Accounts" class="acct-card acct-table-card">
+          <header class="acct-table-header">
+            <h2 class="acct-heading">Saved Accounts</h2>
+            <span id="accounts-count" class="acct-count">0 profiles</span>
+          </header>
+
+          <div class="acct-table-wrap">
+            <table class="acct-table">
+              <thead>
+                <tr>
+                  <th scope="col">Name</th>
+                  <th scope="col">Email</th>
+                  <th scope="col">Saved</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" class="acct-th-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="accounts-body"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Minimal Status Footer -->
+        <footer class="acct-footer">
+          <div class="acct-footer-left">
+            <span id="accounts-footer-dot" class="acct-status-dot"></span>
+            <span id="accounts-footer-status" class="acct-footer-text">No active account · Credentials stored locally</span>
+          </div>
+        </footer>
+      </div>
+    </section>
+
+    <!-- Tab 4: Diagnostics & Updates -->
+    <section id="tab-diagnostics" class="tab-panel">
+      <div class="diag-workspace">
+        <!-- Row 1: Endpoint Probe & Core Updates -->
+        <section aria-label="Probe and Updates" class="diag-grid-2">
+          <!-- Card 1: Endpoint Probe -->
+          <article class="diag-card diag-action-card">
+            <div class="diag-card-body">
+              <header class="diag-card-header">
+                <h1 class="diag-heading">Endpoint Probe</h1>
+                <span id="diag-probe-badge" role="status" class="diag-status-pill">
+                  <span class="diag-dot"></span>
+                  <span id="diag-probe-badge-text">Idle</span>
+                </span>
+              </header>
+
+              <p id="diag-probe-geo" class="diag-mono-sub">Run a probe to inspect Exit IP and Antigravity endpoints</p>
+
+              <div id="diag-probe-pills" class="diag-probe-pills"></div>
+            </div>
+
+            <footer class="diag-card-footer">
+              <button id="btn-reprobe" type="button" class="diag-btn diag-btn-secondary">
+                <svg class="diag-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+                  <path d="M1.42 9a16 16 0 0 1 21.16 0" />
+                  <path d="M8.53 16.11a6 6 0 0 1 6.95 0" />
+                  <circle cx="12" cy="20" r="1" />
+                </svg>
+                <span>Run Probe</span>
+              </button>
+            </footer>
+          </article>
+
+          <!-- Card 2: Core & Updates -->
+          <article class="diag-card diag-action-card">
+            <div class="diag-card-body">
+              <header class="diag-card-header">
+                <h2 class="diag-heading">Core &amp; Updates</h2>
+                <span id="update-badge" class="diag-update-badge">Up to date</span>
+              </header>
+
+              <div class="diag-metrics-row">
+                <div class="diag-metric">
+                  <span class="diag-metric-label">Version</span>
+                  <span id="diag-core-version" class="diag-metric-val-lg">-</span>
+                </div>
+                <div class="diag-metric">
+                  <span class="diag-metric-label">Root CA</span>
+                  <span id="diag-core-ca" class="diag-metric-val is-primary">-</span>
+                </div>
+                <div class="diag-metric">
+                  <span class="diag-metric-label">Channel</span>
+                  <span id="diag-core-channel" class="diag-metric-val is-muted">-</span>
+                </div>
+              </div>
+
+              <pre id="update-output" class="diag-codebox hidden"></pre>
+            </div>
+
+            <footer class="diag-card-footer">
+              <button id="btn-check-update" type="button" class="diag-btn diag-btn-secondary">
+                <svg class="diag-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" y1="15" x2="12" y2="3" />
+                </svg>
+                <span>Check for Updates</span>
+              </button>
+              <button id="btn-apply-update" type="button" class="diag-btn diag-btn-primary hidden">Apply Update</button>
+              <button id="btn-install-xray" type="button" class="diag-btn diag-btn-secondary hidden">Install / Update Xray</button>
+            </footer>
+          </article>
+        </section>
+
+        <!-- Row 2: Integrations & VPN Split-Tunneling -->
+        <section aria-label="Integrations and Split-Tunneling" class="diag-card diag-list-card">
+          <header class="diag-card-header">
+            <h2 class="diag-heading">Integrations &amp; Split-Tunneling</h2>
+            <button id="btn-diag-copy-exclusion" type="button" class="diag-btn diag-btn-secondary-sm">
+              <svg class="diag-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+              </svg>
+              <span>Copy VPN Exclusion Path</span>
+            </button>
+          </header>
+
+          <div id="diag-body" class="diag-divide-list"></div>
+        </section>
+
+        <!-- Row 3: Application Logs -->
+        <section aria-label="Application Logs" class="diag-card diag-list-card">
+          <header class="diag-card-header">
+            <div class="diag-logs-title">
+              <h2 class="diag-heading">Application Logs</h2>
+              <span id="logs-path" class="diag-mono-outline"></span>
+            </div>
+            <div class="diag-btn-group">
+              <button id="btn-refresh-logs" type="button" class="diag-btn diag-btn-secondary-sm">Refresh Logs</button>
+              <button id="btn-clear-logs" type="button" class="diag-btn diag-btn-danger-sm" title="Clear logs" aria-label="Clear logs">Clear</button>
+            </div>
+          </header>
+          <pre id="logs-output" class="diag-codebox">No log entries yet.</pre>
+        </section>
+
+        <!-- Minimal Status Footer -->
+        <footer class="diag-footer">
+          <div class="diag-footer-left">
+            <span id="diag-footer-dot" class="diag-dot"></span>
+            <span id="diag-footer-status" class="diag-footer-text">Running diagnostics...</span>
+          </div>
+        </footer>
+      </div>
+    </section>
+
+    <div id="add-account-modal" class="modal hidden">
+      <div class="modal-card acct-modal-card">
+        <h3>Add New Account</h3>
+        <p class="muted">Antigravity has been cleared and relaunched. Sign in inside Antigravity, then click Finish, or Cancel to restore your previous session.</p>
+        <input id="add-account-name" class="acct-input acct-modal-input" placeholder="New profile name (optional)" />
+        <div class="btn-row">
+          <button id="btn-add-finish" type="button" class="acct-btn acct-btn-primary">Finish &amp; Save</button>
+          <button id="btn-add-cancel" type="button" class="acct-btn acct-btn-danger">Cancel &amp; Restore</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="star-support-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="star-modal-title">
+      <div class="modal-card star-modal-card">
+        <div class="star-modal-header">
+          <h3 id="star-modal-title">&#11088; Enjoying AgyConnect? Support Us for Free!</h3>
+          <button id="btn-star-close" type="button" class="cmd-btn cmd-btn-secondary cmd-icon-btn" aria-label="Close">&times;</button>
+        </div>
+        <p class="muted star-modal-desc">
+          You've been using AgyConnect for 2+ days now!<br /><br />
+          AgyConnect is 100% free &amp; open-source — no ads, no paywalls.<br />
+          If it's been helpful, come support the project for free by giving it a &#11088; Star on GitHub! It keeps the project alive &amp; motivates updates.
+        </p>
+        <p id="star-reaction" class="star-reaction hidden"></p>
+        <div class="btn-row star-btn-row">
+          <button id="btn-star-cancel" type="button" class="acct-btn acct-btn-secondary">Cancel</button>
+          <button id="btn-star-already" type="button" class="acct-btn acct-btn-secondary">I Already Starred &#11088;</button>
+          <button id="btn-star-go" type="button" class="acct-btn acct-btn-primary">&#11088; Give a Star on GitHub</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="notif-prompt-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="notif-modal-title">
+      <div class="modal-card star-modal-card">
+        <div class="star-modal-header">
+          <h3 id="notif-modal-title">Enable Instant Disconnect Alerts</h3>
+          <button id="btn-notif-close" type="button" class="cmd-btn cmd-btn-secondary cmd-icon-btn" aria-label="Close">&times;</button>
+        </div>
+        <p class="muted star-modal-desc">
+          Allow browser notifications so AgyConnect can alert you immediately whenever:
+        </p>
+        <ul class="notif-modal-list">
+          <li><strong>App / Proxy / VPN disconnects</strong> unexpectedly</li>
+          <li><strong>Exit IP becomes dirty or blocked</strong> (403 / restricted region)</li>
+          <li><strong>Internet connection drops</strong></li>
+        </ul>
+        <div class="btn-row star-btn-row">
+          <button id="btn-notif-later" type="button" class="acct-btn acct-btn-secondary">Not Now</button>
+          <button id="btn-notif-allow" type="button" class="acct-btn acct-btn-primary">Enable Notifications</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="vpn-wizard-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="wizard-modal-title">
+      <div class="modal-card wizard-modal-card">
+        <div class="star-modal-header">
+          <h3 id="wizard-modal-title">VPN Connection Wizard</h3>
+          <button id="btn-wizard-close" type="button" class="cmd-btn cmd-btn-secondary cmd-icon-btn" aria-label="Close">&times;</button>
+        </div>
+
+        <div id="wizard-step-choice">
+          <p class="muted wizard-desc">Your Exit IP is unreachable or blocked. Choose a VPN source — the wizard will find the first 10 healthy configs, speed-test the top 3 lowest-ping nodes, and connect to the fastest one.</p>
+          <div class="wizard-choice-grid">
+            <button id="btn-wizard-free" type="button" class="wizard-choice-card">
+              <span class="wizard-choice-title">Free VPN</span>
+              <span class="wizard-choice-sub">Auto-scan free community configs</span>
+            </button>
+            <button id="btn-wizard-custom" type="button" class="wizard-choice-card">
+              <span class="wizard-choice-title">My Own VPN / Config</span>
+              <span class="wizard-choice-sub">Paste links, subscription URL, or use configs.txt</span>
+            </button>
+          </div>
+
+          <div id="wizard-custom-panel" class="wizard-custom-panel hidden">
+            <label class="vpn-check-pill wizard-check">
+              <input type="checkbox" id="wizard-use-configs-file" />
+              <span>Use local configs.txt file instead of pasting</span>
+            </label>
+            <textarea id="wizard-custom-input" class="vpn-textarea" rows="4" placeholder="Paste vless://, vmess://, trojan://, ss://, socks5://, or subscription URL..."></textarea>
+            <label class="vpn-check-pill wizard-check">
+              <input type="checkbox" id="wizard-antidpi" checked />
+              <span>Enable Anti-DPI fragmentation</span>
+            </label>
+            <div class="btn-row">
+              <button id="btn-wizard-back" type="button" class="acct-btn acct-btn-secondary">Back</button>
+              <button id="btn-wizard-run-custom" type="button" class="acct-btn acct-btn-primary">Start Wizard</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="wizard-step-progress" class="hidden">
+          <div class="wizard-stages">
+            <div id="wizard-stage-scan" class="wizard-stage">
+              <span class="wizard-stage-dot"></span>
+              <span class="wizard-stage-label">1. Scanning for first 10 healthy configs</span>
+              <span id="wizard-stage-scan-meta" class="wizard-stage-meta">0/10</span>
+            </div>
+            <div id="wizard-stage-bench" class="wizard-stage">
+              <span class="wizard-stage-dot"></span>
+              <span class="wizard-stage-label">2. Speed-testing top 3 lowest-ping nodes</span>
+              <span id="wizard-stage-bench-meta" class="wizard-stage-meta">Pending</span>
+            </div>
+            <div id="wizard-stage-connect" class="wizard-stage">
+              <span class="wizard-stage-dot"></span>
+              <span class="wizard-stage-label">3. Connecting to fastest node &amp; checking IP</span>
+              <span id="wizard-stage-connect-meta" class="wizard-stage-meta">Pending</span>
+            </div>
+          </div>
+
+          <div class="vpn-progress-track wizard-progress-track">
+            <div id="wizard-progress-bar" class="vpn-progress-fill" style="width: 0%;"></div>
+          </div>
+          <p id="wizard-status-text" class="muted wizard-status-text">Initializing wizard...</p>
+
+          <div id="wizard-result-box" class="wizard-result-box hidden"></div>
+          <div id="wizard-error-box" class="wizard-error-box hidden"></div>
+
+          <div class="btn-row wizard-footer-actions">
+            <button id="btn-wizard-stop" type="button" class="acct-btn acct-btn-danger">Stop</button>
+            <button id="btn-wizard-retry" type="button" class="acct-btn acct-btn-secondary hidden">Try Again</button>
+            <button id="btn-wizard-done" type="button" class="acct-btn acct-btn-primary hidden">Done</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
