@@ -10,14 +10,20 @@
 [![Latest Release](https://img.shields.io/github/v/release/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Release&color=2EA44F)](https://github.com/javadSharifi/AgyConnect/releases/latest)
 [![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Build: Static CGO=0](https://img.shields.io/badge/Build-Single%20Static%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
-[![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#windows)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#macos)
-[![Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM64%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#linux-и-vps)
+[![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#-windows)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-macos)
+[![Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM64%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#-linux-и-vps)
 [![Telegram](https://img.shields.io/badge/Telegram-Support%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
 [![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Stars)](https://github.com/javadSharifi/AgyConnect)
 
 **Язык:** [English](README.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
 
+</div>
+
+---
+
+<div align="center">
+  <img src="assets/dashboard.jpg" alt="Интерфейс веб-панели управления AgyConnect v2 — Дашборд, пул VPN и переключение аккаунтов" width="900" />
 </div>
 
 ---
@@ -28,20 +34,20 @@
 
 | ОС и архитектура | Прямая ссылка на скачивание | Поддерживаемые устройства |
 | :--- | :--- | :--- |
-| **Windows (64-bit)** | [**Скачать `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | ПК и ноутбуки на Windows 10 / 11 (`amd64` — Intel / AMD) |
-| **Windows (ARM64)** | [**Скачать `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X и ПК на Snapdragon Copilot+ (`arm64`) |
-| **macOS (Apple Silicon)** | [**Скачать `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | Mac на базе Apple Silicon (`arm64` — M1, M2, M3, M4, M5+) |
-| **macOS (Intel)** | [**Скачать `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | Mac на процессорах Intel (`amd64`) |
-| **Linux (64-bit)** | [**Скачать `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | 64-битные десктопы и VPS-серверы (`amd64`) |
-| **Linux (ARM64)** | [**Скачать `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | Raspberry Pi и серверы Linux `arm64` |
+| 🪟 **Windows (64-bit)** | [⬇️ **Скачать `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | ПК и ноутбуки на Windows 10 / 11 (`amd64` — Intel / AMD) |
+| 🪟 **Windows (ARM64)** | [⬇️ **Скачать `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X и ПК на Snapdragon Copilot+ (`arm64`) |
+| 🍎 **macOS (Apple Silicon)** | [⬇️ **Скачать `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | Mac на базе Apple Silicon (`arm64` — M1, M2, M3, M4, M5+) |
+| 🍎 **macOS (Intel)** | [⬇️ **Скачать `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | Mac на процессорах Intel (`amd64`) |
+| 🐧 **Linux (64-bit)** | [⬇️ **Скачать `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | 64-битные десктопы и VPS-серверы (`amd64`) |
+| 🐧 **Linux (ARM64)** | [⬇️ **Скачать `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | Raspberry Pi и серверы Linux `arm64` |
 
 > Все сборки доступны на странице [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest).
 
-### Windows
+### 🪟 Windows
 1. Скачайте [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (или [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) для ARM64).
 2. **Дважды кликните** по `.exe` — терминал не требуется. Программа запустит фоновый прокси-демон и откроет **веб-панель управления** в браузере.
 
-### macOS
+### 🍎 macOS
 **Вариант A — Установка одной командой в терминале (рекомендуется — автоматически настраивает Gatekeeper):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
@@ -53,7 +59,7 @@ agyconnect
 2. Дважды кликните **`Install-Mac.command`** *(при первом запуске при необходимости: правый клик → **Открыть**)*.
 3. Установщик снимет атрибуты карантина, подпишет бинарный файл, установит `agyconnect`, создаст `~/Applications/AgyConnect.app` и откроет веб-панель.
 
-### Linux и VPS
+### 🐧 Linux и VPS
 **Вариант A — Установка одной командой (Desktop и Headless VPS):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash

@@ -10,14 +10,20 @@
 [![Latest Release](https://img.shields.io/github/v/release/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Release&color=2EA44F)](https://github.com/javadSharifi/AgyConnect/releases/latest)
 [![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Build: Static CGO=0](https://img.shields.io/badge/Build-Single%20Static%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
-[![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#windows)
-[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#macos)
-[![Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM64%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#linux-و-vps)
+[![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#-windows)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-macos)
+[![Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM64%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#-linux-و-vps)
 [![Telegram](https://img.shields.io/badge/Telegram-Support%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
 [![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Stars)](https://github.com/javadSharifi/AgyConnect)
 
 **زبان:** [English](README.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
 
+</div>
+
+---
+
+<div align="center">
+  <img src="assets/dashboard.jpg" alt="نمای محیط پنل کنترل وب AgyConnect v2 — داشبورد، استخر VPN و مدیریت اکانت‌ها" width="900" />
 </div>
 
 ---
@@ -28,20 +34,20 @@
 
 | سیستم‌عامل و معماری | لینک دانلود مستقیم | دستگاه‌های پشتیبانی‌شده |
 | :--- | :--- | :--- |
-| **Windows (64-bit)** | [**دانلود `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | کامپیوترها و لپ‌تاپ‌های ویندوز ۱۰ و ۱۱ (`amd64` — Intel / AMD) |
-| **Windows (ARM64)** | [**دانلود `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | دستگاه‌های Surface Pro X و لپ‌تاپ‌های Snapdragon Copilot+ (`arm64`) |
-| **macOS (Apple Silicon)** | [**دانلود `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | مک‌های سری M اپل سیلیکون (`arm64` — M1 تا M5+) |
-| **macOS (Intel)** | [**دانلود `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | مک‌های مبتنی بر پردازنده اینتل (`amd64`) |
-| **Linux (64-bit)** | [**دانلود `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | دسکتاپ‌های لینوکس و سرورهای ابری VPS (`amd64`) |
-| **Linux (ARM64)** | [**دانلود `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | رزبری‌پای و سرورهای لینوکس `arm64` |
+| 🪟 **Windows (64-bit)** | [⬇️ **دانلود `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | کامپیوترها و لپ‌تاپ‌های ویندوز ۱۰ و ۱۱ (`amd64` — Intel / AMD) |
+| 🪟 **Windows (ARM64)** | [⬇️ **دانلود `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | دستگاه‌های Surface Pro X و لپ‌تاپ‌های Snapdragon Copilot+ (`arm64`) |
+| 🍎 **macOS (Apple Silicon)** | [⬇️ **دانلود `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | مک‌های سری M اپل سیلیکون (`arm64` — M1 تا M5+) |
+| 🍎 **macOS (Intel)** | [⬇️ **دانلود `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | مک‌های مبتنی بر پردازنده اینتل (`amd64`) |
+| 🐧 **Linux (64-bit)** | [⬇️ **دانلود `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | دسکتاپ‌های لینوکس و سرورهای ابری VPS (`amd64`) |
+| 🐧 **Linux (ARM64)** | [⬇️ **دانلود `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | رزبری‌پای و سرورهای لینوکس `arm64` |
 
 > تمامی نسخه‌ها در صفحه [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) نیز در دسترس هستند.
 
-### Windows
+### 🪟 Windows
 1. فایل [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (یا [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) برای ARM64) را دانلود کنید.
 2. روی فایل **دبل‌کلیک** کنید — نیازی به ترمینال نیست. برنامه در پس‌زمینه اجرا شده و **پنل کنترل وب** را در مرورگر باز می‌کند.
 
-### macOS
+### 🍎 macOS
 **روش اول — نصب تک‌خطی در ترمینال (پیشنهادی — تنظیم خودکار Gatekeeper):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
@@ -53,7 +59,7 @@ agyconnect
 2. روی **`Install-Mac.command`** دبل‌کلیک کنید *(برای اولین بار در صورت نیاز: کلیک راست ← **Open**)*.
 3. نصاب به‌صورت خودکار Quarantine را پاک کرده، برنامه را امضا و نصب می‌کند، میانبر `~/Applications/AgyConnect.app` را می‌سازد و پنل وب را باز می‌کند.
 
-### Linux و VPS
+### 🐧 Linux و VPS
 **روش اول — نصب تک‌خطی (دسکتاپ و سرورهای بدون رابط گرافیکی VPS):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash

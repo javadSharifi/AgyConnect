@@ -22,26 +22,32 @@
 
 ---
 
+<div align="center">
+  <img src="assets/dashboard.jpg" alt="AgyConnect v2 Web Control Center — Dashboard, VPN Pool & Multi-Account Switcher" width="900" />
+</div>
+
+---
+
 ## Quick Download & Install
 
 Choose your operating system below to download and start **AgyConnect v2** in seconds — **zero Python or OpenSSL dependencies required**.
 
 | OS & Architecture | Direct Download | Target Devices |
 | :--- | :--- | :--- |
-| **Windows (64-bit)** | [**Download `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | Windows 10 / 11 PCs & laptops (`amd64` — Intel / AMD) |
-| **Windows (ARM64)** | [**Download `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X & Snapdragon Copilot+ PCs (`arm64`) |
-| **macOS (Apple Silicon)** | [**Download `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | Apple Silicon Macs (`arm64` — M1, M2, M3, M4, M5+) |
-| **macOS (Intel)** | [**Download `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | Intel-based Macs (`amd64`) |
-| **Linux (64-bit)** | [**Download `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | Standard 64-bit Linux desktops & VPS (`amd64`) |
-| **Linux (ARM64)** | [**Download `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | Raspberry Pi & ARM64 Linux servers (`arm64`) |
+| 🪟 **Windows (64-bit)** | [⬇️ **Download `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | Windows 10 / 11 PCs & laptops (`amd64` — Intel / AMD) |
+| 🪟 **Windows (ARM64)** | [⬇️ **Download `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X & Snapdragon Copilot+ PCs (`arm64`) |
+| 🍎 **macOS (Apple Silicon)** | [⬇️ **Download `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | Apple Silicon Macs (`arm64` — M1, M2, M3, M4, M5+) |
+| 🍎 **macOS (Intel)** | [⬇️ **Download `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | Intel-based Macs (`amd64`) |
+| 🐧 **Linux (64-bit)** | [⬇️ **Download `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | Standard 64-bit Linux desktops & VPS (`amd64`) |
+| 🐧 **Linux (ARM64)** | [⬇️ **Download `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | Raspberry Pi & ARM64 Linux servers (`arm64`) |
 
 > All release binaries are available on the [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) page.
 
-### Windows
+### 🪟 Windows
 1. Download [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (or [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) for ARM64).
 2. **Double-click** the `.exe` — no terminal required. It starts the background proxy daemon and opens the **Web Control Center** in your browser.
 
-### macOS
+### 🍎 macOS
 **Option A — 1-Line Terminal Install (Recommended — handles Gatekeeper automatically):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
@@ -53,7 +59,7 @@ agyconnect
 2. Double-click **`Install-Mac.command`** *(first time: right-click → **Open** if macOS prompts)*.
 3. The installer clears quarantine attributes, ad-hoc signs the binary, installs `agyconnect`, creates `~/Applications/AgyConnect.app`, and opens the Web Control Center.
 
-### Linux & VPS
+### 🐧 Linux & VPS
 **Option A — 1-Line Install (Desktop & Headless VPS):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
