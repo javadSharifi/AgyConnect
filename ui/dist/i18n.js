@@ -32,6 +32,9 @@
       "topbar.tgTitle": "Telegram Group",
       "topbar.ghTitle": "Star on GitHub",
       "topbar.langAria": "Language",
+      "topbar.updateReady": "Update {ver}",
+      "topbar.updateTitle": "Update ready — click to restart and apply",
+      "topbar.restarting": "Restarting...",
 
       "dash.alert.issueTitle": "Connection Issue",
       "dash.alert.proxyStoppedTitle": "Local MITM Proxy is Stopped",
@@ -173,6 +176,8 @@
       "vpn.pool.copiedLink": "Copied config link",
       "vpn.pool.copiedExclusion": "Copied exclusion path: {path}",
       "vpn.pool.cleared": "VPN pool cleared",
+      "vpn.xrayRequired": "Install Xray first in the VPN tab.",
+      "auth.sessionExpired": "Session expired — press O in terminal to reopen AgyConnect.",
       "vpn.pool.connecting": "VPN connecting",
       "vpn.pool.connectingTop": "VPN connecting to top node",
       "vpn.pool.disconnected": "VPN disconnected",
@@ -262,6 +267,7 @@
       "diag.copiedExclusionFooter": "Copied Xray executable path for external VPN split-tunneling",
       "diag.updateApplied": "Update applied; restart AgyConnect.",
       "diag.updateAppliedPath": "Update installed at {path}; restart AgyConnect.",
+      "diag.updateRestarting": "Update installed — restarting AgyConnect...",
       "diag.updateStagedToast": "Update {ver} downloaded in background — click Install Update!",
       "diag.updateReadyToast": "Update {ver} is ready to install!",
       "diag.updateAvailToast": "Update available: {ver} (downloading...)",
@@ -436,6 +442,9 @@
       "topbar.tgTitle": "گروه تلگرام",
       "topbar.ghTitle": "ستاره در گیت‌هاب",
       "topbar.langAria": "زبان",
+      "topbar.updateReady": "آپدیت {ver}",
+      "topbar.updateTitle": "آپدیت آماده است — برای نصب و اجرای مجدد کلیک کنید",
+      "topbar.restarting": "در حال راه‌اندازی مجدد...",
 
       "dash.alert.issueTitle": "مشکل اتصال",
       "dash.alert.proxyStoppedTitle": "پروکسی محلی MITM متوقف است",
@@ -577,6 +586,8 @@
       "vpn.pool.copiedLink": "لینک کانفیگ کپی شد",
       "vpn.pool.copiedExclusion": "مسیر استثناء کپی شد: {path}",
       "vpn.pool.cleared": "لیست سرورهای VPN پاک شد",
+      "vpn.xrayRequired": "ابتدا Xray را در تب VPN نصب کنید.",
+      "auth.sessionExpired": "نشست منقضی شد — در ترمینال کلید O را بزنید تا صفحه دوباره باز شود.",
       "vpn.pool.connecting": "در حال اتصال VPN",
       "vpn.pool.connectingTop": "در حال اتصال VPN به بهترین سرور",
       "vpn.pool.disconnected": "VPN قطع شد",
@@ -666,6 +677,7 @@
       "diag.copiedExclusionFooter": "مسیر فایل اجرایی Xray برای Split-Tunneling در VPN خارجی کپی شد",
       "diag.updateApplied": "آپدیت نصب شد؛ AgyConnect را مجدداً اجرا کنید.",
       "diag.updateAppliedPath": "آپدیت در {path} نصب شد؛ AgyConnect را مجدداً اجرا کنید.",
+      "diag.updateRestarting": "آپدیت نصب شد — در حال بستن و باز کردن مجدد برنامه...",
       "diag.updateStagedToast": "آپدیت {ver} در پس‌زمینه دانلود شد — روی نصب آپدیت کلیک کنید!",
       "diag.updateReadyToast": "آپدیت {ver} آماده نصب است!",
       "diag.updateAvailToast": "آپدیت جدید موجود است: {ver} (در حال دانلود...)",
@@ -840,6 +852,9 @@
       "topbar.tgTitle": "Группа Telegram",
       "topbar.ghTitle": "Поставить звезду на GitHub",
       "topbar.langAria": "Язык",
+      "topbar.updateReady": "Обновить {ver}",
+      "topbar.updateTitle": "Обновление готово — нажмите для перезапуска",
+      "topbar.restarting": "Перезапуск...",
 
       "dash.alert.issueTitle": "Проблема с подключением",
       "dash.alert.proxyStoppedTitle": "Локальный MITM-прокси остановлен",
@@ -981,6 +996,8 @@
       "vpn.pool.copiedLink": "Ссылка конфигурации скопирована",
       "vpn.pool.copiedExclusion": "Путь исключения скопирован: {path}",
       "vpn.pool.cleared": "Пул VPN очищен",
+      "vpn.xrayRequired": "Сначала установите Xray во вкладке VPN.",
+      "auth.sessionExpired": "Сессия истекла — нажмите O в терминале, чтобы снова открыть AgyConnect.",
       "vpn.pool.connecting": "Подключение VPN",
       "vpn.pool.connectingTop": "Подключение к лучшему узлу VPN",
       "vpn.pool.disconnected": "VPN отключен",
@@ -1070,6 +1087,7 @@
       "diag.copiedExclusionFooter": "Путь к Xray скопирован для настройки Split-Tunneling во внешнем VPN",
       "diag.updateApplied": "Обновление применено; перезапустите AgyConnect.",
       "diag.updateAppliedPath": "Обновление установлено в {path}; перезапустите AgyConnect.",
+      "diag.updateRestarting": "Обновление установлено — перезапуск AgyConnect...",
       "diag.updateStagedToast": "Обновление {ver} загружено в фоне — нажмите «Установить обновление»!",
       "diag.updateReadyToast": "Обновление {ver} готово к установке!",
       "diag.updateAvailToast": "Доступно обновление: {ver} (загрузка...)",
@@ -1224,7 +1242,7 @@
     let str = (DICT[lang] && DICT[lang][key]) || DICT.en[key] || key;
     if (vars && typeof vars === "object") {
       Object.keys(vars).forEach(function (k) {
-        str = str.replace(new RegExp("\\{" + k + "\\}", "g"), String(vars[k] ?? ""));
+        str = str.replace(new RegExp("\\{" + k + "\\}", "g"), () => String(vars[k] ?? ""));
       });
     }
     return str;

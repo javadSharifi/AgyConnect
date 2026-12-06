@@ -22,6 +22,20 @@ type ProxyDaemonController interface {
 	RestartProxy(preferred int) (int, error)
 }
 
+// PreferredPortProvider is an optional interface for ProxyDaemonController to supply a custom port.
+type PreferredPortProvider interface {
+	PreferredPort() int
+}
+
+func ctrlPreferredPort(ctrl ProxyDaemonController) int {
+	if pp, ok := ctrl.(PreferredPortProvider); ok {
+		if p := pp.PreferredPort(); p > 0 {
+			return p
+		}
+	}
+	return config.DefaultPort
+}
+
 // SendProxyControl sends an authenticated request to /_agy_vpn_status or /_agy_vpn_reload.
 func SendProxyControl(ctx context.Context, port int, path string, paths *config.Paths, timeout time.Duration) (map[string]any, error) {
 	if port <= 0 || paths == nil {
@@ -55,6 +69,7 @@ func SendProxyControl(ctx context.Context, port int, path string, paths *config.
 		Timeout:   timeout,
 		Transport: &http.Transport{Proxy: nil},
 	}
+	defer client.CloseIdleConnections()
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -108,7 +123,7 @@ func SyncProxyDaemon(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonC
 	}
 	port := ctrl.FindHealthyPort(preferredPort)
 	if port > 0 {
-		if res, err := SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 5*time.Second); err == nil {
+		if res, err := SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 15*time.Second); err == nil {
 			return res, nil
 		}
 	}
@@ -135,7 +150,7 @@ func ActivateVPNPool(ctx context.Context, paths *config.Paths, servers []ServerE
 	if err := SaveVPNState(paths, st); err != nil {
 		return err
 	}
-	_, err := SyncProxyDaemon(ctx, paths, ctrl, config.DefaultPort)
+	_, err := SyncProxyDaemon(ctx, paths, ctrl, ctrlPreferredPort(ctrl))
 	return err
 }
 
@@ -153,7 +168,7 @@ func SwitchVPNServer(ctx context.Context, paths *config.Paths, index int, ctrl P
 	if err := SaveVPNState(paths, st); err != nil {
 		return err
 	}
-	_, err = SyncProxyDaemon(ctx, paths, ctrl, config.DefaultPort)
+	_, err = SyncProxyDaemon(ctx, paths, ctrl, ctrlPreferredPort(ctrl))
 	return err
 }
 
@@ -166,7 +181,11 @@ func FailoverNextServer(ctx context.Context, paths *config.Paths, ctrl ProxyDaem
 	if len(st.Servers) == 0 {
 		return fmt.Errorf("no saved servers")
 	}
-	next := (st.ActiveIndex + 1) % len(st.Servers)
+	curIdx := st.ActiveIndex
+	if rt, rErr := LoadVPNRuntime(paths); rErr == nil && rt.Running && rt.ActiveIndex >= 0 && rt.ActiveIndex < len(st.Servers) {
+		curIdx = rt.ActiveIndex
+	}
+	next := (curIdx + 1) % len(st.Servers)
 	return SwitchVPNServer(ctx, paths, next, ctrl)
 }
 
@@ -184,8 +203,8 @@ func DisableBuiltinVPN(ctx context.Context, paths *config.Paths, ctrl ProxyDaemo
 	rt.Status = "disabled"
 	_ = SaveVPNRuntime(paths, rt)
 	if ctrl != nil {
-		if port := ctrl.FindHealthyPort(config.DefaultPort); port > 0 {
-			_, _ = SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 2*time.Second)
+		if port := ctrl.FindHealthyPort(ctrlPreferredPort(ctrl)); port > 0 {
+			_, _ = SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 15*time.Second)
 		}
 	}
 	return nil
@@ -201,8 +220,8 @@ func ClearSavedVPNPool(ctx context.Context, paths *config.Paths, ctrl ProxyDaemo
 	rt.Status = "disabled"
 	_ = SaveVPNRuntime(paths, rt)
 	if ctrl != nil {
-		if port := ctrl.FindHealthyPort(config.DefaultPort); port > 0 {
-			_, _ = SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 2*time.Second)
+		if port := ctrl.FindHealthyPort(ctrlPreferredPort(ctrl)); port > 0 {
+			_, _ = SendProxyControl(ctx, port, "/_agy_vpn_reload", paths, 15*time.Second)
 		}
 	}
 	return nil

@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -274,5 +276,88 @@ func TestStageAndInstantInstall(t *testing.T) {
 	}
 	if _, ok := GetStagedUpdate(paths, "v3.0.0"); ok {
 		t.Fatal("expected staged directory to be cleaned up after install")
+	}
+}
+
+func TestCheckForUpdates_SelectsChecksumsTxtOverOtherSha256(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, `{
+			"tag_name": "v9.9.9",
+			"html_url": "https://github.com/test/repo/releases/tag/v9.9.9",
+			"assets": [
+				{"name": "agyconnect-darwin-arm64.tar.gz", "browser_download_url": "https://example.com/darwin-arm64.tar.gz"},
+				{"name": "agyconnect-linux-amd64.tar.gz", "browser_download_url": "https://example.com/linux-amd64.tar.gz"},
+				{"name": "agyconnect-windows-amd64.exe", "browser_download_url": "https://example.com/win.exe"},
+				{"name": "checksums.txt", "browser_download_url": "https://example.com/checksums.txt"},
+				{"name": "agyconnect-windows-amd64.exe.sha256", "browser_download_url": "https://example.com/win.exe.sha256"}
+			]
+		}`)
+	}))
+	defer srv.Close()
+
+	info := CheckForUpdates(context.Background(), CheckOptions{
+		CurrentVersion: "v1.0.0",
+		BaseAPIURL:     srv.URL,
+		Repo:           "test/repo",
+		Force:          true,
+	})
+	if info.ChecksumURL != "https://example.com/checksums.txt" {
+		t.Fatalf("ChecksumURL = %q, want checksums.txt", info.ChecksumURL)
+	}
+}
+
+func TestFindExtractedBinary_SkipsDocs(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "agyconnect-README.txt"), []byte("docs"), 0o644)
+	_ = os.WriteFile(filepath.Join(dir, "agyconnect.sha256"), []byte("sum"), 0o644)
+	want := filepath.Join(dir, "agyconnect.exe")
+	_ = os.WriteFile(want, []byte("MZbin"), 0o755)
+
+	got, err := findExtractedBinary(dir, "agyconnect.exe")
+	if err != nil {
+		t.Fatalf("findExtractedBinary: %v", err)
+	}
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestMatchesPlatformAsset_ARM32DoesNotMatchARM64(t *testing.T) {
+	if matchesPlatformAsset("agyconnect-linux-arm64", "agyconnect-linux-arm") {
+		t.Fatal("expected agyconnect-linux-arm64 NOT to match agyconnect-linux-arm")
+	}
+	if !matchesPlatformAsset("agyconnect-linux-arm.tar.gz", "agyconnect-linux-arm") {
+		t.Fatal("expected agyconnect-linux-arm.tar.gz to match agyconnect-linux-arm")
+	}
+}
+
+func TestInstallStagedOrDownload_RejectsTamperedSHA256(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	dir := stageDir(paths)
+	_ = os.MkdirAll(dir, 0o755)
+	stagedBin := filepath.Join(dir, "agyconnect")
+	_ = os.WriteFile(stagedBin, []byte("tampered-binary"), 0o755)
+	manifest := StageManifest{
+		Version:      "v9.9.9",
+		AssetURL:     "http://127.0.0.1:1/missing",
+		BinarySHA256: strings.Repeat("0", 64),
+		StagedPath:   stagedBin,
+	}
+	raw, _ := json.Marshal(manifest)
+	_ = os.WriteFile(filepath.Join(dir, "staged_update.json"), raw, 0o600)
+
+	targetExe := filepath.Join(t.TempDir(), "agyconnect")
+	_ = os.WriteFile(targetExe, []byte("original-binary"), 0o755)
+
+	err := InstallStagedOrDownload(context.Background(), paths, ApplyOptions{
+		CurrentExe: targetExe,
+		AssetURL:   "http://127.0.0.1:1/missing",
+	}, "v9.9.9")
+	if err == nil {
+		t.Fatal("expected tampered staged binary to be rejected")
+	}
+	got, _ := os.ReadFile(targetExe)
+	if string(got) != "original-binary" {
+		t.Fatalf("original binary was overwritten despite SHA-256 mismatch: %q", string(got))
 	}
 }

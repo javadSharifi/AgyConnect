@@ -4,8 +4,10 @@ package ca
 
 import (
 	"bytes"
+	"crypto/x509"
 	"encoding/pem"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -32,12 +34,16 @@ func loadSystemRootPEMs(_ string) []byte {
 		}
 		prev = ctx
 
-		if ctx.EncodedCert == nil || ctx.Length == 0 {
+		if ctx.EncodingType != 1 || ctx.EncodedCert == nil || ctx.Length == 0 {
 			continue
 		}
 		der := unsafe.Slice(ctx.EncodedCert, ctx.Length)
 		derCopy := make([]byte, len(der))
 		copy(derCopy, der)
+		cert, err := x509.ParseCertificate(derCopy)
+		if err != nil || time.Now().After(cert.NotAfter) {
+			continue
+		}
 
 		_ = pem.Encode(&buf, &pem.Block{
 			Type:  "CERTIFICATE",

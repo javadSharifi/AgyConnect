@@ -47,7 +47,7 @@ func ShouldRewriteForHosts(host, reqPath string, hosts map[string]bool) bool {
 
 // RewriteResponse strips ineligibleTiers / ineligible_tiers from JSON loadCodeAssist responses,
 // handling gzip, deflate (zlib or raw), and identity encodings.
-func RewriteResponse(resp *http.Response, reqMethod string, clientAcceptsGzip bool) ([]byte, http.Header, error) {
+func RewriteResponse(resp *http.Response, reqMethod string, clientAcceptsGzip, clientAcceptsDeflate bool) ([]byte, http.Header, error) {
 	hdr := resp.Header.Clone()
 	hdr.Del("Transfer-Encoding")
 	hdr.Del("Content-Length")
@@ -60,6 +60,10 @@ func RewriteResponse(resp *http.Response, reqMethod string, clientAcceptsGzip bo
 	raw, err := readCappedBody(resp.Body, MaxRewriteBody)
 	if err != nil {
 		return nil, hdr, err
+	}
+	if resp.StatusCode != http.StatusOK || len(raw) == 0 {
+		hdr.Set("Content-Length", strconv.Itoa(len(raw)))
+		return raw, hdr, nil
 	}
 
 	enc := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Encoding")))
@@ -87,7 +91,7 @@ func RewriteResponse(resp *http.Response, reqMethod string, clientAcceptsGzip bo
 		hdr.Set("Content-Length", strconv.Itoa(len(gz)))
 		return gz, hdr, nil
 	}
-	if clientAcceptsGzip && enc == "deflate" {
+	if clientAcceptsDeflate && enc == "deflate" {
 		zl, err := compressZlib(out)
 		if err != nil {
 			return nil, hdr, err
@@ -147,7 +151,7 @@ func decompressBody(raw []byte, enc string) ([]byte, bool, error) {
 }
 
 func stripIneligibleTiers(plain []byte) ([]byte, bool) {
-	var obj map[string]any
+	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(plain, &obj); err != nil || obj == nil {
 		return plain, false
 	}

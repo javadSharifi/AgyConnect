@@ -33,6 +33,10 @@ func AcquireSwitchLock(ctx context.Context, accountsDir string) (func(), error) 
 				_ = f.Close()
 			}, nil
 		}
+		if err != syscall.EWOULDBLOCK && err != syscall.EAGAIN && err != syscall.EINTR {
+			_ = f.Close()
+			return nil, fmt.Errorf("acquire switch lock: %w", err)
+		}
 		if ctx.Err() != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("acquire switch lock: %w", ctx.Err())

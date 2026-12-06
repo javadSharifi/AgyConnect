@@ -20,8 +20,44 @@ import (
 
 const (
 	proxyIdleTimeout = 60 * time.Second
+	relayIdleTimeout = 10 * time.Minute
 	dialAttemptDelay = 150 * time.Millisecond
 )
+
+var errKillSwitch = errors.New("vpn reconnecting (kill-switch active)")
+
+func (s *Server) notifySuccess(gen uint64) {
+	if s.opts.VPNNotifier == nil {
+		return
+	}
+	if gn, ok := s.opts.VPNNotifier.(GenVPNNotifier); ok {
+		gn.NoteSuccessGen(gen)
+		return
+	}
+	s.opts.VPNNotifier.NoteSuccess()
+}
+
+func (s *Server) notifyFailure(gen uint64, reason string) {
+	if s.opts.VPNNotifier == nil {
+		return
+	}
+	if gn, ok := s.opts.VPNNotifier.(GenVPNNotifier); ok {
+		gn.NoteFailureGen(gen, reason)
+		return
+	}
+	s.opts.VPNNotifier.NoteFailure(reason)
+}
+
+func (s *Server) notifyBlocked(gen uint64, reason string) {
+	if s.opts.VPNNotifier == nil {
+		return
+	}
+	if gn, ok := s.opts.VPNNotifier.(GenVPNNotifier); ok {
+		gn.NoteBlockedGen(gen, reason)
+		return
+	}
+	s.opts.VPNNotifier.NoteBlocked(reason)
+}
 
 type bufferedConn struct {
 	net.Conn
@@ -33,6 +69,8 @@ func (b *bufferedConn) Read(p []byte) (int, error) {
 }
 
 func (s *Server) handleClientConn(ctx context.Context, conn net.Conn) {
+	s.trackConn(conn, true)
+	defer s.trackConn(conn, false)
 	defer conn.Close()
 
 	br := bufio.NewReader(conn)
@@ -57,6 +95,23 @@ func (s *Server) handleClientConn(ctx context.Context, conn net.Conn) {
 	s.handlePlainHTTP(ctx, conn, req)
 }
 
+func (s *Server) handleOverflowConn(conn net.Conn) {
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	req, err := http.ReadRequest(bufio.NewReader(conn))
+	if err != nil {
+		return
+	}
+	_ = conn.SetReadDeadline(time.Time{})
+	if strings.HasPrefix(req.URL.Path, "/_agy_") && req.URL.Host == "" {
+		_ = req.Body.Close()
+		handleControlConn(conn, req, s.token, s.opts.ControlHandler)
+		return
+	}
+	_ = req.Body.Close()
+	writeSimpleResponse(conn, http.StatusServiceUnavailable, nil, []byte("proxy busy"))
+}
+
 func (s *Server) handleConnect(ctx context.Context, clientConn net.Conn, br *bufio.Reader, req *http.Request) {
 	_ = req.Body.Close()
 
@@ -76,10 +131,14 @@ func (s *Server) handleConnect(ctx context.Context, clientConn net.Conn, br *buf
 		return
 	}
 
-	upConn, err := s.dialUpstreamWithRetry(ctx, host, port)
+	upConn, gen, err := s.dialUpstreamWithRetry(ctx, host, port)
 	if err != nil {
-		if s.opts.VPNNotifier != nil {
-			s.opts.VPNNotifier.NoteFailure(err.Error())
+		if errors.Is(err, errKillSwitch) {
+			writeSimpleResponse(clientConn, http.StatusServiceUnavailable, nil, []byte(errKillSwitch.Error()))
+			return
+		}
+		if !isPrivateOrLocalHost(host) && (strings.Contains(err.Error(), "dial proxy") || s.isInterceptedHost(host) || isGoogleOrCloudCodeHost(host)) {
+			s.notifyFailure(gen, err.Error())
 		}
 		writeSimpleResponse(clientConn, http.StatusBadGateway, nil, []byte("upstream dial failed"))
 		return
@@ -89,8 +148,8 @@ func (s *Server) handleConnect(ctx context.Context, clientConn net.Conn, br *buf
 	if _, err := io.WriteString(clientConn, "HTTP/1.1 200 Connection Established\r\n\r\n"); err != nil {
 		return
 	}
-	if s.opts.VPNNotifier != nil {
-		s.opts.VPNNotifier.NoteSuccess()
+	if !isPrivateOrLocalHost(host) {
+		s.notifySuccess(gen)
 	}
 
 	var src net.Conn = clientConn
@@ -117,7 +176,10 @@ func (s *Server) handleMITMConnect(ctx context.Context, clientConn net.Conn, br 
 	}
 
 	tlsClient := tls.Server(rawClient, tlsCfg)
-	if err := tlsClient.HandshakeContext(ctx); err != nil {
+	hsCtx, hsCancel := context.WithTimeout(ctx, 15*time.Second)
+	err = tlsClient.HandshakeContext(hsCtx)
+	hsCancel()
+	if err != nil {
 		return
 	}
 	defer tlsClient.Close()
@@ -139,8 +201,10 @@ func (s *Server) serveMITMSession(ctx context.Context, clientTLS *tls.Conn, host
 		_ = clientTLS.SetReadDeadline(time.Time{})
 
 		if ShouldRewriteForHosts(host, req.URL.Path, s.interceptHosts) {
-			s.handleRewrittenRequest(ctx, clientTLS, req, host, port)
-			return
+			if !s.handleRewrittenRequest(ctx, clientTLS, req, host, port) {
+				return
+			}
+			continue
 		}
 
 		keepAlive := s.forwardMITMStream(ctx, clientTLS, req, host, port)
@@ -150,7 +214,7 @@ func (s *Server) serveMITMSession(ctx context.Context, clientTLS *tls.Conn, host
 	}
 }
 
-func (s *Server) handleRewrittenRequest(ctx context.Context, clientTLS *tls.Conn, req *http.Request, host string, port int) {
+func (s *Server) handleRewrittenRequest(ctx context.Context, clientTLS *tls.Conn, req *http.Request, host string, port int) bool {
 	if strings.EqualFold(req.Header.Get("Expect"), "100-continue") {
 		_, _ = io.WriteString(clientTLS, "HTTP/1.1 100 Continue\r\n\r\n")
 		req.Header.Del("Expect")
@@ -161,19 +225,21 @@ func (s *Server) handleRewrittenRequest(ctx context.Context, clientTLS *tls.Conn
 	if err != nil {
 		if errors.Is(err, ErrBodyTooLarge) {
 			writeSimpleResponse(clientTLS, http.StatusRequestEntityTooLarge, nil, []byte("request body too large"))
-			return
+			return false
 		}
 		writeSimpleResponse(clientTLS, http.StatusBadRequest, nil, []byte("read request body failed"))
-		return
+		return false
 	}
 
-	upTLS, err := s.dialUpstreamTLS(ctx, host, port)
+	upTLS, gen, err := s.dialUpstreamTLS(ctx, host, port)
 	if err != nil {
-		if s.opts.VPNNotifier != nil {
-			s.opts.VPNNotifier.NoteFailure(err.Error())
+		if errors.Is(err, errKillSwitch) {
+			writeSimpleResponse(clientTLS, http.StatusServiceUnavailable, nil, []byte(errKillSwitch.Error()))
+			return false
 		}
+		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream TLS failed"))
-		return
+		return false
 	}
 	defer upTLS.Close()
 
@@ -183,35 +249,49 @@ func (s *Server) handleRewrittenRequest(ctx context.Context, clientTLS *tls.Conn
 	outReq.RequestURI = ""
 	outReq.Body = io.NopCloser(bytes.NewReader(reqBody))
 	outReq.ContentLength = int64(len(reqBody))
+	outReq.TransferEncoding = nil
+	outReq.Header.Del("Transfer-Encoding")
 	outReq.Header.Set("Accept-Encoding", "gzip, deflate")
 	outReq.Header.Set("Connection", "close")
 
 	if err := outReq.Write(upTLS); err != nil {
+		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream write failed"))
-		return
+		return false
 	}
 
 	upReader := bufio.NewReader(upTLS)
 	resp, err := http.ReadResponse(upReader, outReq)
 	if err != nil {
+		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream read failed"))
-		return
+		return false
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode == http.StatusForbidden && s.opts.VPNNotifier != nil {
-		s.opts.VPNNotifier.NoteBlocked("upstream 403")
-	} else if resp.StatusCode < 500 && s.opts.VPNNotifier != nil {
-		s.opts.VPNNotifier.NoteSuccess()
+	if resp.StatusCode == http.StatusForbidden {
+		s.notifyBlocked(gen, "upstream 403")
+	} else if resp.StatusCode < 500 {
+		s.notifySuccess(gen)
 	}
 
-	acceptsGzip := strings.Contains(strings.ToLower(req.Header.Get("Accept-Encoding")), "gzip")
-	outBody, outHdr, err := RewriteResponse(resp, req.Method, acceptsGzip)
+	aeLower := strings.ToLower(req.Header.Get("Accept-Encoding"))
+	acceptsGzip := strings.Contains(aeLower, "gzip")
+	acceptsDeflate := strings.Contains(aeLower, "deflate")
+	outBody, outHdr, err := RewriteResponse(resp, req.Method, acceptsGzip, acceptsDeflate)
 	if err != nil {
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("rewrite failed"))
-		return
+		return false
+	}
+	clientWantsKeepAlive := !req.Close && !strings.EqualFold(req.Header.Get("Connection"), "close")
+	if clientWantsKeepAlive {
+		if outHdr == nil {
+			outHdr = make(http.Header)
+		}
+		outHdr.Set("Connection", "keep-alive")
 	}
 	writeSimpleResponse(clientTLS, resp.StatusCode, outHdr, outBody)
+	return clientWantsKeepAlive
 }
 
 func (s *Server) forwardMITMStream(ctx context.Context, clientTLS *tls.Conn, req *http.Request, host string, port int) bool {
@@ -221,33 +301,143 @@ func (s *Server) forwardMITMStream(ctx context.Context, clientTLS *tls.Conn, req
 		req.Header.Del("Expect")
 	}
 
-	upTLS, err := s.dialUpstreamTLS(ctx, host, port)
+	upTLS, gen, err := s.dialUpstreamTLS(ctx, host, port)
 	if err != nil {
+		if errors.Is(err, errKillSwitch) {
+			writeSimpleResponse(clientTLS, http.StatusServiceUnavailable, nil, []byte(errKillSwitch.Error()))
+			return false
+		}
+		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream TLS failed"))
 		return false
 	}
 	defer upTLS.Close()
 
+	isUpgrade := strings.EqualFold(req.Header.Get("Upgrade"), "websocket") ||
+		strings.Contains(strings.ToLower(req.Header.Get("Connection")), "upgrade")
+
 	outReq := req.Clone(ctx)
 	outReq.URL.Scheme = "https"
 	outReq.URL.Host = net.JoinHostPort(host, strconv.Itoa(port))
 	outReq.RequestURI = ""
-	outReq.Header.Set("Connection", "close")
+	if !isUpgrade {
+		outReq.Header.Set("Connection", "close")
+	}
 	if err := outReq.Write(upTLS); err != nil {
+		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream write failed"))
 		return false
 	}
 
-	resp, err := http.ReadResponse(bufio.NewReader(upTLS), outReq)
-	if err != nil {
-		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream read failed"))
-		return false
+	upReader := bufio.NewReader(upTLS)
+	var resp *http.Response
+	for {
+		resp, err = http.ReadResponse(upReader, outReq)
+		if err != nil {
+			s.notifyFailure(gen, err.Error())
+			writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream read failed"))
+			return false
+		}
+		if resp.StatusCode >= 100 && resp.StatusCode < 200 && resp.StatusCode != http.StatusSwitchingProtocols {
+			_ = resp.Body.Close()
+			continue
+		}
+		break
 	}
 	defer resp.Body.Close()
 
-	resp.Header.Set("Connection", "close")
-	_ = resp.Write(clientTLS)
-	return false
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		s.notifySuccess(gen)
+		if err := resp.Write(clientTLS); err != nil {
+			return false
+		}
+		var upSrc net.Conn = upTLS
+		if upReader.Buffered() > 0 {
+			upSrc = &bufferedConn{Conn: upTLS, r: upReader}
+		}
+		relayBidirectional(ctx, clientTLS, upSrc)
+		return false
+	}
+
+	if resp.StatusCode == http.StatusForbidden {
+		s.notifyBlocked(gen, "upstream 403")
+	} else if resp.StatusCode < 500 {
+		s.notifySuccess(gen)
+	}
+
+	clientWantsKeepAlive := !req.Close && !strings.EqualFold(req.Header.Get("Connection"), "close") && resp.ContentLength >= 0
+	writeStreamingResponse(clientTLS, resp, clientWantsKeepAlive)
+	return clientWantsKeepAlive
+}
+
+func writeStreamingResponse(dst net.Conn, resp *http.Response, keepAlive bool) {
+	bw := bufio.NewWriter(dst)
+	statusText := strings.TrimSpace(strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)))
+	if statusText == "" {
+		statusText = http.StatusText(resp.StatusCode)
+	}
+	_, _ = fmt.Fprintf(bw, "HTTP/1.1 %d %s\r\n", resp.StatusCode, statusText)
+
+	useChunked := resp.ContentLength < 0
+	for k, vals := range resp.Header {
+		lk := strings.ToLower(k)
+		if lk == "connection" || lk == "keep-alive" || lk == "transfer-encoding" || lk == "proxy-connection" {
+			continue
+		}
+		if useChunked && lk == "content-length" {
+			continue
+		}
+		for _, v := range vals {
+			_, _ = fmt.Fprintf(bw, "%s: %s\r\n", k, v)
+		}
+	}
+	if !useChunked && resp.Header.Get("Content-Length") == "" {
+		_, _ = fmt.Fprintf(bw, "Content-Length: %d\r\n", resp.ContentLength)
+	}
+	if useChunked {
+		_, _ = bw.WriteString("Transfer-Encoding: chunked\r\n")
+	}
+	if keepAlive && !useChunked {
+		_, _ = bw.WriteString("Connection: keep-alive\r\n\r\n")
+	} else {
+		_, _ = bw.WriteString("Connection: close\r\n\r\n")
+	}
+	if err := bw.Flush(); err != nil {
+		return
+	}
+
+	if resp.Request != nil && resp.Request.Method == http.MethodHead {
+		return
+	}
+	if !useChunked {
+		_, _ = io.Copy(bw, resp.Body)
+		_ = bw.Flush()
+		return
+	}
+
+	buf := make([]byte, 4096)
+	for {
+		n, err := resp.Body.Read(buf)
+		if n > 0 {
+			if _, wErr := fmt.Fprintf(bw, "%x\r\n", n); wErr != nil {
+				return
+			}
+			if _, wErr := bw.Write(buf[:n]); wErr != nil {
+				return
+			}
+			if _, wErr := bw.WriteString("\r\n"); wErr != nil {
+				return
+			}
+			if fErr := bw.Flush(); fErr != nil {
+				return
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	_, _ = bw.WriteString("0\r\n\r\n")
+	_ = bw.Flush()
 }
 
 func (s *Server) handlePlainHTTP(ctx context.Context, clientConn net.Conn, req *http.Request) {
@@ -261,14 +451,22 @@ func (s *Server) handlePlainHTTP(ctx context.Context, clientConn net.Conn, req *
 		if p, err := strconv.Atoi(pStr); err == nil {
 			port = p
 		}
+	} else if _, pStr, err := net.SplitHostPort(req.Host); err == nil && pStr != "" {
+		if p, err := strconv.Atoi(pStr); err == nil {
+			port = p
+		}
 	}
 	if targetHost == "" || netutil.IsSelfProxy(targetHost, port, s.Port()) {
 		writeSimpleResponse(clientConn, http.StatusBadGateway, nil, []byte("invalid or self-loop target"))
 		return
 	}
 
-	upConn, err := s.dialUpstreamWithRetry(ctx, targetHost, port)
+	upConn, _, err := s.dialUpstreamWithRetry(ctx, targetHost, port)
 	if err != nil {
+		if errors.Is(err, errKillSwitch) {
+			writeSimpleResponse(clientConn, http.StatusServiceUnavailable, nil, []byte(errKillSwitch.Error()))
+			return
+		}
 		writeSimpleResponse(clientConn, http.StatusBadGateway, nil, []byte("upstream dial failed"))
 		return
 	}
@@ -277,6 +475,7 @@ func (s *Server) handlePlainHTTP(ctx context.Context, clientConn net.Conn, req *
 	outReq := req.Clone(ctx)
 	outReq.RequestURI = ""
 	outReq.Header.Del("Proxy-Connection")
+	outReq.Header.Del("Proxy-Authorization")
 	outReq.Header.Set("Connection", "close")
 	if err := outReq.Write(upConn); err != nil {
 		writeSimpleResponse(clientConn, http.StatusBadGateway, nil, []byte("upstream write failed"))
@@ -293,34 +492,68 @@ func (s *Server) handlePlainHTTP(ctx context.Context, clientConn net.Conn, req *
 	_ = resp.Write(clientConn)
 }
 
-func (s *Server) dialUpstreamWithRetry(ctx context.Context, host string, port int) (net.Conn, error) {
+func isGoogleOrCloudCodeHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return h == "googleapis.com" || strings.HasSuffix(h, ".googleapis.com") ||
+		h == "google.com" || strings.HasSuffix(h, ".google.com") ||
+		h == "gstatic.com" || strings.HasSuffix(h, ".gstatic.com")
+}
+
+func isPrivateOrLocalHost(host string) bool {
+	if netutil.IsLoopbackHost(host) {
+		return true
+	}
+	clean := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(host), "["), "]")
+	if ip := net.ParseIP(clean); ip != nil {
+		return ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast()
+	}
+	return false
+}
+
+func (s *Server) dialUpstreamWithRetry(ctx context.Context, host string, port int) (net.Conn, uint64, error) {
+	localTarget := isPrivateOrLocalHost(host)
 	var lastErr error
+	var lastGen uint64
 	for attempt := 0; attempt < 3; attempt++ {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, lastGen, ctx.Err()
+		}
+		upstream, gen, ks := s.upstream.GetWithGen()
+		lastGen = gen
+		if localTarget {
+			upstream = nil
+		} else if ks {
+			return nil, gen, errKillSwitch
 		}
 		dCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		conn, err := netutil.DialThroughProxy(dCtx, s.upstream.Get(), host, port, s.opts.Resolver)
+		conn, err := netutil.DialThroughProxy(dCtx, upstream, host, port, s.opts.Resolver)
 		cancel()
 		if err == nil {
-			return conn, nil
+			return conn, gen, nil
 		}
 		lastErr = err
 		if attempt < 2 {
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, lastGen, ctx.Err()
 			case <-time.After(time.Duration(attempt+1) * dialAttemptDelay):
 			}
 		}
 	}
-	return nil, lastErr
+	return nil, lastGen, lastErr
 }
 
-func (s *Server) dialUpstreamTLS(ctx context.Context, host string, port int) (*tls.Conn, error) {
-	raw, err := s.dialUpstreamWithRetry(ctx, host, port)
+func (b *bufferedConn) CloseWrite() error {
+	if cw, ok := b.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
+	}
+	return nil
+}
+
+func (s *Server) dialUpstreamTLS(ctx context.Context, host string, port int) (*tls.Conn, uint64, error) {
+	raw, gen, err := s.dialUpstreamWithRetry(ctx, host, port)
 	if err != nil {
-		return nil, err
+		return nil, gen, err
 	}
 	var tlsCfg *tls.Config
 	if s.opts.UpstreamTLSConfig != nil {
@@ -334,9 +567,9 @@ func (s *Server) dialUpstreamTLS(ctx context.Context, host string, port int) (*t
 	tlsConn := tls.Client(raw, tlsCfg)
 	if err := tlsConn.HandshakeContext(ctx); err != nil {
 		_ = raw.Close()
-		return nil, err
+		return nil, gen, err
 	}
-	return tlsConn, nil
+	return tlsConn, gen, nil
 }
 
 func parseConnectTarget(raw string) (string, int, error) {
@@ -359,13 +592,40 @@ func parseConnectTarget(raw string) (string, int, error) {
 	return host, port, nil
 }
 
+func enableTCPKeepAlive(c net.Conn) {
+	if tc, ok := c.(*net.TCPConn); ok {
+		_ = tc.SetKeepAlive(true)
+		_ = tc.SetKeepAlivePeriod(30 * time.Second)
+	}
+}
+
+func idleCopy(dst, src net.Conn, idleTimeout time.Duration) {
+	buf := make([]byte, 32*1024)
+	for {
+		_ = src.SetReadDeadline(time.Now().Add(idleTimeout))
+		n, rErr := src.Read(buf)
+		if n > 0 {
+			_ = dst.SetWriteDeadline(time.Now().Add(idleTimeout))
+			if _, wErr := dst.Write(buf[:n]); wErr != nil {
+				return
+			}
+		}
+		if rErr != nil {
+			return
+		}
+	}
+}
+
 func relayBidirectional(ctx context.Context, a, b net.Conn) {
+	enableTCPKeepAlive(a)
+	enableTCPKeepAlive(b)
+
 	var wg sync.WaitGroup
 	wg.Add(2)
 
 	copySide := func(dst, src net.Conn) {
 		defer wg.Done()
-		_, _ = io.Copy(dst, src)
+		idleCopy(dst, src, relayIdleTimeout)
 		if cw, ok := dst.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}

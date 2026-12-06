@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 )
 
 var ansiCSIRe = regexp.MustCompile(`\x1b\[[0-9;?]*[a-zA-Z]`)
@@ -67,7 +66,7 @@ func TestRenderDashboardAlignment(t *testing.T) {
 				if plain == "" {
 					continue
 				}
-				if got := utf8.RuneCountInString(plain); got != wantWidth {
+				if got := displayWidth(plain); got != wantWidth {
 					t.Errorf("line %d width = %d, want %d: %q", i, got, wantWidth, plain)
 				}
 			}
@@ -87,5 +86,19 @@ func TestDashboardHelpers(t *testing.T) {
 	}
 	if got := truncatePlain("ok", 5); got != "ok" {
 		t.Fatalf("truncatePlain = %q, want ok", got)
+	}
+}
+
+func TestEscKeyFilter_IgnoresFunctionAndArrowKeys(t *testing.T) {
+	var f escKeyFilter
+	inputs := []byte("\x1bOQ\x1bOP\x1bOR\x1bOC\x1b[15~r")
+	var emitted []byte
+	for _, b := range inputs {
+		if k, ok := f.feed(b); ok {
+			emitted = append(emitted, k)
+		}
+	}
+	if string(emitted) != "r" {
+		t.Fatalf("escKeyFilter emitted %q, want \"r\"", string(emitted))
 	}
 }

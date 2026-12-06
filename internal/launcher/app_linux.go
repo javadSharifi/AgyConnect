@@ -39,16 +39,35 @@ func FindAntigravityApp() string {
 	return ""
 }
 
-// ListAntigravityPIDs returns PIDs of running Antigravity processes.
+// ListAntigravityPIDs returns PIDs of running Antigravity processes on Linux
+// by inspecting /proc/<pid>/exe and /proc/<pid>/comm (never matching unrelated command lines).
 func ListAntigravityPIDs() []int {
-	out, err := exec.Command("pgrep", "-f", "antigravity").Output()
+	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
 	}
+	targetBase := "antigravity"
+	if app := FindAntigravityApp(); app != "" {
+		if b := strings.ToLower(filepath.Base(app)); b != "" {
+			targetBase = b
+		}
+	}
 	self := os.Getpid()
 	var pids []int
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if pid, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && pid > 0 && pid != self {
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid <= 0 || pid == self {
+			continue
+		}
+		exePath, _ := os.Readlink(filepath.Join("/proc", e.Name(), "exe"))
+		exePath = strings.TrimSuffix(exePath, " (deleted)")
+		exeBase := strings.ToLower(filepath.Base(exePath))
+		commBytes, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "comm"))
+		comm := strings.ToLower(strings.TrimSpace(string(commBytes)))
+		if exeBase == targetBase || comm == targetBase {
 			pids = append(pids, pid)
 		}
 	}
@@ -88,8 +107,17 @@ func FindUnattachedAntigravity(paths *config.Paths) []int {
 		if attached[pid] {
 			continue
 		}
+		comm, _ := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "comm"))
+		if strings.TrimSpace(string(comm)) == "chrome-sandbox" {
+			continue
+		}
 		envBytes, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
-		if err == nil && bytes.Contains(envBytes, []byte("AGY_PROXY_ATTACHED=1")) {
+		if err != nil {
+			if os.IsPermission(err) {
+				// Setuid helper processes (e.g. chrome-sandbox) have unreadable /proc/<pid>/environ.
+				continue
+			}
+		} else if bytes.Contains(envBytes, []byte("AGY_PROXY_ATTACHED=1")) {
 			continue
 		}
 		unattached = append(unattached, pid)
@@ -111,6 +139,13 @@ func QuitAntigravity(timeout time.Duration) bool {
 	}
 	for _, pid := range ListAntigravityPIDs() {
 		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	reapDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(reapDeadline) {
+		if len(ListAntigravityPIDs()) == 0 {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 	return len(ListAntigravityPIDs()) == 0
 }

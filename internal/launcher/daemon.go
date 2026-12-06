@@ -15,6 +15,7 @@ import (
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
+	"github.com/javadSharifi/AgyConnect/v2/internal/sysproxy"
 	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 )
 
@@ -28,8 +29,9 @@ func IsProxyHealthy(port int, timeout time.Duration) bool {
 	}
 	client := &http.Client{
 		Timeout:   timeout,
-		Transport: &http.Transport{Proxy: nil},
+		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
 	}
+	defer client.CloseIdleConnections()
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/_agy_proxy_health", port))
 	if err != nil {
 		return false
@@ -83,7 +85,8 @@ func FindHealthyPort(preferred int, paths *config.Paths, checkFallbacks bool) in
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	found := 0
-	for _, p := range config.FallbackPorts {
+	candidates := append(append([]int(nil), config.FallbackPorts...), 18899, 28899)
+	for _, p := range candidates {
 		wg.Add(1)
 		go func(port int) {
 			defer wg.Done()
@@ -105,11 +108,24 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 	if preferredPort <= 0 {
 		preferredPort = config.DefaultPort
 	}
+	if paths != nil && paths.BaseDir != "" {
+		_ = config.EnsureDir(paths.BaseDir, 0o700)
+		lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		unlock, lErr := acquireGlobalTakeoverLock(lockCtx, filepath.Join(paths.BaseDir, "proxy_start.lock"))
+		cancel()
+		if lErr == nil {
+			defer unlock()
+		}
+	}
 	if conflicts := DetectConflictingUnlockers(preferredPort, paths); len(conflicts) > 0 {
 		config.LogInfo("launcher", "auto-resolving conflicting unlockers: %s", strings.Join(conflicts, ", "))
 		_ = ResolveConflictingUnlockers()
 	}
+	_ = SetProxyPaused(paths, false)
 	if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
+		if st, err := sysproxy.LoadState(paths); err == nil && st.Enabled && st.Port != p {
+			_ = sysproxy.Enable(paths, "127.0.0.1", p)
+		}
 		return p, nil
 	}
 	if exePath == "" {
@@ -135,7 +151,7 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 			defer lf.Close()
 		}
 	}
-	cmd.Env = mergeEnv(os.Environ(), envOverrides)
+	cmd.Env = mergeEnv(stripProxyEnv(os.Environ()), envOverrides)
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start proxy daemon: %w", err)
 	}
@@ -152,6 +168,9 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 			}
 			caPEM := filepath.Join(paths.CADir(), "ca.pem")
 			if _, err := os.Stat(caPEM); err == nil {
+				if st, sErr := sysproxy.LoadState(paths); sErr == nil && st.Enabled && st.Port != p {
+					_ = sysproxy.Enable(paths, "127.0.0.1", p)
+				}
 				return p, nil
 			}
 		}
@@ -160,13 +179,14 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 	return 0, fmt.Errorf("proxy daemon did not become healthy within 8s")
 }
 
-// StopProxyDaemon stops watch/proxy/xray processes, resets vpn runtime, and removes runtime files.
+// StopProxyDaemon disables active system proxy, stops proxy/xray processes,
+// resets vpn runtime, and removes runtime files (preserving watch.pid for OS service).
 func StopProxyDaemon(paths *config.Paths, _ int) error {
 	if paths == nil {
 		return nil
 	}
+	_ = sysproxy.DisableIfActive(paths)
 	for _, pidPath := range []string{
-		filepath.Join(paths.BaseDir, "watch.pid"),
 		paths.PIDFile(),
 		filepath.Join(paths.BaseDir, "vpn_xray.pid"),
 	} {
@@ -181,6 +201,56 @@ func StopProxyDaemon(paths *config.Paths, _ int) error {
 	_ = os.Remove(paths.PortFile())
 	_ = os.Remove(paths.TokenFile())
 	return nil
+}
+
+// ProxyPausedPath returns the marker file path indicating the user manually stopped the proxy.
+func ProxyPausedPath(paths *config.Paths) string {
+	if paths == nil || paths.BaseDir == "" {
+		return ""
+	}
+	return filepath.Join(paths.BaseDir, "proxy_paused")
+}
+
+func stripProxyEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		switch strings.ToUpper(strings.TrimSpace(k)) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SOCKS_PROXY":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+// IsProxyPaused reports whether the proxy was explicitly paused/stopped by the user.
+func IsProxyPaused(paths *config.Paths) bool {
+	p := ProxyPausedPath(paths)
+	if p == "" {
+		return false
+	}
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+// SetProxyPaused sets or clears the user-paused marker so the background watcher does not restart a stopped proxy.
+func SetProxyPaused(paths *config.Paths, paused bool) error {
+	p := ProxyPausedPath(paths)
+	if p == "" {
+		return nil
+	}
+	if !paused {
+		err := os.Remove(p)
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	return config.AtomicWriteFile(p, []byte("1\n"), 0o644)
 }
 
 // RunDiagnostics runs environment and daemon health checks.
@@ -226,11 +296,6 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 	})
 
 	conflicts := DetectConflictingUnlockers(preferredPort, paths)
-	if len(conflicts) > 0 {
-		config.LogInfo("launcher", "auto-resolving conflicting unlockers: %s", strings.Join(conflicts, ", "))
-		_ = ResolveConflictingUnlockers()
-		conflicts = DetectConflictingUnlockers(preferredPort, paths)
-	}
 	checks = append(checks, DiagnosticCheck{
 		Name:    "unlockers",
 		OK:      len(conflicts) == 0,

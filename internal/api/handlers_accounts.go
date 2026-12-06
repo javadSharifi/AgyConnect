@@ -24,10 +24,11 @@ func (s *Server) handleAccountsList(w http.ResponseWriter, r *http.Request) {
 	doc, _ := s.accounts.DoctorAccounts()
 	access := s.accounts.CheckStoreAccess()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active":   active,
-		"accounts": list,
-		"doctor":   doc,
-		"access":   access,
+		"active":      active,
+		"accounts":    list,
+		"doctor":      doc,
+		"access":      access,
+		"pending_add": s.accounts.HasPendingAdd(),
 	})
 }
 
@@ -46,6 +47,7 @@ func (s *Server) handleAccountsSave(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, prof)
 }
 
@@ -68,6 +70,7 @@ func (s *Server) handleAccountsSwitch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, res)
 }
 
@@ -88,6 +91,7 @@ func (s *Server) handleAccountsDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -100,6 +104,7 @@ func (s *Server) handleAccountsAddBegin(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -118,6 +123,7 @@ func (s *Server) handleAccountsAddFinish(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, prof)
 }
 
@@ -130,6 +136,7 @@ func (s *Server) handleAccountsAddCancel(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -141,7 +148,7 @@ func (s *Server) quotaClient() *accounts.QuotaClient {
 		}
 	}
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 15 * time.Second}
+		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, nil)
 	}
 	return accounts.NewQuotaClient(httpClient)
 }
@@ -159,6 +166,9 @@ func (s *Server) handleAccountsQuota(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&req)
 
 	client := s.quotaClient()
+	if client.HTTP != nil {
+		defer client.HTTP.CloseIdleConnections()
+	}
 	name := strings.TrimSpace(req.Name)
 	if name != "" {
 		snap, err := s.accounts.RefreshAccountQuota(r.Context(), client, name)

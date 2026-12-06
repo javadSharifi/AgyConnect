@@ -21,22 +21,33 @@ type TunnelFactory func(link, baseText string, antiDPI bool) Tunnel
 // Supervisor manages the active VPN tunnel, watchdog probes, and automatic failover.
 // It implements both proxy.VPNNotifier and proxy.ControlHandler.
 type Supervisor struct {
-	paths         *config.Paths
-	upstreamStore *proxy.UpstreamStore
-	proxyPort     int
-	probeFn       ProbeFunc
-	factory       TunnelFactory
+	paths            *config.Paths
+	upstreamStore    *proxy.UpstreamStore
+	fallbackUpstream *netutil.ProxyConfig
+	proxyPort        int
+	probeFn          ProbeFunc
+	factory          TunnelFactory
 
-	mu             sync.Mutex
-	gen            uint64
-	stopped        bool
-	state          VPNState
-	runtime        VPNRuntime
-	tunnel         Tunnel
-	cooldowns      map[string]time.Time
-	lastMtime      time.Time
-	consecFailures int
-	workCancel     context.CancelFunc
+	mu                sync.Mutex
+	gen               uint64
+	activeUpstreamGen uint64
+	stopped           bool
+	state             VPNState
+	runtime           VPNRuntime
+	tunnel            Tunnel
+	activeLink        string
+	activeAntiDPI     bool
+	activeBaseText    string
+	cooldowns         map[string]time.Time
+	lastMtime         time.Time
+	lastSize          int64
+	consecFailures    int
+	degradedFailures  int
+	nextDegradedRetry time.Time
+	workCancel        context.CancelFunc
+
+	reloadWaitMu  sync.Mutex
+	reloadWaiters []chan struct{}
 
 	reloadCh   chan struct{}
 	probeCh    chan struct{}
@@ -62,18 +73,23 @@ func NewSupervisor(paths *config.Paths, upstream *proxy.UpstreamStore, proxyPort
 			}
 		}
 	}
+	var fallback *netutil.ProxyConfig
+	if upstream != nil {
+		fallback = upstream.Get()
+	}
 	return &Supervisor{
-		paths:         paths,
-		upstreamStore: upstream,
-		proxyPort:     proxyPort,
-		probeFn:       probeFn,
-		factory:       factory,
-		runtime:       DefaultVPNRuntime(),
-		cooldowns:     make(map[string]time.Time),
-		reloadCh:      make(chan struct{}, 1),
-		probeCh:       make(chan struct{}, 1),
-		failoverCh:    make(chan string, 1),
-		quit:          make(chan struct{}),
+		paths:            paths,
+		upstreamStore:    upstream,
+		fallbackUpstream: fallback,
+		proxyPort:        proxyPort,
+		probeFn:          probeFn,
+		factory:          factory,
+		runtime:          DefaultVPNRuntime(),
+		cooldowns:        make(map[string]time.Time),
+		reloadCh:         make(chan struct{}, 1),
+		probeCh:          make(chan struct{}, 1),
+		failoverCh:       make(chan string, 1),
+		quit:             make(chan struct{}),
 	}
 }
 
@@ -91,7 +107,13 @@ func defaultProbeFunc(ctx context.Context, proxyURL string, checkAntigravity boo
 	}
 	if checkAntigravity {
 		v, _, agErr := checker.ProbeAntigravity(ctx, cfg, 8*time.Second)
-		return v, int(ms), agErr
+		if v != "ok" {
+			return v, int(ms), agErr
+		}
+		if geo, gErr := checker.ProbeGeo(ctx, cfg, 4*time.Second); gErr == nil && geo != nil && geo.IsRestricted {
+			return "blocked", int(ms), "restricted country: " + geo.CountryCode
+		}
+		return "ok", int(ms), ""
 	}
 	return "ok", int(ms), ""
 }
@@ -126,6 +148,42 @@ func (s *Supervisor) Stop() {
 		_ = tun.Stop()
 	}
 	s.wg.Wait()
+	if s.upstreamStore != nil {
+		_ = s.upstreamStore.Set(s.fallbackUpstream, s.proxyPort)
+	}
+	if s.paths != nil {
+		_ = SaveVPNRuntime(s.paths, DefaultVPNRuntime())
+	}
+}
+
+// ReloadAndWait signals the supervisor to reload vpn.state.json and waits for the sync cycle to complete.
+func (s *Supervisor) ReloadAndWait(ctx context.Context) map[string]any {
+	ch := make(chan struct{}, 1)
+	s.reloadWaitMu.Lock()
+	s.reloadWaiters = append(s.reloadWaiters, ch)
+	s.reloadWaitMu.Unlock()
+
+	s.Reload()
+
+	select {
+	case <-ch:
+	case <-ctx.Done():
+	case <-s.quit:
+	}
+	return s.Status()
+}
+
+func (s *Supervisor) notifyReloadWaiters() {
+	s.reloadWaitMu.Lock()
+	waiters := s.reloadWaiters
+	s.reloadWaiters = nil
+	s.reloadWaitMu.Unlock()
+	for _, ch := range waiters {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
 }
 
 // Reload signals the supervisor to reload vpn.state.json and returns current status.
@@ -145,7 +203,11 @@ func (s *Supervisor) Reload() map[string]any {
 }
 
 // VPNReload implements proxy.ControlHandler.
-func (s *Supervisor) VPNReload() any { return s.Reload() }
+func (s *Supervisor) VPNReload() any {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	return s.ReloadAndWait(ctx)
+}
 
 // VPNStatus implements proxy.ControlHandler.
 func (s *Supervisor) VPNStatus() any { return s.Status() }
@@ -173,18 +235,30 @@ func (s *Supervisor) Status() map[string]any {
 func (s *Supervisor) NoteSuccess() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.noteSuccessLocked()
+}
+
+// NoteSuccessGen implements proxy.GenVPNNotifier, ignoring stale generations.
+func (s *Supervisor) NoteSuccessGen(gen uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if gen != s.activeUpstreamGen {
+		return
+	}
+	s.noteSuccessLocked()
+}
+
+func (s *Supervisor) noteSuccessLocked() {
 	s.consecFailures = 0
-	if s.runtime.ActiveIndex >= 0 && s.runtime.ActiveIndex < len(s.state.Servers) {
+	if s.runtime.Running && s.runtime.ActiveIndex >= 0 && s.runtime.ActiveIndex < len(s.state.Servers) {
 		delete(s.cooldowns, s.state.Servers[s.runtime.ActiveIndex].Link)
 	}
 }
 
 // NoteFailure implements proxy.VPNNotifier without blocking.
-// Instead of immediately killing the active tunnel on a single transient dial error,
-// it requests a watchdog probe after consecutive failures.
 func (s *Supervisor) NoteFailure(_ string) {
 	s.mu.Lock()
-	enabled := s.state.Enabled
+	enabled := s.state.Enabled && s.runtime.Running
 	s.consecFailures++
 	shouldProbe := enabled && s.consecFailures >= 3
 	s.mu.Unlock()
@@ -197,17 +271,43 @@ func (s *Supervisor) NoteFailure(_ string) {
 	}
 }
 
+// NoteFailureGen implements proxy.GenVPNNotifier, ignoring stale generations.
+func (s *Supervisor) NoteFailureGen(gen uint64, reason string) {
+	s.mu.Lock()
+	if gen != s.activeUpstreamGen {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.NoteFailure(reason)
+}
+
 // NoteBlocked implements proxy.VPNNotifier without blocking.
 func (s *Supervisor) NoteBlocked(reason string) {
 	s.triggerCooldownAndFailover("blocked: " + reason)
 }
 
+// NoteBlockedGen implements proxy.GenVPNNotifier, ignoring stale generations.
+func (s *Supervisor) NoteBlockedGen(gen uint64, reason string) {
+	s.mu.Lock()
+	if gen != s.activeUpstreamGen {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
+	s.triggerCooldownAndFailover("blocked: " + reason)
+}
+
 func (s *Supervisor) triggerCooldownAndFailover(reason string) {
 	s.mu.Lock()
-	if s.runtime.ActiveIndex >= 0 && s.runtime.ActiveIndex < len(s.state.Servers) {
+	running := s.runtime.Running
+	if running && s.runtime.ActiveIndex >= 0 && s.runtime.ActiveIndex < len(s.state.Servers) {
 		s.cooldowns[s.state.Servers[s.runtime.ActiveIndex].Link] = time.Now().Add(FailureCooldown)
 	}
 	s.mu.Unlock()
+	if !running {
+		return
+	}
 
 	select {
 	case s.failoverCh <- reason:
@@ -243,6 +343,12 @@ func (s *Supervisor) loop(ctx context.Context, initialWait time.Duration) {
 		case <-s.reloadCh:
 			s.runWork(ctx, s.syncFromDisk)
 		case reason := <-s.failoverCh:
+			select {
+			case <-s.reloadCh:
+				s.runWork(ctx, s.syncFromDisk)
+				continue
+			default:
+			}
 			s.runWork(ctx, func(wCtx context.Context) {
 				s.handleFailover(wCtx, reason)
 			})
@@ -292,14 +398,16 @@ func (s *Supervisor) stateFileChanged() bool {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if info.ModTime().After(s.lastMtime) {
+	if !info.ModTime().Equal(s.lastMtime) || info.Size() != s.lastSize {
 		s.lastMtime = info.ModTime()
+		s.lastSize = info.Size()
 		return true
 	}
 	return false
 }
 
 func (s *Supervisor) syncFromDisk(ctx context.Context) {
+	defer s.notifyReloadWaiters()
 	if MaintenanceMode() {
 		DisableForMaintenance(s.paths)
 		s.deactivate(MaintenanceLabel)
@@ -315,12 +423,28 @@ func (s *Supervisor) syncFromDisk(ctx context.Context) {
 		if info, err := os.Stat(s.paths.VPNStateFile()); err == nil {
 			s.mu.Lock()
 			s.lastMtime = info.ModTime()
+			s.lastSize = info.Size()
 			s.mu.Unlock()
 		}
 	}
 
 	s.mu.Lock()
 	s.state = st
+	targetIdx := st.ActiveIndex
+	if targetIdx < 0 || targetIdx >= len(st.Servers) {
+		targetIdx = 0
+	}
+	unchangedAlive := st.Enabled && len(st.Servers) > 0 &&
+		s.tunnel != nil && s.tunnel.IsAlive() && s.runtime.Running &&
+		s.activeLink == st.Servers[targetIdx].Link &&
+		s.activeAntiDPI == st.AntiDPI &&
+		s.activeBaseText == st.BaseText
+	if unchangedAlive {
+		s.runtime.ActiveIndex = targetIdx
+		s.runtime.ServerName = st.Servers[targetIdx].Name
+		s.mu.Unlock()
+		return
+	}
 	s.mu.Unlock()
 
 	if !st.Enabled || len(st.Servers) == 0 {
@@ -335,9 +459,14 @@ func (s *Supervisor) watchdogCheck(ctx context.Context) {
 	enabled := s.state.Enabled
 	checkAG := s.state.CheckAntigravity
 	tun := s.tunnel
+	degraded := s.runtime.Status == "degraded"
+	nextRetry := s.nextDegradedRetry
 	s.mu.Unlock()
 
 	if !enabled {
+		return
+	}
+	if degraded && !nextRetry.IsZero() && time.Now().Before(nextRetry) {
 		return
 	}
 	if tun == nil || !tun.IsAlive() {
@@ -351,6 +480,10 @@ func (s *Supervisor) watchdogCheck(ctx context.Context) {
 }
 
 func (s *Supervisor) handleFailover(ctx context.Context, reason string) {
+	if stDisk, err := LoadVPNState(s.paths); err == nil && !stDisk.Enabled {
+		s.deactivate("")
+		return
+	}
 	s.mu.Lock()
 	st := s.state
 	curIdx := s.runtime.ActiveIndex
@@ -359,20 +492,43 @@ func (s *Supervisor) handleFailover(ctx context.Context, reason string) {
 	if !st.Enabled || len(st.Servers) == 0 {
 		return
 	}
-	nextIdx := (curIdx + 1) % len(st.Servers)
+	nextIdx := 0
+	if curIdx >= 0 {
+		nextIdx = (curIdx + 1) % len(st.Servers)
+	}
 	_ = reason
 	s.activateBest(ctx, nextIdx)
+	s.mu.Lock()
+	if s.runtime.Status == "degraded" {
+		s.degradedFailures++
+		backoff := 30 * time.Second
+		if s.degradedFailures == 2 {
+			backoff = 60 * time.Second
+		} else if s.degradedFailures >= 3 {
+			backoff = 120 * time.Second
+		}
+		s.nextDegradedRetry = time.Now().Add(backoff)
+	} else {
+		s.degradedFailures = 0
+		s.nextDegradedRetry = time.Time{}
+	}
+	s.mu.Unlock()
 }
 
 func (s *Supervisor) deactivate(lastErr string) {
 	s.mu.Lock()
 	s.gen++
+	s.consecFailures = 0
 	tun := s.tunnel
 	s.tunnel = nil
+	s.activeLink = ""
+	s.activeAntiDPI = false
+	s.activeBaseText = ""
 	s.runtime = VPNRuntime{
-		Running:   false,
-		Status:    "disabled",
-		LastError: lastErr,
+		Running:     false,
+		Status:      "disabled",
+		ActiveIndex: -1,
+		LastError:   lastErr,
 	}
 	rt := s.runtime
 	s.mu.Unlock()
@@ -381,7 +537,11 @@ func (s *Supervisor) deactivate(lastErr string) {
 		_ = tun.Stop()
 	}
 	if s.upstreamStore != nil {
-		_ = s.upstreamStore.Set(nil, s.proxyPort)
+		_ = s.upstreamStore.Set(s.fallbackUpstream, s.proxyPort)
+		_, upGen, _ := s.upstreamStore.GetWithGen()
+		s.mu.Lock()
+		s.activeUpstreamGen = upGen
+		s.mu.Unlock()
 	}
 	if s.paths != nil {
 		_ = SaveVPNRuntime(s.paths, rt)

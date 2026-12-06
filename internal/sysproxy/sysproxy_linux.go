@@ -5,6 +5,7 @@ package sysproxy
 import (
 	"fmt"
 	"net"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -23,6 +24,11 @@ type osProxySnapshot struct {
 func IsSupported() bool {
 	if config.IsHeadless() {
 		return false
+	}
+	if desktop := strings.ToLower(strings.TrimSpace(os.Getenv("XDG_CURRENT_DESKTOP"))); desktop != "" {
+		if strings.Contains(desktop, "kde") || strings.Contains(desktop, "plasma") {
+			return false
+		}
 	}
 	_, err := exec.LookPath("gsettings")
 	return err == nil
@@ -63,6 +69,7 @@ func applyOSProxy(host string, port int) error {
 		{"gsettings", "set", "org.gnome.system.proxy.http", "port", portStr},
 		{"gsettings", "set", "org.gnome.system.proxy.https", "host", host},
 		{"gsettings", "set", "org.gnome.system.proxy.https", "port", portStr},
+		{"gsettings", "set", "org.gnome.system.proxy", "ignore-hosts", "['localhost', '127.0.0.0/8', '::1', '*.local']"},
 		{"gsettings", "set", "org.gnome.system.proxy", "mode", "manual"},
 	}
 	for _, args := range cmds {
@@ -73,9 +80,26 @@ func applyOSProxy(host string, port int) error {
 	return nil
 }
 
-func restoreOSProxy(_ State) error {
+func restoreOSProxy(st State) error {
 	if !IsSupported() {
 		return nil
+	}
+	if st.PrevEnabled && st.PrevServer != "" {
+		if prevHost, prevPort, err := net.SplitHostPort(st.PrevServer); err == nil && prevHost != "" && prevPort != "" {
+			cmds := [][]string{
+				{"gsettings", "set", "org.gnome.system.proxy.http", "host", prevHost},
+				{"gsettings", "set", "org.gnome.system.proxy.http", "port", prevPort},
+				{"gsettings", "set", "org.gnome.system.proxy.https", "host", prevHost},
+				{"gsettings", "set", "org.gnome.system.proxy.https", "port", prevPort},
+				{"gsettings", "set", "org.gnome.system.proxy", "mode", "manual"},
+			}
+			for _, args := range cmds {
+				if err := exec.Command(args[0], args[1:]...).Run(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 	}
 	return exec.Command("gsettings", "set", "org.gnome.system.proxy", "mode", "none").Run()
 }

@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -38,6 +39,14 @@ func Execute() int {
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
 			if p, err := resolvePaths(opts); err == nil {
 				exe, _ := os.Executable()
+				if raw := strings.TrimSpace(os.Getenv(launcher.RestartParentPIDEnvKey)); raw != "" && os.Getenv("AGY_RESTART_PARENT_WAITING") != "1" {
+					if pid, convErr := strconv.Atoi(raw); convErr == nil && pid > 0 && pid != os.Getpid() {
+						deadline := time.Now().Add(2 * time.Second)
+						for launcher.PIDAlive(pid) && time.Now().Before(deadline) {
+							time.Sleep(25 * time.Millisecond)
+						}
+					}
+				}
 				updater.CleanupOldBinary(exe)
 				config.InitAppLogger(p, exe)
 				config.LogInfo("cli", "agyconnect %s started", config.Version)
@@ -58,6 +67,7 @@ func Execute() int {
 		newUpCmd(opts),
 		newDownCmd(opts),
 		newStatusCmd(opts),
+		newServiceCmd(opts),
 		newDoctorCmd(opts),
 		newCheckIPCmd(opts),
 		newInstallXrayCmd(opts),
@@ -112,15 +122,42 @@ func runDefault(ctx context.Context, opts *rootOpts) error {
 	}
 
 	exe, _ := os.Executable()
-	if err := launcher.AcquireSingleInstance(ctx, paths, opts.port); err != nil {
+	restart, err := runDefaultSession(ctx, opts, paths, exe)
+	if err != nil {
 		return err
+	}
+	if restart {
+		return reexecSelf(exe)
+	}
+	return nil
+}
+
+func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths, exe string) (bool, error) {
+	if err := launcher.AcquireSingleInstance(ctx, paths, opts.port); err != nil {
+		return false, err
 	}
 	defer launcher.ReleaseSingleInstance()
 	if _, err := launcher.StartProxyDaemon(ctx, paths, opts.port, exe); err != nil {
-		return err
+		fmt.Fprintf(os.Stderr, "Warning: proxy daemon did not start (%v); opening Web UI for diagnostics.\n", err)
 	}
 
 	shutdownCh := make(chan struct{}, 1)
+	restartCh := make(chan struct{}, 1)
+	var wantRestart atomic.Bool
+	doneWatch := make(chan struct{})
+	defer close(doneWatch)
+	go func() {
+		select {
+		case <-restartCh:
+			wantRestart.Store(true)
+			select {
+			case shutdownCh <- struct{}{}:
+			default:
+			}
+		case <-doneWatch:
+		}
+	}()
+
 	newUIServer := func(listenAddr string) (*api.Server, error) {
 		return api.NewServer(api.Options{
 			Paths:         paths,
@@ -128,22 +165,30 @@ func runDefault(ctx context.Context, opts *rootOpts) error {
 			ListenAddr:    listenAddr,
 			ExePath:       exe,
 			ShutdownCh:    shutdownCh,
+			RestartCh:     restartCh,
 		})
 	}
 	srv, err := newUIServer("127.0.0.1:8990")
 	if err != nil {
-		return err
+		return false, err
 	}
-	uiURL, err := srv.Start(ctx)
+	var uiURL string
+	for attempt := 0; attempt < 5; attempt++ {
+		uiURL, err = srv.Start(ctx)
+		if err == nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 	if err != nil {
-		// Fall back to an ephemeral port if 8990 is already in use.
+		// Fall back to an ephemeral port if 8990 is still unavailable.
 		srv, err = newUIServer("127.0.0.1:0")
 		if err != nil {
-			return err
+			return false, err
 		}
 		uiURL, err = srv.Start(ctx)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
 	defer func() {
@@ -154,7 +199,10 @@ func runDefault(ctx context.Context, opts *rootOpts) error {
 	}()
 
 	runTerminalDashboard(ctx, paths, opts.port, uiURL, shutdownCh)
-	return nil
+	if wantRestart.Load() || !launcher.ServiceStatus(paths).Enabled {
+		_ = launcher.StopProxyDaemon(paths, opts.port)
+	}
+	return wantRestart.Load(), nil
 }
 
 func printHeadlessSummary(paths *config.Paths, preferredPort int) {

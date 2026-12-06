@@ -124,6 +124,16 @@ func DialThroughProxy(ctx context.Context, proxy *ProxyConfig, targetHost string
 
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
+	} else {
+		hsDone := make(chan struct{})
+		defer close(hsDone)
+		go func() {
+			select {
+			case <-ctx.Done():
+				_ = conn.SetDeadline(time.Now())
+			case <-hsDone:
+			}
+		}()
 	}
 
 	if proxy.Scheme == "https" {
@@ -164,7 +174,10 @@ func DialThroughProxy(ctx context.Context, proxy *ProxyConfig, targetHost string
 // NewHTTPClient returns an *http.Client that ignores OS proxy env vars and routes via DialThroughProxy.
 func NewHTTPClient(proxy *ProxyConfig, timeout time.Duration, resolver *DoHResolver) *http.Client {
 	tr := &http.Transport{
-		Proxy: nil, // Ignore HTTP_PROXY / HTTPS_PROXY environment variables.
+		Proxy:               nil, // Ignore HTTP_PROXY / HTTPS_PROXY environment variables.
+		TLSHandshakeTimeout: 10 * time.Second,
+		IdleConnTimeout:     30 * time.Second,
+		ForceAttemptHTTP2:   true,
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			host, portStr, err := net.SplitHostPort(addr)
 			if err != nil {

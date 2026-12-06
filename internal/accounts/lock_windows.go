@@ -38,7 +38,7 @@ func AcquireSwitchLock(ctx context.Context, accountsDir string) (func(), error) 
 
 	for {
 		var ov syscall.Overlapped
-		r1, _, _ := procLockFileEx.Call(
+		r1, _, callErr := procLockFileEx.Call(
 			f.Fd(),
 			uintptr(lockfileExclusiveLock|lockfileFailImmediately),
 			0,
@@ -52,6 +52,10 @@ func AcquireSwitchLock(ctx context.Context, accountsDir string) (func(), error) 
 				_, _, _ = procUnlockFileEx.Call(f.Fd(), 0, 1, 0, uintptr(unsafe.Pointer(&uov)))
 				_ = f.Close()
 			}, nil
+		}
+		if errno, ok := callErr.(syscall.Errno); ok && errno != 33 && errno != syscall.ERROR_IO_PENDING {
+			_ = f.Close()
+			return nil, fmt.Errorf("acquire switch lock: %w", callErr)
 		}
 		if ctx.Err() != nil {
 			_ = f.Close()

@@ -6,9 +6,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -57,6 +58,7 @@ type QuotaBucket struct {
 	RemainingFraction float64 `json:"remaining_fraction"`
 	RemainingPercent  int     `json:"remaining_percent"`
 	ResetAt           string  `json:"reset_at,omitempty"`
+	Synthetic         bool    `json:"synthetic,omitempty"`
 }
 
 // QuotaGroup represents a model pool's quota (e.g. gemini, third_party, argon).
@@ -142,12 +144,45 @@ type DoctorReport struct {
 	Identities []StoreIdentity `json:"identities"`
 }
 
-var profileNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
+// NormalizeProfileNameInput trims spaces and replaces internal whitespace with '-'.
+func NormalizeProfileNameInput(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	prevDash := false
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+			continue
+		}
+		b.WriteRune(r)
+		prevDash = r == '-'
+	}
+	return strings.Trim(b.String(), "-_.")
+}
 
 // ValidateProfileName checks that name is safe for use as a profile filename.
 func ValidateProfileName(name string) error {
-	if name == "." || name == ".." || !profileNameRe.MatchString(name) {
+	if name == "" || name == "." || name == ".." || utf8.RuneCountInString(name) > 64 {
 		return fmt.Errorf("invalid profile name %q", name)
+	}
+	first := true
+	for _, r := range name {
+		if first {
+			first = false
+			if !unicode.IsLetter(r) && !unicode.IsDigit(r) {
+				return fmt.Errorf("invalid profile name %q", name)
+			}
+			continue
+		}
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '_' && r != '.' && r != '-' {
+			return fmt.Errorf("invalid profile name %q", name)
+		}
 	}
 	return nil
 }
@@ -160,15 +195,16 @@ func SanitizeProfileName(raw string) string {
 	}
 	var b strings.Builder
 	for _, r := range s {
-		if (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' || r == '-' {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' || r == '.' || r == '-' {
 			b.WriteRune(r)
 		} else {
 			b.WriteByte('-')
 		}
 	}
 	out := strings.Trim(b.String(), "-_.")
-	if len(out) > 64 {
-		out = out[:64]
+	runes := []rune(out)
+	if len(runes) > 64 {
+		out = string(runes[:64])
 	}
 	if out == "" || ValidateProfileName(out) != nil {
 		return "account"
@@ -195,11 +231,15 @@ func NormalizeEmail(s string) string {
 	return strings.ToLower(strings.TrimSpace(s))
 }
 
-// DecodeTokenPayload decodes plain JSON, base64 JSON, or go-keyring-base64: payloads locally.
+// DecodeTokenPayload decodes plain JSON, base64 JSON, double-encoded JSON strings, or go-keyring-base64: payloads locally.
 func DecodeTokenPayload(raw string) map[string]any {
 	s := strings.TrimSpace(raw)
 	if s == "" {
 		return nil
+	}
+	var inner string
+	if json.Unmarshal([]byte(s), &inner) == nil && strings.TrimSpace(inner) != "" {
+		s = strings.TrimSpace(inner)
 	}
 	if strings.HasPrefix(s, GoKeyringPrefix) {
 		if dec, ok := decodeBase64Flexible(strings.TrimPrefix(s, GoKeyringPrefix)); ok {
@@ -234,7 +274,7 @@ func findEmailInMap(m map[string]any, depth int) string {
 	if m == nil || depth > 3 {
 		return ""
 	}
-	for _, k := range []string{"email", "user_email", "userEmail", "account", "upn", "preferred_username"} {
+	for _, k := range []string{"email", "user_email", "userEmail", "id_token_email", "account", "upn", "preferred_username"} {
 		if v, ok := m[k].(string); ok && IsValidEmail(v) {
 			return NormalizeEmail(v)
 		}
@@ -295,16 +335,17 @@ func TokenFingerprint(raw string) string {
 // HasUsableToken reports whether raw contains a non-empty token or credential payload.
 func HasUsableToken(raw string) bool {
 	s := strings.TrimSpace(raw)
-	if s == "" || s == "{}" || s == "null" {
+	if s == "" || s == "{}" || s == "[]" || s == "null" || s == "false" || s == `""` {
 		return false
 	}
 	if payload := DecodeTokenPayload(s); payload != nil {
-		if findTokenString(payload, []string{"refresh_token", "refreshToken", "access_token", "accessToken", "id_token", "idToken"}, 0) != "" {
-			return true
-		}
-		return len(payload) > 0
+		return findTokenString(payload, []string{
+			"refresh_token", "refreshToken",
+			"access_token", "accessToken",
+			"id_token", "idToken",
+		}, 0) != ""
 	}
-	return true
+	return false
 }
 
 func findTokenString(m map[string]any, keys []string, depth int) string {

@@ -61,10 +61,15 @@ func FindAntigravityApp() string {
 	if p, err := exec.LookPath("Antigravity.exe"); err == nil {
 		return p
 	}
-	candidates := []string{
-		filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Antigravity", "Antigravity.exe"),
-		filepath.Join(os.Getenv("ProgramFiles"), "Antigravity", "Antigravity.exe"),
-		filepath.Join(os.Getenv("ProgramFiles(x86)"), "Antigravity", "Antigravity.exe"),
+	var candidates []string
+	if v := os.Getenv("LOCALAPPDATA"); v != "" {
+		candidates = append(candidates, filepath.Join(v, "Programs", "Antigravity", "Antigravity.exe"))
+	}
+	if v := os.Getenv("ProgramFiles"); v != "" {
+		candidates = append(candidates, filepath.Join(v, "Antigravity", "Antigravity.exe"))
+	}
+	if v := os.Getenv("ProgramFiles(x86)"); v != "" {
+		candidates = append(candidates, filepath.Join(v, "Antigravity", "Antigravity.exe"))
 	}
 	for _, c := range candidates {
 		if c != "" {
@@ -195,10 +200,17 @@ func FindUnattachedAntigravity(paths *config.Paths) []int {
 	}
 	attached := ReadAttachedPIDs(paths)
 	changed := false
-	for _, p := range pairs {
-		if attached[p[1]] && !attached[p[0]] {
-			attached[p[0]] = true
-			changed = true
+	for {
+		stepChanged := false
+		for _, p := range pairs {
+			if attached[p[1]] && !attached[p[0]] {
+				attached[p[0]] = true
+				stepChanged = true
+				changed = true
+			}
+		}
+		if !stepChanged {
+			break
 		}
 	}
 	if changed {
@@ -224,6 +236,23 @@ func FindUnattachedAntigravity(paths *config.Paths) []int {
 
 // QuitAntigravity stops all running Antigravity process trees within timeout.
 func QuitAntigravity(timeout time.Duration) bool {
+	pids := ListAntigravityPIDs()
+	for _, pid := range pids {
+		cmd := exec.Command("taskkill", "/PID", strconv.Itoa(pid), "/T")
+		cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+		_ = cmd.Run()
+	}
+	gracefulWait := timeout / 2
+	if gracefulWait > 2500*time.Millisecond {
+		gracefulWait = 2500 * time.Millisecond
+	}
+	graceDeadline := time.Now().Add(gracefulWait)
+	for time.Now().Before(graceDeadline) {
+		if len(ListAntigravityPIDs()) == 0 {
+			return true
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
 	for _, pid := range ListAntigravityPIDs() {
 		_ = StopProcessTree(pid)
 	}
@@ -243,7 +272,6 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 	cmd.Env = mergeEnv(os.Environ(), env)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: 0x00000008 | 0x00000200,
-		HideWindow:    true,
 	}
 	if err := cmd.Start(); err != nil {
 		return err
@@ -252,17 +280,29 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 	_ = cmd.Process.Release()
 
 	if len(env) > 0 && paths != nil {
+		seen := map[int]bool{rootPID: true}
 		attached := []int{rootPID}
-		deadline := time.Now().Add(3 * time.Second)
+		deadline := time.Now().Add(8 * time.Second)
+		stablePolls := 0
 		for time.Now().Before(deadline) {
 			pairs := ListAntigravityProcessPairs()
+			added := false
 			for _, p := range pairs {
-				attached = append(attached, p[0])
+				if !seen[p[0]] {
+					seen[p[0]] = true
+					attached = append(attached, p[0])
+					added = true
+				}
 			}
-			if len(pairs) > 0 {
-				break
+			if len(pairs) > 0 && !added {
+				stablePolls++
+				if stablePolls >= 3 {
+					break
+				}
+			} else {
+				stablePolls = 0
 			}
-			time.Sleep(150 * time.Millisecond)
+			time.Sleep(250 * time.Millisecond)
 		}
 		RecordAttachedPIDs(paths, attached)
 	}

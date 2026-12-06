@@ -43,7 +43,11 @@ func newAccountCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			qCtx, cancel := context.WithTimeout(cmd.Context(), 8*time.Second)
-			active, list, err := mgr.RefreshStaleQuotas(qCtx, newQuotaClientForPaths(paths), 60*time.Second)
+			qClient := newQuotaClientForPaths(paths)
+			if qClient.HTTP != nil {
+				defer qClient.HTTP.CloseIdleConnections()
+			}
+			active, list, err := mgr.RefreshStaleQuotas(qCtx, qClient, 60*time.Second)
 			cancel()
 			if err != nil {
 				active, list, err = mgr.ListAccounts()
@@ -109,6 +113,9 @@ func newAccountCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			fmt.Printf("Switched to %q (%s, restarted=%v)\n", res.SwitchedTo, res.Email, res.Restarted)
+			if res.Warning != "" {
+				fmt.Fprintf(os.Stderr, "Warning: %s\n", res.Warning)
+			}
 			return nil
 		},
 	}
@@ -172,6 +179,9 @@ func newAccountCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			client := newQuotaClientForPaths(paths)
+			if client.HTTP != nil {
+				defer client.HTTP.CloseIdleConnections()
+			}
 
 			if len(args) == 1 {
 				snap, err := mgr.RefreshAccountQuota(cmd.Context(), client, args[0])
@@ -223,6 +233,9 @@ func newQuotaClientForPaths(paths *config.Paths) *accounts.QuotaClient {
 			httpClient = netutil.NewHTTPClient(proxyCfg, 15*time.Second, nil)
 		}
 	}
+	if httpClient == nil {
+		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, nil)
+	}
 	return accounts.NewQuotaClient(httpClient)
 }
 
@@ -251,7 +264,19 @@ func formatCompactQuota(q *accounts.QuotaSnapshot) string {
 			label = "Argon"
 		}
 		if len(g.Buckets) > 0 {
-			parts = append(parts, fmt.Sprintf("%s %d%%", label, g.Buckets[0].RemainingPercent))
+			var bParts []string
+			for _, b := range g.Buckets {
+				win := b.Window
+				if win == "weekly" {
+					win = "wk"
+				}
+				if win != "" {
+					bParts = append(bParts, fmt.Sprintf("%s:%d%%", win, b.RemainingPercent))
+				} else {
+					bParts = append(bParts, fmt.Sprintf("%d%%", b.RemainingPercent))
+				}
+			}
+			parts = append(parts, fmt.Sprintf("%s %s", label, strings.Join(bParts, "/")))
 		}
 	}
 	if q.VerificationWarning {

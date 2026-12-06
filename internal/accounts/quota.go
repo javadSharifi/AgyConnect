@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
 
 const (
@@ -77,7 +79,7 @@ type QuotaClient struct {
 // NewQuotaClient creates a QuotaClient with default Google endpoints.
 func NewQuotaClient(httpClient *http.Client) *QuotaClient {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: 15 * time.Second}
+		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, nil)
 	}
 	return &QuotaClient{
 		HTTP:         httpClient,
@@ -120,7 +122,7 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 		return snap, false
 	}
 
-	access, authMethod, updated, err := c.ensureAccessToken(ctx, state)
+	access, authMethod, updated, err := c.ensureAccessToken(ctx, state, false)
 	if err != nil {
 		snap.Error = err.Error()
 		var reauthErr *reauthRequiredError
@@ -132,9 +134,21 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 
 	project, tier, err := c.fetchProjectAndTier(ctx, access, authMethod)
 	if err != nil {
+		var httpErr *cloudHTTPError
+		if errors.As(err, &httpErr) && httpErr.Status == http.StatusUnauthorized {
+			if newAccess, newMethod, refUpdated, refErr := c.ensureAccessToken(ctx, state, true); refErr == nil {
+				access, authMethod = newAccess, newMethod
+				if refUpdated {
+					updated = true
+				}
+				project, tier, err = c.fetchProjectAndTier(ctx, access, authMethod)
+			}
+		}
+	}
+	if err != nil {
 		snap.Error = err.Error()
 		var httpErr *cloudHTTPError
-		if errors.As(err, &httpErr) && (httpErr.Status == http.StatusUnauthorized || httpErr.Status == http.StatusForbidden) {
+		if errors.As(err, &httpErr) && httpErr.Status == http.StatusUnauthorized {
 			snap.ReauthReq = true
 		}
 		return snap, updated
@@ -182,7 +196,7 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 func hasWeeklyQuotaBucket(groups []QuotaGroup) bool {
 	for _, g := range groups {
 		for _, b := range g.Buckets {
-			if strings.EqualFold(strings.TrimSpace(b.Window), "weekly") {
+			if !b.Synthetic && strings.EqualFold(strings.TrimSpace(b.Window), "weekly") {
 				return true
 			}
 		}
@@ -216,14 +230,21 @@ type tokenSource struct {
 	raw     string
 }
 
-func extractTokenSource(state LiveState) (tokenSource, map[string]any, map[string]any) {
-	candidates := make([]tokenSource, 0, 6)
+type tokenCandidate struct {
+	src      tokenSource
+	decoded  map[string]any
+	inner    map[string]any
+	priority int
+}
+
+func collectTokenCandidates(state LiveState) []tokenCandidate {
+	sources := make([]tokenSource, 0, 8)
 	if strings.TrimSpace(state.Keyring) != "" {
-		candidates = append(candidates, tokenSource{kind: "keyring", raw: state.Keyring})
+		sources = append(sources, tokenSource{kind: "keyring", raw: state.Keyring})
 	}
 	for _, k := range []string{"cliToken", "standaloneToken", "oauthCreds"} {
 		if v := strings.TrimSpace(state.Files[k]); v != "" {
-			candidates = append(candidates, tokenSource{kind: "file", key: k, raw: v})
+			sources = append(sources, tokenSource{kind: "file", key: k, raw: v})
 		}
 	}
 	var dbPaths []string
@@ -235,12 +256,13 @@ func extractTokenSource(state LiveState) (tokenSource, map[string]any, map[strin
 		kvs := state.DBs[p]
 		for _, field := range []string{"antigravityUnifiedStateSync.oauthToken", "google.google-antigravity"} {
 			if v := strings.TrimSpace(kvs[field]); v != "" {
-				candidates = append(candidates, tokenSource{kind: "db", key: p, dbField: field, raw: v})
+				sources = append(sources, tokenSource{kind: "db", key: p, dbField: field, raw: v})
 			}
 		}
 	}
 
-	for _, cand := range candidates {
+	out := make([]tokenCandidate, 0, len(sources))
+	for _, cand := range sources {
 		decoded := DecodeTokenPayload(cand.raw)
 		if decoded == nil {
 			continue
@@ -249,11 +271,38 @@ func extractTokenSource(state LiveState) (tokenSource, map[string]any, map[strin
 		if inner == nil {
 			continue
 		}
-		if strVal(inner, "refresh_token", "refreshToken") != "" || strVal(inner, "access_token", "accessToken") != "" {
-			return cand, decoded, inner
+		hasRefresh := strVal(inner, "refresh_token", "refreshToken") != ""
+		hasAccess := strVal(inner, "access_token", "accessToken") != ""
+		if !hasRefresh && !hasAccess {
+			continue
 		}
+		prio := 2
+		if hasRefresh {
+			if detectOAuthClientID(decoded, inner) != "" {
+				prio = 0
+			} else {
+				prio = 1
+			}
+		}
+		out = append(out, tokenCandidate{
+			src:      cand,
+			decoded:  decoded,
+			inner:    inner,
+			priority: prio,
+		})
 	}
-	return tokenSource{}, nil, nil
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].priority < out[j].priority
+	})
+	return out
+}
+
+func extractTokenSource(state LiveState) (tokenSource, map[string]any, map[string]any) {
+	cands := collectTokenCandidates(state)
+	if len(cands) == 0 {
+		return tokenSource{}, nil, nil
+	}
+	return cands[0].src, cands[0].decoded, cands[0].inner
 }
 
 func unwrapTokenObject(decoded map[string]any) map[string]any {
@@ -273,28 +322,77 @@ func unwrapTokenObject(decoded map[string]any) map[string]any {
 	return nil
 }
 
-func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState) (accessToken, authMethod string, updated bool, err error) {
-	src, decoded, inner := extractTokenSource(*state)
-	if inner == nil {
+func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, forceRefresh bool) (accessToken, authMethod string, updated bool, err error) {
+	cands := collectTokenCandidates(*state)
+	if len(cands) == 0 {
 		return "", "", false, fmt.Errorf("no OAuth token found in saved profile")
 	}
-	authMethod = detectAuthMethod(decoded, inner)
 
-	if access := strVal(inner, "access_token", "accessToken"); access != "" {
-		if exp, ok := parseTokenExpiry(inner); ok && exp.Sub(c.now()) > 60*time.Second {
-			return access, authMethod, false, nil
+	if !forceRefresh {
+		for _, cand := range cands {
+			if access := strVal(cand.inner, "access_token", "accessToken"); access != "" {
+				exp, ok := parseTokenExpiry(cand.inner)
+				if !ok || exp.Sub(c.now()) > 60*time.Second {
+					return access, detectAuthMethod(cand.decoded, cand.inner), false, nil
+				}
+			}
 		}
 	}
 
-	refresh := strVal(inner, "refresh_token", "refreshToken")
-	if refresh == "" {
-		return "", "", false, &reauthRequiredError{msg: "refresh token unavailable; re-login required"}
+	var lastErr error
+	for _, cand := range cands {
+		refresh := strVal(cand.inner, "refresh_token", "refreshToken")
+		if refresh == "" {
+			if lastErr == nil {
+				lastErr = &reauthRequiredError{msg: "refresh token unavailable; re-login required"}
+			}
+			continue
+		}
+		clientID := detectOAuthClientID(cand.decoded, cand.inner)
+		if clientID == "" {
+			if lastErr == nil {
+				lastErr = &reauthRequiredError{msg: "OAuth client_id unavailable; re-login required"}
+			}
+			continue
+		}
+
+		access, result, refErr := c.refreshOAuthToken(ctx, cand.decoded, cand.inner, clientID, refresh)
+		if refErr != nil {
+			lastErr = refErr
+			continue
+		}
+
+		method := detectAuthMethod(cand.decoded, cand.inner)
+		exp, hasExp := c.applyRefreshedFields(cand.inner, result)
+		syncUpdated := writeBackTokenSource(state, cand.src, cand.decoded)
+		targetEmail := findEmailInMap(cand.decoded, 0)
+		for _, other := range cands {
+			if other.src.kind == cand.src.kind && other.src.key == cand.src.key && other.src.dbField == cand.src.dbField {
+				continue
+			}
+			otherEmail := findEmailInMap(other.decoded, 0)
+			if targetEmail != "" && otherEmail != "" && NormalizeEmail(targetEmail) != NormalizeEmail(otherEmail) {
+				continue
+			}
+			c.applyRefreshedFields(other.inner, result)
+			if hasExp {
+				other.inner["expiry"] = exp.Format(time.RFC3339)
+				other.inner["expiry_date"] = exp.UnixMilli()
+			}
+			if writeBackTokenSource(state, other.src, other.decoded) {
+				syncUpdated = true
+			}
+		}
+		return access, method, syncUpdated, nil
 	}
 
-	clientID := detectOAuthClientID(decoded, inner)
-	if clientID == "" {
-		return "", "", false, &reauthRequiredError{msg: "OAuth client_id unavailable; re-login required"}
+	if lastErr != nil {
+		return "", "", false, lastErr
 	}
+	return "", "", false, &reauthRequiredError{msg: "refresh token unavailable; re-login required"}
+}
+
+func (c *QuotaClient) refreshOAuthToken(ctx context.Context, decoded, inner map[string]any, clientID, refresh string) (string, map[string]any, error) {
 	form := url.Values{
 		"client_id":     {clientID},
 		"refresh_token": {refresh},
@@ -315,33 +413,36 @@ func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState) (
 
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, oauthURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", "", false, err
+		return "", nil, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
-		return "", "", false, fmt.Errorf("OAuth refresh failed: %w", err)
+		return "", nil, fmt.Errorf("OAuth refresh failed: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
-			return "", "", false, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d); re-login required", resp.StatusCode)}
+			return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d); re-login required", resp.StatusCode)}
 		}
-		return "", "", false, fmt.Errorf("OAuth refresh HTTP %d", resp.StatusCode)
+		return "", nil, fmt.Errorf("OAuth refresh HTTP %d", resp.StatusCode)
 	}
 
 	var result map[string]any
 	if err := json.Unmarshal(body, &result); err != nil {
-		return "", "", false, fmt.Errorf("invalid OAuth refresh response")
+		return "", nil, fmt.Errorf("invalid OAuth refresh response")
 	}
 	access := strVal(result, "access_token")
 	if access == "" {
-		return "", "", false, fmt.Errorf("OAuth refresh returned empty access_token")
+		return "", nil, fmt.Errorf("OAuth refresh returned empty access_token")
 	}
+	return access, result, nil
+}
 
+func (c *QuotaClient) applyRefreshedFields(inner, result map[string]any) (time.Time, bool) {
 	for _, k := range []string{"access_token", "refresh_token", "id_token", "scope", "token_type"} {
 		if v := strVal(result, k); v != "" {
 			inner[k] = v
@@ -351,21 +452,36 @@ func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState) (
 		exp := c.now().Add(time.Duration(secs) * time.Second)
 		inner["expiry"] = exp.Format(time.RFC3339)
 		inner["expiry_date"] = exp.UnixMilli()
+		return exp, true
 	}
+	return time.Time{}, false
+}
 
-	if encoded, err := json.Marshal(decoded); err == nil {
-		switch src.kind {
-		case "keyring":
-			state.Keyring = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
-			updated = true
-		case "file":
-			if state.Files != nil {
-				state.Files[src.key] = string(encoded)
-				updated = true
+func writeBackTokenSource(state *LiveState, src tokenSource, decoded map[string]any) bool {
+	encoded, err := json.Marshal(decoded)
+	if err != nil {
+		return false
+	}
+	switch src.kind {
+	case "keyring":
+		state.Keyring = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
+		return true
+	case "file":
+		if state.Files != nil {
+			state.Files[src.key] = string(encoded)
+			return true
+		}
+	case "db":
+		if state.DBs != nil && state.DBs[src.key] != nil {
+			if strings.HasPrefix(src.raw, GoKeyringPrefix) {
+				state.DBs[src.key][src.dbField] = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
+			} else {
+				state.DBs[src.key][src.dbField] = string(encoded)
 			}
+			return true
 		}
 	}
-	return access, authMethod, updated, nil
+	return false
 }
 
 func (c *QuotaClient) fetchProjectAndTier(ctx context.Context, access, authMethod string) (string, *QuotaTier, error) {
@@ -445,7 +561,7 @@ func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaG
 				continue
 			}
 			id := strings.TrimSpace(strVal(bm, "bucketId"))
-			window := strings.TrimSpace(strVal(bm, "window"))
+			window := strings.ToLower(strings.TrimSpace(strVal(bm, "window")))
 			if groupID == "" {
 				groupID = quotaPoolForBucket(id, window)
 			}
@@ -469,8 +585,8 @@ func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaG
 				continue
 			}
 			if !hasFrac {
-				// Protobuf3 JSON omits 0.0 remainingFraction on exhausted buckets.
-				if _, exists := bm["remainingFraction"]; exists {
+				// Protobuf3 JSON omits 0.0 remainingFraction or sends null on exhausted buckets.
+				if rawFrac, exists := bm["remainingFraction"]; exists && rawFrac != nil {
 					continue
 				}
 				frac = 0
@@ -625,10 +741,12 @@ func thirdPartyGroupFromModels(models map[string]any, now time.Time) *QuotaGroup
 	if !hasEntitled {
 		return nil
 	}
+	b := makeQuotaBucket("3p-weekly", "Weekly", "weekly", 1.0, defaultResetForWindow("weekly", now))
+	b.Synthetic = true
 	return &QuotaGroup{
 		ID:      poolThirdParty,
 		Name:    "Claude & GPT",
-		Buckets: []QuotaBucket{makeQuotaBucket("3p-weekly", "Weekly", "weekly", 1.0, defaultResetForWindow("weekly", now))},
+		Buckets: []QuotaBucket{b},
 	}
 }
 
@@ -799,6 +917,12 @@ func floatVal(v any) (float64, bool) {
 	case json.Number:
 		f, err := x.Float64()
 		return f, err == nil
+	case string:
+		var f float64
+		if _, err := fmt.Sscanf(strings.TrimSpace(x), "%f", &f); err == nil {
+			return f, true
+		}
+		return 0, false
 	default:
 		return 0, false
 	}

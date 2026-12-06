@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -42,11 +43,69 @@ func SourceURLs(source, custom string) ([]string, error) {
 }
 
 // FetchSubscription downloads and concatenates subscription text from urls.
-func FetchSubscription(ctx context.Context, urls []string, proxy *netutil.ProxyConfig, _ string, _ *config.Paths) (string, error) {
+func FetchSubscription(ctx context.Context, urls []string, proxy *netutil.ProxyConfig, baseText string, paths *config.Paths) (string, error) {
+	return fetchSubscriptionWithOptions(ctx, urls, proxy, baseText, paths, false)
+}
+
+func isBlockedSubscriptionIP(ip net.IP, blockPrivate bool) bool {
+	if ip == nil {
+		return false
+	}
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	if blockPrivate && (ip.IsLoopback() || ip.IsPrivate()) {
+		return true
+	}
+	return false
+}
+
+func validateSubscriptionURL(ctx context.Context, rawURL string, blockPrivate bool) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("invalid subscription URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return fmt.Errorf("unsupported subscription scheme %q", u.Scheme)
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedSubscriptionIP(ip, blockPrivate) {
+			return fmt.Errorf("blocked subscription host %s", host)
+		}
+		return nil
+	}
+	if blockPrivate && strings.EqualFold(host, "localhost") {
+		return fmt.Errorf("blocked subscription host %s", host)
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err == nil {
+		for _, a := range addrs {
+			if isBlockedSubscriptionIP(a.IP, blockPrivate) {
+				return fmt.Errorf("blocked subscription IP %s for host %s", a.IP.String(), host)
+			}
+		}
+	}
+	return nil
+}
+
+func fetchSubscriptionWithOptions(ctx context.Context, urls []string, proxy *netutil.ProxyConfig, _ string, _ *config.Paths, blockPrivate bool) (string, error) {
 	client := netutil.NewHTTPClient(proxy, 20*time.Second, nil)
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 5 {
+			return fmt.Errorf("too many redirects")
+		}
+		return validateSubscriptionURL(req.Context(), req.URL.String(), blockPrivate)
+	}
+	defer client.CloseIdleConnections()
 	var parts []string
 	var lastErr error
 	for _, u := range urls {
+		if err := validateSubscriptionURL(ctx, u, blockPrivate); err != nil {
+			lastErr = err
+			continue
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			lastErr = err
@@ -94,23 +153,37 @@ func isSubscriptionURL(raw string) bool {
 	if u.Port() == "" {
 		return true
 	}
-	return (u.Path != "" && u.Path != "/") || u.RawQuery != ""
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		return true
+	}
+	// An https://domain:port URL without credentials or IP host is typically a subscription endpoint.
+	return strings.EqualFold(u.Scheme, "https") && u.User == nil && net.ParseIP(u.Hostname()) == nil
 }
 
 // LoadInputText loads links from an inline spec, file path, subscription URL(s), or preset source.
 func LoadInputText(ctx context.Context, inputSpec, source, custom string, proxy *netutil.ProxyConfig, baseText string, paths *config.Paths) (string, error) {
+	return LoadInputTextWithOptions(ctx, inputSpec, source, custom, proxy, baseText, paths, true, false)
+}
+
+// LoadInputTextWithOptions loads links with explicit control over local file reads and private subscription hosts.
+func LoadInputTextWithOptions(ctx context.Context, inputSpec, source, custom string, proxy *netutil.ProxyConfig, baseText string, paths *config.Paths, allowFilePath, blockPrivateSub bool) (string, error) {
 	spec := strings.TrimSpace(inputSpec)
 	if spec != "" {
 		if !strings.ContainsAny(spec, "\r\n") {
-			if info, err := os.Stat(spec); err == nil && !info.IsDir() {
-				data, err := os.ReadFile(spec)
-				if err != nil {
-					return "", err
+			if allowFilePath {
+				if info, err := os.Stat(spec); err == nil && !info.IsDir() {
+					if info.Size() > 10*1024*1024 {
+						return "", fmt.Errorf("input file exceeds 10MB limit")
+					}
+					data, err := os.ReadFile(spec)
+					if err != nil {
+						return "", err
+					}
+					return string(data), nil
 				}
-				return string(data), nil
 			}
 			if isSubscriptionURL(spec) {
-				return FetchSubscription(ctx, []string{spec}, proxy, baseText, paths)
+				return fetchSubscriptionWithOptions(ctx, []string{spec}, proxy, baseText, paths, blockPrivateSub)
 			}
 		}
 
@@ -129,9 +202,11 @@ func LoadInputText(ctx context.Context, inputSpec, source, custom string, proxy 
 			}
 		}
 		if len(subURLs) > 0 {
-			fetched, err := FetchSubscription(ctx, subURLs, proxy, baseText, paths)
-			if err != nil && len(otherLines) == 0 {
-				return "", err
+			fetched, err := fetchSubscriptionWithOptions(ctx, subURLs, proxy, baseText, paths, blockPrivateSub)
+			if err != nil {
+				if len(otherLines) == 0 || len(ExtractLinks(strings.Join(otherLines, "\n"), false, false)) == 0 {
+					return "", err
+				}
 			}
 			if fetched != "" {
 				otherLines = append(otherLines, fetched)
@@ -144,7 +219,7 @@ func LoadInputText(ctx context.Context, inputSpec, source, custom string, proxy 
 	if err != nil {
 		return "", err
 	}
-	return FetchSubscription(ctx, urls, proxy, baseText, paths)
+	return fetchSubscriptionWithOptions(ctx, urls, proxy, baseText, paths, blockPrivateSub)
 }
 
 // ScanConfigs concurrently checks all extracted configs/IPs and returns sorted results.
@@ -188,13 +263,18 @@ func ScanConfigs(ctx context.Context, rawText string, opts ScanOptions) ([]Confi
 				}
 				res := checkSingleEntry(scanCtx, idx, links[idx], opts)
 				results[idx] = res
-				if opts.OnProgress != nil {
-					opts.OnProgress(int(doneCount.Add(1)), len(links), res)
-				}
 				if opts.MaxOK > 0 && res.Status == "ok" {
-					if int(okCount.Add(1)) >= opts.MaxOK {
+					n := int(okCount.Add(1))
+					if n <= opts.MaxOK && opts.OnProgress != nil {
+						opts.OnProgress(int(doneCount.Add(1)), len(links), res)
+					}
+					if n >= opts.MaxOK {
 						cancel()
 					}
+					continue
+				}
+				if scanCtx.Err() == nil && opts.OnProgress != nil {
+					opts.OnProgress(int(doneCount.Add(1)), len(links), res)
 				}
 			}
 		}()
@@ -234,7 +314,9 @@ func checkSingleEntry(ctx context.Context, idx int, link string, opts ScanOption
 	}
 
 	label, proto, directProxy, outs, stopFrag, err := BuildTunnelOutbounds(ctx, link, opts.BaseText, opts.Profile)
-	defer stopFrag()
+	if stopFrag != nil {
+		defer stopFrag()
+	}
 	if err != nil {
 		baseRes.Err = err.Error()
 		return baseRes

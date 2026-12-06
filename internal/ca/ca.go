@@ -27,8 +27,9 @@ type Manager struct {
 	caKey  *rsa.PrivateKey
 	caPEM  []byte
 
-	leafMu sync.Mutex
-	leaves map[string]cachedLeaf
+	leafMu       sync.Mutex
+	leaves       map[string]cachedLeaf
+	leafInFlight map[string]chan struct{}
 }
 
 // NewManager creates a CA Manager backed by paths.
@@ -37,8 +38,9 @@ func NewManager(paths *config.Paths) (*Manager, error) {
 		return nil, fmt.Errorf("ca manager requires non-nil paths")
 	}
 	return &Manager{
-		paths:  paths,
-		leaves: make(map[string]cachedLeaf),
+		paths:        paths,
+		leaves:       make(map[string]cachedLeaf),
+		leafInFlight: make(map[string]chan struct{}),
 	}, nil
 }
 
@@ -110,8 +112,8 @@ func (m *Manager) loadExistingCA() (*x509.Certificate, *rsa.PrivateKey, []byte, 
 	if !cert.IsCA {
 		return nil, nil, nil, fmt.Errorf("certificate is not a CA")
 	}
-	if time.Now().After(cert.NotAfter) {
-		return nil, nil, nil, fmt.Errorf("CA certificate expired")
+	if now := time.Now(); now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
+		return nil, nil, nil, fmt.Errorf("CA certificate expired or not yet valid")
 	}
 	if err := cert.CheckSignatureFrom(cert); err != nil {
 		return nil, nil, nil, fmt.Errorf("CA self-signature invalid: %w", err)

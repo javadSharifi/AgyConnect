@@ -6,6 +6,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // IsLoopbackHost reports whether host refers to a local loopback or unspecified address.
@@ -63,7 +64,15 @@ func DialContext(ctx context.Context, host string, port int, resolver *DoHResolv
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		conn, dialErr := dialer.DialContext(ctx, "tcp", net.JoinHostPort(ip.String(), portStr))
+		attemptCtx := ctx
+		var cancel context.CancelFunc
+		if len(ordered) > 1 {
+			attemptCtx, cancel = context.WithTimeout(ctx, 3*time.Second)
+		}
+		conn, dialErr := dialer.DialContext(attemptCtx, "tcp", net.JoinHostPort(ip.String(), portStr))
+		if cancel != nil {
+			cancel()
+		}
 		if dialErr == nil {
 			return conn, nil
 		}
@@ -76,6 +85,25 @@ func DialContext(ctx context.Context, host string, port int, resolver *DoHResolv
 	return nil, lastErr
 }
 
+func isPoisonedOrPrivateDNS(ips []net.IP) bool {
+	if len(ips) == 0 {
+		return false
+	}
+	allNonPublic := true
+	for _, ip := range ips {
+		if v4 := ip.To4(); v4 != nil {
+			// Iran telecom DNS poisoning / sinkhole range 10.10.34.0/24
+			if v4[0] == 10 && v4[1] == 10 && v4[2] == 34 {
+				return true
+			}
+		}
+		if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() {
+			allNonPublic = false
+		}
+	}
+	return allNonPublic
+}
+
 func resolveHostIPs(ctx context.Context, host string, resolver *DoHResolver) ([]net.IP, error) {
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err == nil && len(addrs) > 0 {
@@ -85,7 +113,7 @@ func resolveHostIPs(ctx context.Context, host string, resolver *DoHResolver) ([]
 				ips = append(ips, a.IP)
 			}
 		}
-		if len(ips) > 0 {
+		if len(ips) > 0 && !(resolver != nil && isPoisonedOrPrivateDNS(ips)) {
 			return ips, nil
 		}
 	}

@@ -1,14 +1,19 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
@@ -17,6 +22,32 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
 	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 )
+
+func (s *Server) invalidateAccountsCache() {
+	s.acctCacheMu.Lock()
+	s.acctCachedAt = time.Time{}
+	s.acctCacheMu.Unlock()
+}
+
+func (s *Server) getCachedAccountsSummary() (accounts.ActiveStatus, int) {
+	s.acctCacheMu.Lock()
+	if !s.acctCachedAt.IsZero() && time.Since(s.acctCachedAt) < 20*time.Second {
+		active, count := s.acctActive, s.acctCount
+		s.acctCacheMu.Unlock()
+		return active, count
+	}
+	s.acctCacheMu.Unlock()
+
+	active, acctList, _ := s.accounts.ListAccounts()
+	count := len(acctList)
+
+	s.acctCacheMu.Lock()
+	s.acctActive = active
+	s.acctCount = count
+	s.acctCachedAt = time.Now()
+	s.acctCacheMu.Unlock()
+	return active, count
+}
 
 func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -31,7 +62,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	vpnState, _ := vpn.LoadVPNState(s.opts.Paths)
 	vpnRT, _ := vpn.LoadVPNRuntime(s.opts.Paths)
-	activeAcct, acctList, _ := s.accounts.ListAccounts()
+	activeAcct, savedCount := s.getCachedAccountsSummary()
 	xrayPath := checker.FindXrayBinary(s.opts.Paths)
 	xrayAsset := checker.XrayReleaseAsset(runtime.GOOS, runtime.GOARCH)
 	xrayBinDir := ""
@@ -54,6 +85,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":           config.Version,
+		"server_boot_id":    s.bootID,
 		"proxy_healthy":     port > 0,
 		"proxy_port":        port,
 		"ca_ready":          caReady,
@@ -69,7 +101,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"vpn_state":         vpnState,
 		"vpn_runtime":       vpnRT,
 		"active_account":    activeAcct,
-		"saved_accounts":    len(acctList),
+		"saved_accounts":    savedCount,
 		"system_proxy":      sysproxy.Status(s.opts.Paths, port),
 		"diagnostics":       diags,
 		"star_prompt": map[string]any{
@@ -115,6 +147,7 @@ func (s *Server) handleProxyDisable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = sysproxy.DisableIfActive(s.opts.Paths)
+	_ = launcher.SetProxyPaused(s.opts.Paths, true)
 	if err := launcher.StopProxyDaemon(s.opts.Paths, s.opts.PreferredPort); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -257,20 +290,36 @@ func (s *Server) handleXrayStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.getXrayInstallState())
 }
 
+func (s *Server) tryBeginXrayInstall(stage string) bool {
+	s.xrayMu.Lock()
+	defer s.xrayMu.Unlock()
+	if s.xrayInstall.Active {
+		return false
+	}
+	s.xrayInstall = xrayInstallState{Active: true, Stage: stage}
+	return true
+}
+
 func (s *Server) handleInstallXray(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if !s.tryBeginXrayInstall("downloading") {
+		writeJSONError(w, http.StatusConflict, "xray install or upload already in progress")
 		return
 	}
 	var proxyCfg *netutil.ProxyConfig
 	if raw := vpn.GetActiveProxyURL(s.opts.Paths); raw != "" {
 		proxyCfg, _ = netutil.ParseProxyURL(raw)
 	}
-	s.setXrayInstallState(xrayInstallState{
-		Active: true,
-		Stage:  "downloading",
-	})
-	p, err := checker.InstallXrayWithProgress(r.Context(), s.opts.Paths, proxyCfg, "", func(stage string, downloaded, total int64) {
+	bgParent := s.bgCtx
+	if bgParent == nil {
+		bgParent = context.Background()
+	}
+	dlCtx, cancel := context.WithTimeout(bgParent, 5*time.Minute)
+	defer cancel()
+	p, err := checker.InstallXrayWithProgress(dlCtx, s.opts.Paths, proxyCfg, "", func(stage string, downloaded, total int64) {
 		pct := 0
 		if total > 0 {
 			pct = int((downloaded * 100) / total)
@@ -311,24 +360,37 @@ func (s *Server) handleUploadXray(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	if !s.tryBeginXrayInstall("extracting") {
+		writeJSONError(w, http.StatusConflict, "xray install or upload already in progress")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, 110*1024*1024)
-	if err := r.ParseMultipartForm(110 * 1024 * 1024); err != nil {
+	if err := r.ParseMultipartForm(8 << 20); err != nil {
+		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: err.Error()})
 		writeJSONError(w, http.StatusBadRequest, "failed to parse upload: "+err.Error())
 		return
 	}
+	defer func() {
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
+	}()
 	file, header, err := r.FormFile("file")
 	if err != nil {
+		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: err.Error()})
 		writeJSONError(w, http.StatusBadRequest, "missing 'file' field: "+err.Error())
 		return
 	}
 	defer file.Close()
 	data, err := io.ReadAll(io.LimitReader(file, 105*1024*1024))
 	if err != nil {
+		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: err.Error()})
 		writeJSONError(w, http.StatusBadRequest, "read uploaded file: "+err.Error())
 		return
 	}
 	p, err := checker.InstallXrayFromBytes(s.opts.Paths, header.Filename, data)
 	if err != nil {
+		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: err.Error()})
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -394,7 +456,51 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	if info.UpdateAvailable {
 		_, info.Staged = updater.GetStagedUpdate(s.opts.Paths, info.Latest)
 	}
+	s.updateMu.Lock()
+	cp := info
+	s.latestUpdate = &cp
+	s.updateMu.Unlock()
 	writeJSON(w, http.StatusOK, info)
+}
+
+func isTrustedGitHubURL(raw string) bool {
+	if raw == "" {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	switch host {
+	case "github.com", "api.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com":
+		return true
+	default:
+		return strings.HasSuffix(host, ".githubusercontent.com")
+	}
+}
+
+func (s *Server) resolveTrustedUpdate(req updater.UpdateInfo) (updater.UpdateInfo, error) {
+	s.updateMu.Lock()
+	cached := s.latestUpdate
+	s.updateMu.Unlock()
+
+	if cached != nil && (req.Latest == "" || req.Latest == cached.Latest) {
+		if req.AssetURL != "" && req.AssetURL != cached.AssetURL {
+			return updater.UpdateInfo{}, fmt.Errorf("untrusted asset_url")
+		}
+		if req.ChecksumURL != "" && req.ChecksumURL != cached.ChecksumURL {
+			return updater.UpdateInfo{}, fmt.Errorf("untrusted checksum_url")
+		}
+		return *cached, nil
+	}
+	if req.AssetURL != "" || req.ChecksumURL != "" {
+		if !isTrustedGitHubURL(req.AssetURL) || !isTrustedGitHubURL(req.ChecksumURL) {
+			return updater.UpdateInfo{}, fmt.Errorf("untrusted update URL host")
+		}
+		return updater.UpdateInfo{}, fmt.Errorf("no server-verified update available; run update check first")
+	}
+	return updater.UpdateInfo{Latest: req.Latest}, nil
 }
 
 func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
@@ -402,10 +508,15 @@ func (s *Server) handleUpdateStage(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var info updater.UpdateInfo
+	var req updater.UpdateInfo
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&info); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, err := s.resolveTrustedUpdate(req)
+	if err != nil {
+		writeJSONError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	var proxyCfg *netutil.ProxyConfig
@@ -425,10 +536,15 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	var info updater.UpdateInfo
+	var req updater.UpdateInfo
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(r.Body).Decode(&info); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	info, err := s.resolveTrustedUpdate(req)
+	if err != nil {
+		writeJSONError(w, http.StatusForbidden, err.Error())
 		return
 	}
 	exe := s.opts.ExePath
@@ -439,18 +555,36 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 	if raw := vpn.GetActiveProxyURL(s.opts.Paths); raw != "" {
 		proxyCfg, _ = netutil.ParseProxyURL(raw)
 	}
-	err := updater.InstallStagedOrDownload(r.Context(), s.opts.Paths, updater.ApplyOptions{
+	if err := updater.InstallStagedOrDownload(r.Context(), s.opts.Paths, updater.ApplyOptions{
 		AssetURL:    info.AssetURL,
 		ChecksumURL: info.ChecksumURL,
 		AssetName:   info.AssetName,
 		CurrentExe:  exe,
 		Proxy:       proxyCfg,
-	}, info.Latest)
-	if err != nil {
+	}, info.Latest); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "installed_path": exe})
+	restarting := s.opts.RestartCh != nil
+	if restarting {
+		_ = os.Setenv("AGY_RESTART_TOKEN", s.token)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":             true,
+		"installed_path": exe,
+		"restarting":     restarting,
+	})
+	if fl, ok := w.(http.Flusher); ok {
+		fl.Flush()
+	}
+	if s.opts.RestartCh != nil {
+		time.AfterFunc(150*time.Millisecond, func() {
+			select {
+			case s.opts.RestartCh <- struct{}{}:
+			default:
+			}
+		})
+	}
 }
 
 func (s *Server) handleStarPromptComplete(w http.ResponseWriter, r *http.Request) {

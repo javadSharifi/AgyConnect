@@ -29,16 +29,37 @@ func (m *Manager) LeafTLSConfig(host string) (*tls.Config, error) {
 		return nil, err
 	}
 
-	now := time.Now()
-	m.leafMu.Lock()
-	if entry, ok := m.leaves[norm]; ok && now.Before(entry.expiresAt) {
+	var waitCh chan struct{}
+	for {
+		now := time.Now()
+		m.leafMu.Lock()
+		if entry, ok := m.leaves[norm]; ok && now.Before(entry.expiresAt) {
+			m.leafMu.Unlock()
+			return &tls.Config{
+				Certificates: []tls.Certificate{entry.cert},
+				NextProtos:   []string{"http/1.1"},
+			}, nil
+		}
+		if ch, busy := m.leafInFlight[norm]; busy {
+			m.leafMu.Unlock()
+			<-ch
+			continue
+		}
+		waitCh = make(chan struct{})
+		if m.leafInFlight == nil {
+			m.leafInFlight = make(map[string]chan struct{})
+		}
+		m.leafInFlight[norm] = waitCh
 		m.leafMu.Unlock()
-		return &tls.Config{
-			Certificates: []tls.Certificate{entry.cert},
-			NextProtos:   []string{"http/1.1"},
-		}, nil
+		break
 	}
-	m.leafMu.Unlock()
+
+	defer func() {
+		m.leafMu.Lock()
+		delete(m.leafInFlight, norm)
+		close(waitCh)
+		m.leafMu.Unlock()
+	}()
 
 	m.mu.RLock()
 	caCert := m.caCert
@@ -48,6 +69,7 @@ func (m *Manager) LeafTLSConfig(host string) (*tls.Config, error) {
 		return nil, fmt.Errorf("CA not initialized; call EnsureCA first")
 	}
 
+	now := time.Now()
 	tlsCert, err := generateLeafCert(norm, caCert, caKey, now)
 	if err != nil {
 		return nil, err
@@ -93,13 +115,17 @@ func generateLeafCert(host string, caCert *x509.Certificate, caKey *rsa.PrivateK
 		return tls.Certificate{}, err
 	}
 
+	notAfter := now.Add(leafCertValid)
+	if !caCert.NotAfter.IsZero() && notAfter.After(caCert.NotAfter) {
+		notAfter = caCert.NotAfter
+	}
 	tmpl := &x509.Certificate{
 		SerialNumber: serial,
 		Subject: pkix.Name{
 			CommonName: host,
 		},
 		NotBefore:   now.Add(-1 * time.Hour),
-		NotAfter:    now.Add(leafCertValid),
+		NotAfter:    notAfter,
 		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}

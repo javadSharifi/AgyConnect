@@ -76,11 +76,26 @@ func SaveState(paths *config.Paths, st State) error {
 	if err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
+	return config.AtomicWriteFile(p, data, 0o600)
+}
+
+func isOwnProxyAddr(addr, host string, port int) bool {
+	clean := strings.TrimSpace(addr)
+	if clean == "" {
+		return false
 	}
-	return os.Rename(tmp, p)
+	if clean == net.JoinHostPort(host, strconv.Itoa(port)) {
+		return true
+	}
+	if clean == net.JoinHostPort("127.0.0.1", strconv.Itoa(config.DefaultPort)) {
+		return true
+	}
+	for _, fp := range config.FallbackPorts {
+		if clean == net.JoinHostPort("127.0.0.1", strconv.Itoa(fp)) {
+			return true
+		}
+	}
+	return false
 }
 
 // Enable configures the OS system proxy to route traffic through host:port.
@@ -103,8 +118,7 @@ func Enable(paths *config.Paths, host string, port int) error {
 		prev, err := queryOSProxy()
 		if err == nil {
 			// Do not snapshot our own previous proxy address as a user-configured upstream.
-			target := net.JoinHostPort(host, strconv.Itoa(port))
-			if prev.Server != target {
+			if !isOwnProxyAddr(prev.Server, host, port) {
 				st.PrevEnabled = prev.Enabled
 				st.PrevServer = prev.Server
 				st.PrevOverride = prev.Override
@@ -202,6 +216,9 @@ func Status(paths *config.Paths, proxyPort int) StatusInfo {
 	}
 
 	active := osState.Enabled && expectedAddr != "" && strings.EqualFold(strings.TrimSpace(osState.Server), expectedAddr)
+	if proxyPort > 0 && st.Port > 0 && st.Port != proxyPort {
+		active = false
+	}
 	info.Active = active
 	info.Enabled = active
 	if active {

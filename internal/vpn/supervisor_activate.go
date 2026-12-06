@@ -15,16 +15,23 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		return
 	}
 	s.gen++
+	s.consecFailures = 0
 	myGen := s.gen
 	st := s.state
 	oldTun := s.tunnel
-	s.tunnel = nil
-	s.runtime.Status = "connecting"
-	s.runtime.Running = false
+	oldAlive := oldTun != nil && oldTun.IsAlive()
+	if !oldAlive {
+		s.tunnel = nil
+		s.activeLink = ""
+		s.runtime.Status = "connecting"
+		s.runtime.Running = false
+		s.runtime.ActiveIndex = -1
+	}
 	s.mu.Unlock()
 
-	if oldTun != nil {
+	if oldTun != nil && !oldAlive {
 		_ = oldTun.Stop()
+		oldTun = nil
 	}
 
 	n := len(st.Servers)
@@ -74,6 +81,9 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 			return
 		}
 		s.tunnel = tun
+		s.activeLink = entry.Link
+		s.activeAntiDPI = st.AntiDPI
+		s.activeBaseText = st.BaseText
 		s.runtime = VPNRuntime{
 			Running:     true,
 			Status:      "connected",
@@ -87,7 +97,14 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		if s.upstreamStore != nil {
 			if cfg, err := netutil.ParseProxyURL(tun.ProxyURL()); err == nil {
 				_ = s.upstreamStore.Set(cfg, s.proxyPort)
+				_, upGen, _ := s.upstreamStore.GetWithGen()
+				s.mu.Lock()
+				s.activeUpstreamGen = upGen
+				s.mu.Unlock()
 			}
+		}
+		if oldTun != nil && oldTun != tun {
+			_ = oldTun.Stop()
 		}
 		if s.paths != nil {
 			_ = SaveVPNRuntime(s.paths, rt)
@@ -95,6 +112,9 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		return
 	}
 
+	if oldTun != nil {
+		_ = oldTun.Stop()
+	}
 	if tunIP := netutil.DetectTUNConflict(); tunIP != "" {
 		lastErr = fmt.Sprintf("%s (possible TUN VPN conflict on %s)", lastErr, tunIP)
 	}
@@ -103,16 +123,23 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		s.mu.Unlock()
 		return
 	}
+	s.tunnel = nil
+	s.activeLink = ""
 	s.runtime = VPNRuntime{
-		Running:   false,
-		Status:    "degraded",
-		LastError: lastErr,
+		Running:     false,
+		Status:      "degraded",
+		ActiveIndex: -1,
+		LastError:   lastErr,
 	}
 	rt := s.runtime
 	s.mu.Unlock()
 
 	if s.upstreamStore != nil {
-		_ = s.upstreamStore.Set(nil, s.proxyPort)
+		s.upstreamStore.SetKillSwitch(true)
+		_, upGen, _ := s.upstreamStore.GetWithGen()
+		s.mu.Lock()
+		s.activeUpstreamGen = upGen
+		s.mu.Unlock()
 	}
 	if s.paths != nil {
 		_ = SaveVPNRuntime(s.paths, rt)

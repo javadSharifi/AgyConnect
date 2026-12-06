@@ -5,12 +5,15 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/ca"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
@@ -47,6 +50,8 @@ type Server struct {
 	quit      chan struct{}
 	closeOnce sync.Once
 	wg        sync.WaitGroup
+	connsMu   sync.Mutex
+	conns     map[net.Conn]struct{}
 }
 
 // NewServer constructs a proxy Server with caMgr and opts.
@@ -87,6 +92,7 @@ func NewServer(caMgr *ca.Manager, opts Options) (*Server, error) {
 		token:          tok,
 		sem:            make(chan struct{}, opts.MaxConns),
 		quit:           make(chan struct{}),
+		conns:          make(map[net.Conn]struct{}),
 	}, nil
 }
 
@@ -129,10 +135,36 @@ func (s *Server) Close() error {
 		if s.ln != nil {
 			err = s.ln.Close()
 		}
+		s.closeAllConns()
 		s.wg.Wait()
 		s.removeRuntimeFiles()
 	})
 	return err
+}
+
+func (s *Server) trackConn(c net.Conn, add bool) {
+	s.connsMu.Lock()
+	if s.conns != nil {
+		if add {
+			s.conns[c] = struct{}{}
+		} else {
+			delete(s.conns, c)
+		}
+	}
+	s.connsMu.Unlock()
+}
+
+func (s *Server) closeAllConns() {
+	s.connsMu.Lock()
+	list := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		list = append(list, c)
+	}
+	s.connsMu.Unlock()
+	for _, c := range list {
+		_ = c.SetDeadline(time.Now())
+		_ = c.Close()
+	}
 }
 
 // Port returns the bound local TCP port.
@@ -161,6 +193,10 @@ func (s *Server) acceptLoop(ctx context.Context) {
 				if ne, ok := err.(net.Error); ok && ne.Timeout() {
 					continue
 				}
+				if errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) {
+					time.Sleep(50 * time.Millisecond)
+					continue
+				}
 				return
 			}
 		}
@@ -176,6 +212,13 @@ func (s *Server) acceptLoop(ctx context.Context) {
 		case <-s.quit:
 			_ = conn.Close()
 			return
+		default:
+			// Never block acceptLoop or starve /_agy_* health & control endpoints when saturated.
+			s.wg.Add(1)
+			go func(c net.Conn) {
+				defer s.wg.Done()
+				s.handleOverflowConn(c)
+			}(conn)
 		}
 	}
 }
@@ -216,6 +259,11 @@ func (s *Server) writeRuntimeFiles() error {
 func (s *Server) removeRuntimeFiles() {
 	if s.opts.Paths == nil {
 		return
+	}
+	if raw, err := os.ReadFile(s.opts.Paths.PIDFile()); err == nil {
+		if pid, pErr := strconv.Atoi(strings.TrimSpace(string(raw))); pErr == nil && pid != os.Getpid() {
+			return
+		}
 	}
 	_ = os.Remove(s.opts.Paths.PortFile())
 	_ = os.Remove(s.opts.Paths.PIDFile())

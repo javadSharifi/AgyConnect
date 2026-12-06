@@ -87,7 +87,8 @@ func newProxyCmd(opts *rootOpts) *cobra.Command {
 }
 
 func newWatchCmd(opts *rootOpts) *cobra.Command {
-	return &cobra.Command{
+	var startProxy bool
+	cmd := &cobra.Command{
 		Use:   "watch",
 		Short: "Run foreground Antigravity auto-attach watcher",
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -95,16 +96,13 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := launcher.AcquireSingleInstance(cmd.Context(), paths, opts.port); err != nil {
-				return err
-			}
-			defer launcher.ReleaseSingleInstance()
 			exe, _ := os.Executable()
 			acctMgr, _ := accounts.NewManager(paths, nil, nil, nil)
 			return launcher.RunWatch(cmd.Context(), launcher.WatchOptions{
 				Paths:         paths,
 				PreferredPort: opts.port,
 				ExePath:       exe,
+				StartProxy:    startProxy,
 				OnAccountSync: func(c context.Context) {
 					if acctMgr != nil {
 						_, _, _ = acctMgr.AutoSaveActiveAccount(c)
@@ -113,6 +111,8 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 			})
 		},
 	}
+	cmd.Flags().BoolVar(&startProxy, "start-proxy", true, "Ensure the local proxy daemon is running")
+	return cmd
 }
 
 func newUpCmd(opts *rootOpts) *cobra.Command {
@@ -127,10 +127,6 @@ func newUpCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := launcher.AcquireSingleInstance(cmd.Context(), paths, opts.port); err != nil {
-				return err
-			}
-			defer launcher.ReleaseSingleInstance()
 			exe, _ := os.Executable()
 			port, err := launcher.StartProxyDaemon(cmd.Context(), paths, opts.port, exe)
 			if err != nil {
@@ -167,6 +163,7 @@ func newDownCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			_ = launcher.SetProxyPaused(paths, true)
 			if err := launcher.StopProxyDaemon(paths, opts.port); err != nil {
 				return err
 			}
@@ -334,14 +331,29 @@ func (b *supervisorBridge) NoteSuccess() {
 		s.NoteSuccess()
 	}
 }
+func (b *supervisorBridge) NoteSuccessGen(gen uint64) {
+	if s := b.sup.Load(); s != nil {
+		s.NoteSuccessGen(gen)
+	}
+}
 func (b *supervisorBridge) NoteFailure(reason string) {
 	if s := b.sup.Load(); s != nil {
 		s.NoteFailure(reason)
 	}
 }
+func (b *supervisorBridge) NoteFailureGen(gen uint64, reason string) {
+	if s := b.sup.Load(); s != nil {
+		s.NoteFailureGen(gen, reason)
+	}
+}
 func (b *supervisorBridge) NoteBlocked(reason string) {
 	if s := b.sup.Load(); s != nil {
 		s.NoteBlocked(reason)
+	}
+}
+func (b *supervisorBridge) NoteBlockedGen(gen uint64, reason string) {
+	if s := b.sup.Load(); s != nil {
+		s.NoteBlockedGen(gen, reason)
 	}
 }
 func (b *supervisorBridge) VPNStatus() any {

@@ -57,6 +57,12 @@ func IsTUNIP(ip string) bool {
 	if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
 		return true
 	}
+	if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return true
+	}
+	if v4[0] == 10 {
+		return true
+	}
 	return false
 }
 

@@ -49,32 +49,34 @@ func queryOSProxy() (osProxySnapshot, error) {
 	}
 	snap := osProxySnapshot{Services: services}
 	for _, svc := range services {
-		out, err := exec.Command("networksetup", "-getwebproxy", svc).Output()
-		if err != nil {
-			continue
-		}
-		var enabled bool
-		var server, port string
-		for _, line := range strings.Split(string(out), "\n") {
-			k, v, ok := strings.Cut(line, ":")
-			if !ok {
+		for _, flag := range []string{"-getwebproxy", "-getsecurewebproxy"} {
+			out, err := exec.Command("networksetup", flag, svc).Output()
+			if err != nil {
 				continue
 			}
-			k = strings.TrimSpace(k)
-			v = strings.TrimSpace(v)
-			switch k {
-			case "Enabled":
-				enabled = strings.EqualFold(v, "Yes")
-			case "Server":
-				server = v
-			case "Port":
-				port = v
+			var enabled bool
+			var server, port string
+			for _, line := range strings.Split(string(out), "\n") {
+				k, v, ok := strings.Cut(line, ":")
+				if !ok {
+					continue
+				}
+				k = strings.TrimSpace(k)
+				v = strings.TrimSpace(v)
+				switch k {
+				case "Enabled":
+					enabled = strings.EqualFold(v, "Yes")
+				case "Server":
+					server = v
+				case "Port":
+					port = v
+				}
 			}
-		}
-		if enabled && server != "" && port != "" && port != "0" {
-			snap.Enabled = true
-			snap.Server = net.JoinHostPort(server, port)
-			break
+			if enabled && server != "" && port != "" && port != "0" {
+				snap.Enabled = true
+				snap.Server = net.JoinHostPort(server, port)
+				return snap, nil
+			}
 		}
 	}
 	return snap, nil
@@ -96,6 +98,7 @@ func applyOSProxy(host string, port int) error {
 			continue
 		}
 		_ = exec.Command("networksetup", "-setsecurewebproxy", svc, host, portStr).Run()
+		_ = exec.Command("networksetup", "-setproxybypassdomains", svc, "localhost", "127.0.0.1", "::1", "*.local").Run()
 		_ = exec.Command("networksetup", "-setwebproxystate", svc, "on").Run()
 		_ = exec.Command("networksetup", "-setsecurewebproxystate", svc, "on").Run()
 		applied++
@@ -113,6 +116,17 @@ func restoreOSProxy(st State) error {
 		services, err = listNetworkServices()
 		if err != nil {
 			return err
+		}
+	}
+	if st.PrevEnabled && st.PrevServer != "" {
+		if prevHost, prevPort, err := net.SplitHostPort(st.PrevServer); err == nil && prevHost != "" && prevPort != "" {
+			for _, svc := range services {
+				_ = exec.Command("networksetup", "-setwebproxy", svc, prevHost, prevPort).Run()
+				_ = exec.Command("networksetup", "-setsecurewebproxy", svc, prevHost, prevPort).Run()
+				_ = exec.Command("networksetup", "-setwebproxystate", svc, "on").Run()
+				_ = exec.Command("networksetup", "-setsecurewebproxystate", svc, "on").Run()
+			}
+			return nil
 		}
 	}
 	for _, svc := range services {

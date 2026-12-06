@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,6 +39,8 @@ type ManagedTunnel struct {
 
 	mu        sync.Mutex
 	cmd       *exec.Cmd
+	tunCancel context.CancelFunc
+	waitDone  chan struct{}
 	port      int
 	proxyURL  string
 	xrayPID   int
@@ -49,10 +52,38 @@ type ManagedTunnel struct {
 }
 
 // Start brings up the tunnel (direct reachability check or Xray subprocess).
+// ctx governs startup cancellation only; once Start returns nil, the tunnel
+// stays alive until Stop() is called or the subprocess exits.
 func (t *ManagedTunnel) Start(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	timeout := t.StartupTimeout
 	if timeout <= 0 {
 		timeout = 6 * time.Second
+	}
+
+	tunCtx, tunCancel := context.WithCancel(context.Background())
+	t.mu.Lock()
+	t.tunCancel = tunCancel
+	t.mu.Unlock()
+
+	stopStartWatch := func() {}
+	if ctx.Done() != nil {
+		doneCh := make(chan struct{})
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			select {
+			case <-ctx.Done():
+				_ = t.Stop()
+			case <-doneCh:
+			}
+		}()
+		stopStartWatch = func() {
+			close(doneCh)
+			<-watchDone
+		}
 	}
 
 	var profile *checker.AntiDpiProfile
@@ -65,18 +96,22 @@ func (t *ManagedTunnel) Start(ctx context.Context) error {
 		}
 	}
 
-	_, _, directProxy, outs, stopFrag, err := checker.BuildTunnelOutbounds(ctx, t.Link, t.BaseText, profile)
+	_, _, directProxy, outs, stopFrag, err := checker.BuildTunnelOutbounds(tunCtx, t.Link, t.BaseText, profile)
 	if err != nil {
+		stopStartWatch()
 		if stopFrag != nil {
 			stopFrag()
 		}
+		tunCancel()
 		return err
 	}
 
 	if directProxy != "" {
+		stopStartWatch()
 		if stopFrag != nil {
 			stopFrag()
 		}
+		tunCancel()
 		cfg, err := netutil.ParseProxyURL(directProxy)
 		if err != nil {
 			return err
@@ -98,44 +133,91 @@ func (t *ManagedTunnel) Start(ctx context.Context) error {
 		return nil
 	}
 
+	t.mu.Lock()
+	t.stopFrag = stopFrag
+	t.mu.Unlock()
+
 	xrayBin := checker.FindXrayBinary(t.Paths)
 	if xrayBin == "" {
-		if stopFrag != nil {
-			stopFrag()
-		}
+		stopStartWatch()
+		_ = t.Stop()
 		return fmt.Errorf("xray binary not found")
 	}
 
 	var lastErr error
 	for attempt := 0; attempt < 3; attempt++ {
+		if ctx.Err() != nil {
+			lastErr = ctx.Err()
+			break
+		}
 		port, err := pickLoopbackPort()
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		if err := t.startXrayAttempt(ctx, xrayBin, outs, port, timeout, stopFrag); err != nil {
+		if err := t.startXrayAttempt(ctx, tunCtx, xrayBin, outs, port, timeout); err != nil {
 			lastErr = err
 			continue
 		}
+		stopStartWatch()
+		if ctx.Err() != nil {
+			_ = t.Stop()
+			return ctx.Err()
+		}
 		return nil
 	}
-	if stopFrag != nil {
-		stopFrag()
-	}
+	stopStartWatch()
+	_ = t.Stop()
 	return fmt.Errorf("start managed tunnel: %w", lastErr)
 }
 
-func (t *ManagedTunnel) startXrayAttempt(ctx context.Context, xrayBin string, outs []map[string]any, port int, timeout time.Duration, stopFrag func()) error {
-	stderrFile, err := os.CreateTemp("", "agy_xray_err_*.log")
-	if err != nil {
-		return err
+func (t *ManagedTunnel) runtimeTempDir() string {
+	if t.Paths != nil && t.Paths.BaseDir != "" {
+		dir := filepath.Join(t.Paths.BaseDir, "runtime")
+		if err := config.EnsureDir(dir, 0o700); err == nil {
+			return dir
+		}
 	}
-	stderrPath := stderrFile.Name()
+	return ""
+}
 
-	cfgFile, err := os.CreateTemp("", "agy_vpn_*.json")
+type ringBuffer struct {
+	mu   sync.Mutex
+	buf  []byte
+	max  int
+}
+
+func newRingBuffer(maxBytes int) *ringBuffer {
+	return &ringBuffer{max: maxBytes}
+}
+
+func (r *ringBuffer) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.max <= 0 {
+		return len(p), nil
+	}
+	if len(p) >= r.max {
+		r.buf = append([]byte(nil), p[len(p)-r.max:]...)
+		return len(p), nil
+	}
+	r.buf = append(r.buf, p...)
+	if len(r.buf) > r.max {
+		r.buf = append([]byte(nil), r.buf[len(r.buf)-r.max:]...)
+	}
+	return len(p), nil
+}
+
+func (r *ringBuffer) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return strings.TrimSpace(string(r.buf))
+}
+
+func (t *ManagedTunnel) startXrayAttempt(startCtx, tunCtx context.Context, xrayBin string, outs []map[string]any, port int, timeout time.Duration) error {
+	tmpDir := t.runtimeTempDir()
+	cfgFile, err := os.CreateTemp(tmpDir, "agy_vpn_*.json")
 	if err != nil {
-		_ = stderrFile.Close()
-		_ = os.Remove(stderrPath)
 		return err
 	}
 	cfgPath := cfgFile.Name()
@@ -144,33 +226,40 @@ func (t *ManagedTunnel) startXrayAttempt(ctx context.Context, xrayBin string, ou
 	_, wErr := cfgFile.Write(cfgData)
 	_ = cfgFile.Close()
 	if wErr != nil {
-		_ = stderrFile.Close()
-		_ = os.Remove(stderrPath)
 		_ = os.Remove(cfgPath)
 		return wErr
 	}
 
-	cmd := exec.CommandContext(ctx, xrayBin, "run", "-c", cfgPath)
+	stderrBuf := newRingBuffer(32 * 1024)
+	cmd := exec.CommandContext(tunCtx, xrayBin, "run", "-c", cfgPath)
 	hideConsoleWindow(cmd)
 	cmd.Env = cleanEnv(os.Environ())
-	cmd.Stderr = stderrFile
+	cmd.Stderr = stderrBuf
 
 	if err := cmd.Start(); err != nil {
-		_ = stderrFile.Close()
-		_ = os.Remove(stderrPath)
 		_ = os.Remove(cfgPath)
 		return err
 	}
-	_ = stderrFile.Close()
+
+	waitDone := make(chan struct{})
+	go func() {
+		_ = cmd.Wait()
+		t.mu.Lock()
+		if t.cmd == cmd {
+			t.alive = false
+		}
+		t.mu.Unlock()
+		close(waitDone)
+	}()
 
 	t.mu.Lock()
 	t.cmd = cmd
+	t.waitDone = waitDone
 	t.port = port
 	t.proxyURL = fmt.Sprintf("socks5://127.0.0.1:%d", port)
 	t.xrayPID = cmd.Process.Pid
 	t.cfgFile = cfgPath
-	t.stderrLog = stderrPath
-	t.stopFrag = stopFrag
+	t.stderrLog = ""
 	if t.TrackPID && t.Paths != nil {
 		t.pidFile = filepath.Join(t.Paths.BaseDir, "vpn_xray.pid")
 		_ = config.AtomicWriteFile(t.pidFile, []byte(strconv.Itoa(t.xrayPID)), 0o644)
@@ -180,36 +269,131 @@ func (t *ManagedTunnel) startXrayAttempt(ctx context.Context, xrayBin string, ou
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		if ctx.Err() != nil {
-			_ = t.Stop()
-			return ctx.Err()
+		if startCtx.Err() != nil {
+			t.stopXrayAttempt()
+			return startCtx.Err()
 		}
-		c, err := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-		if err == nil {
-			_ = c.Close()
+		if probeSOCKS5Ready(addr) {
+			select {
+			case <-waitDone:
+				t.stopXrayAttempt()
+				return fmt.Errorf("xray exited immediately after binding %s (%s)", addr, stderrBuf.String())
+			default:
+			}
 			t.mu.Lock()
 			t.alive = true
 			t.mu.Unlock()
 			return nil
 		}
+		select {
+		case <-waitDone:
+			t.stopXrayAttempt()
+			return fmt.Errorf("xray exited before binding %s (%s)", addr, stderrBuf.String())
+		default:
+		}
 		time.Sleep(50 * time.Millisecond)
 	}
 
-	snippet, _ := os.ReadFile(stderrPath)
-	_ = t.Stop()
-	return fmt.Errorf("xray failed to bind %s (%s)", addr, strings.TrimSpace(string(snippet)))
+	t.stopXrayAttempt()
+	return fmt.Errorf("xray failed to bind %s (%s)", addr, stderrBuf.String())
+}
+
+func probeSOCKS5Ready(addr string) bool {
+	c, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	defer c.Close()
+	_ = c.SetDeadline(time.Now().Add(250 * time.Millisecond))
+	if _, err := c.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+		return false
+	}
+	var resp [2]byte
+	if _, err := c.Read(resp[:]); err != nil {
+		return false
+	}
+	return resp[0] == 0x05 && resp[1] == 0x00
+}
+
+func (t *ManagedTunnel) stopXrayAttempt() string {
+	t.mu.Lock()
+	cmd := t.cmd
+	waitDone := t.waitDone
+	cfgFile := t.cfgFile
+	stderrLog := t.stderrLog
+	pidFile := t.pidFile
+	expectedPID := t.xrayPID
+	t.cmd = nil
+	t.waitDone = nil
+	t.cfgFile = ""
+	t.stderrLog = ""
+	t.pidFile = ""
+	t.port = 0
+	t.proxyURL = ""
+	t.xrayPID = 0
+	t.alive = false
+	t.mu.Unlock()
+
+	if cmd != nil && cmd.Process != nil {
+		_ = cmd.Process.Kill()
+	}
+	if waitDone != nil {
+		<-waitDone
+	}
+	var snippet string
+	if stderrLog != "" {
+		if b, err := os.ReadFile(stderrLog); err == nil {
+			snippet = strings.TrimSpace(string(b))
+		}
+		_ = os.Remove(stderrLog)
+	}
+	if cfgFile != "" {
+		_ = os.Remove(cfgFile)
+	}
+	if pidFile != "" && expectedPID > 0 {
+		if b, err := os.ReadFile(pidFile); err == nil {
+			if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid == expectedPID {
+				_ = os.Remove(pidFile)
+			}
+		}
+	}
+	return snippet
 }
 
 // IsAlive reports whether the tunnel is currently running.
 func (t *ManagedTunnel) IsAlive() bool {
 	t.mu.Lock()
-	defer t.mu.Unlock()
 	if !t.alive {
+		t.mu.Unlock()
 		return false
 	}
-	if t.cmd != nil && t.cmd.ProcessState != nil && t.cmd.ProcessState.Exited() {
-		t.alive = false
-		return false
+	waitDone := t.waitDone
+	proxyURL := t.proxyURL
+	t.mu.Unlock()
+
+	if waitDone != nil {
+		select {
+		case <-waitDone:
+			t.mu.Lock()
+			t.alive = false
+			t.mu.Unlock()
+			return false
+		default:
+		}
+		return true
+	}
+	// Direct proxy has no child process; probe TCP reachability.
+	if proxyURL != "" {
+		if u, err := url.Parse(proxyURL); err == nil && u.Host != "" {
+			c, err := net.DialTimeout("tcp", u.Host, time.Second)
+			if err != nil {
+				t.mu.Lock()
+				t.alive = false
+				t.mu.Unlock()
+				return false
+			}
+			_ = c.Close()
+		}
 	}
 	return true
 }
@@ -238,54 +422,68 @@ func (t *ManagedTunnel) XrayPID() int {
 // Stop terminates the managed Xray process, stops FragProxy, and cleans up temp files.
 func (t *ManagedTunnel) Stop() error {
 	t.mu.Lock()
-	cmd := t.cmd
-	cfgFile := t.cfgFile
-	stderrLog := t.stderrLog
-	pidFile := t.pidFile
+	tunCancel := t.tunCancel
 	stopFrag := t.stopFrag
-	t.cmd = nil
-	t.cfgFile = ""
-	t.stderrLog = ""
-	t.pidFile = ""
+	t.tunCancel = nil
 	t.stopFrag = nil
-	t.alive = false
 	t.mu.Unlock()
 
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+	if tunCancel != nil {
+		tunCancel()
 	}
+	t.stopXrayAttempt()
 	if stopFrag != nil {
 		stopFrag()
-	}
-	if cfgFile != "" {
-		_ = os.Remove(cfgFile)
-	}
-	if stderrLog != "" {
-		_ = os.Remove(stderrLog)
-	}
-	if pidFile != "" {
-		_ = os.Remove(pidFile)
 	}
 	return nil
 }
 
+var (
+	portAllocMu    sync.Mutex
+	recentlyPicked = make(map[int]time.Time)
+)
+
 func pickLoopbackPort() (int, error) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
+	portAllocMu.Lock()
+	defer portAllocMu.Unlock()
+
+	now := time.Now()
+	for p, exp := range recentlyPicked {
+		if now.After(exp) {
+			delete(recentlyPicked, p)
+		}
 	}
-	port := ln.Addr().(*net.TCPAddr).Port
-	_ = ln.Close()
-	return port, nil
+
+	var hold []net.Listener
+	defer func() {
+		for _, l := range hold {
+			_ = l.Close()
+		}
+	}()
+
+	for i := 0; i < 16; i++ {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		port := ln.Addr().(*net.TCPAddr).Port
+		if exp, used := recentlyPicked[port]; used && now.Before(exp) {
+			hold = append(hold, ln)
+			continue
+		}
+		_ = ln.Close()
+		recentlyPicked[port] = now.Add(5 * time.Second)
+		return port, nil
+	}
+	return 0, fmt.Errorf("failed to allocate unique loopback port")
 }
 
 func cleanEnv(env []string) []string {
 	out := make([]string, 0, len(env))
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		switch strings.ToUpper(k) {
-		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY":
+		switch strings.ToUpper(strings.TrimSpace(k)) {
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SOCKS_PROXY", "SSL_CERT_FILE":
 			continue
 		default:
 			out = append(out, kv)

@@ -246,3 +246,114 @@ func TestManagerRefreshAllQuotas(t *testing.T) {
 		t.Fatalf("expected VerificationWarning=true when no weekly bucket is present")
 	}
 }
+
+func TestFetchQuota_403NotReauthAndDBRefreshPersists(t *testing.T) {
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "region blocked", http.StatusForbidden)
+	}))
+	defer cloudSrv.Close()
+
+	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"new-access","expires_in":3600}`))
+	}))
+	defer oauthSrv.Close()
+
+	client := &QuotaClient{
+		HTTP:         cloudSrv.Client(),
+		CloudCodeURL: cloudSrv.URL + "/v1internal:",
+		GCPCloudURL:  cloudSrv.URL + "/v1internal:",
+		OAuthURL:     oauthSrv.URL,
+	}
+
+	st := LiveState{
+		DBs: map[string]map[string]string{
+			"globalStorage/state.vscdb": {
+				"antigravityUnifiedStateSync.oauthToken": encodeTestKeyring(t, map[string]any{
+					"access_token":  "expired",
+					"refresh_token": "rt-db",
+					"client_id":     "cid-test",
+					"expiry":        time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+				}),
+			},
+		},
+	}
+
+	snap, updated := client.FetchQuotaForState(context.Background(), &st)
+	if !updated {
+		t.Fatal("expected updated=true when refreshing token from DB store")
+	}
+	if snap.ReauthReq {
+		t.Fatal("expected ReauthReq=false on HTTP 403 regional block")
+	}
+	if !strings.Contains(DecodeTokenPayload(st.DBs["globalStorage/state.vscdb"]["antigravityUnifiedStateSync.oauthToken"])["access_token"].(string), "new-access") {
+		t.Fatal("expected refreshed access_token persisted back into state.DBs")
+	}
+}
+
+func TestFetchQuota_SplitBrainFallbackAndSync(t *testing.T) {
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "loadCodeAssist") {
+			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"proj-1"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"groups":[{"buckets":[{"bucketId":"g5h","window":"5h","remainingFraction":0.8,"resetTime":"2099-01-01T00:00:00Z"}]}]}`))
+	}))
+	defer cloudSrv.Close()
+
+	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"fresh-access","expires_in":3600}`))
+	}))
+	defer oauthSrv.Close()
+
+	client := &QuotaClient{
+		HTTP:         cloudSrv.Client(),
+		CloudCodeURL: cloudSrv.URL + "/v1internal:",
+		GCPCloudURL:  cloudSrv.URL + "/v1internal:",
+		OAuthURL:     oauthSrv.URL,
+	}
+
+	st := LiveState{
+		Keyring: encodeTestKeyring(t, map[string]any{
+			"access_token": "expired-no-refresh",
+			"email":        "split@example.com",
+			"expiry":       time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+		}),
+		Files: map[string]string{
+			"oauthCreds": `{"refresh_token":"rt-valid","client_id":"cid-test","email":"split@example.com"}`,
+		},
+	}
+
+	snap, updated := client.FetchQuotaForState(context.Background(), &st)
+	if !updated || snap.Error != "" || snap.ReauthReq {
+		t.Fatalf("expected split-brain fallback success, got updated=%v snap=%+v", updated, snap)
+	}
+	krDec := DecodeTokenPayload(st.Keyring)
+	if krDec == nil || krDec["access_token"] != "fresh-access" {
+		t.Fatalf("expected keyring synced with fresh-access, got %+v", krDec)
+	}
+}
+
+func TestParseQuotaGroups_CaseInsensitiveWindowAndNullRemaining(t *testing.T) {
+	now := time.Now().UTC()
+	summary := map[string]any{
+		"groups": []any{
+			map[string]any{
+				"buckets": []any{
+					map[string]any{
+						"bucketId":          "gem-wk",
+						"window":            "Weekly",
+						"remainingFraction": nil,
+						"resetTime":         now.Add(24 * time.Hour).Format(time.RFC3339),
+					},
+				},
+			},
+		},
+	}
+	groups := parseQuotaGroupsFromSummary(summary, now)
+	if len(groups) != 1 || len(groups[0].Buckets) != 1 {
+		t.Fatalf("expected 1 group with 1 bucket, got %+v", groups)
+	}
+	if groups[0].Buckets[0].Window != "weekly" || groups[0].Buckets[0].RemainingPercent != 0 {
+		t.Fatalf("expected window='weekly' and 0%%, got %+v", groups[0].Buckets[0])
+	}
+}

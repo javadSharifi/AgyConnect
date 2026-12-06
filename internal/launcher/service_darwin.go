@@ -7,73 +7,149 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
 
-func darwinPlistPaths() (proxyPlist, watchPlist string) {
+func darwinLaunchAgentsDir() string {
 	home, _ := os.UserHomeDir()
-	dir := filepath.Join(home, "Library", "LaunchAgents")
+	return filepath.Join(home, "Library", "LaunchAgents")
+}
+
+func darwinPlistPathsIn(dir string) (mainPlist, legacyWatchPlist string) {
 	return filepath.Join(dir, "com.agy-proxy.plist"), filepath.Join(dir, "com.agy-proxy.watchdog.plist")
 }
 
-// ServiceStatus checks both macOS LaunchAgents.
+// ServiceStatus checks the macOS LaunchAgent status.
 func ServiceStatus(_ *config.Paths) ServiceInfo {
-	p, w := darwinPlistPaths()
+	return serviceStatusDarwin(darwinLaunchAgentsDir())
+}
+
+func serviceStatusDarwin(dir string) ServiceInfo {
+	p, _ := darwinPlistPathsIn(dir)
 	_, pOK := os.Stat(p)
-	_, wOK := os.Stat(w)
 	_, pDis := os.Stat(p + ".disabled")
-	_, wDis := os.Stat(w + ".disabled")
-	installed := pOK == nil || wOK == nil || pDis == nil || wDis == nil
-	enabled := pOK == nil && wOK == nil
+	installed := pOK == nil || pDis == nil
+	enabled := pOK == nil
 	return ServiceInfo{Kind: "launchd", Installed: installed, Enabled: enabled}
 }
 
-// EnableService installs and loads both com.agy-proxy and com.agy-proxy.watchdog LaunchAgents.
+// EnableService installs and loads the com.agy-proxy LaunchAgent.
 func EnableService(paths *config.Paths, exePath string) error {
-	p, w := darwinPlistPaths()
-	_ = os.Remove(p + ".disabled")
-	_ = os.Remove(w + ".disabled")
-
-	proxyContent := renderPlist("com.agy-proxy", exePath, "proxy", paths)
-	watchContent := renderPlist("com.agy-proxy.watchdog", exePath, "watch", paths)
-	if err := config.AtomicWriteFile(p, []byte(proxyContent), 0o644); err != nil {
-		return err
-	}
-	if err := config.AtomicWriteFile(w, []byte(watchContent), 0o644); err != nil {
-		return err
-	}
-	_ = exec.Command("launchctl", "load", "-w", p).Run()
-	_ = exec.Command("launchctl", "load", "-w", w).Run()
-	return nil
+	return enableServiceDarwin(darwinLaunchAgentsDir(), paths, exePath, func(args ...string) error {
+		return exec.Command("launchctl", args...).Run()
+	})
 }
 
-// DisableService unloads and marks both LaunchAgents as .disabled.
-func DisableService(_ *config.Paths) error {
-	p, w := darwinPlistPaths()
-	for _, plist := range []string{p, w} {
-		if _, err := os.Stat(plist); err == nil {
-			_ = exec.Command("launchctl", "unload", plist).Run()
-			if err := os.Rename(plist, plist+".disabled"); err != nil {
-				return err
+func enableServiceDarwin(dir string, paths *config.Paths, exePath string, runLaunchctl func(args ...string) error) error {
+	if strings.TrimSpace(exePath) == "" {
+		var err error
+		exePath, err = os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve executable path: %w", err)
+		}
+	}
+	p, legacyWatch := darwinPlistPathsIn(dir)
+	_ = os.Remove(p + ".disabled")
+	if _, err := os.Stat(legacyWatch); err == nil {
+		if runLaunchctl != nil {
+			_ = runLaunchctl("unload", legacyWatch)
+		}
+		_ = os.Remove(legacyWatch)
+	}
+	_ = os.Remove(legacyWatch + ".disabled")
+
+	content := renderDarwinPlist("com.agy-proxy", exePath, "watch", paths)
+	if err := config.AtomicWriteFile(p, []byte(content), 0o644); err != nil {
+		return err
+	}
+	if runLaunchctl != nil {
+		domain := fmt.Sprintf("gui/%d", os.Getuid())
+		_ = runLaunchctl("bootout", domain, p)
+		_ = runLaunchctl("unload", p)
+		if err := runLaunchctl("bootstrap", domain, p); err != nil {
+			if loadErr := runLaunchctl("load", "-w", p); loadErr != nil {
+				_ = os.Remove(p)
+				return fmt.Errorf("launchctl bootstrap/load %s: %w", p, loadErr)
 			}
 		}
 	}
 	return nil
 }
 
-func renderPlist(label, exePath, subcmd string, paths *config.Paths) string {
+// DisableService unloads and marks the LaunchAgent as .disabled.
+func DisableService(paths *config.Paths) error {
+	if err := disableServiceDarwin(darwinLaunchAgentsDir(), func(args ...string) error {
+		return exec.Command("launchctl", args...).Run()
+	}); err != nil {
+		return err
+	}
+	stopWatchProcess(paths)
+	return nil
+}
+
+func disableServiceDarwin(dir string, runLaunchctl func(args ...string) error) error {
+	p, legacyWatch := darwinPlistPathsIn(dir)
+	if _, err := os.Stat(legacyWatch); err == nil {
+		if runLaunchctl != nil {
+			_ = runLaunchctl("unload", legacyWatch)
+		}
+		_ = os.Remove(legacyWatch)
+	}
+	_ = os.Remove(legacyWatch + ".disabled")
+
+	if _, err := os.Stat(p); err == nil {
+		if runLaunchctl != nil {
+			domain := fmt.Sprintf("gui/%d", os.Getuid())
+			_ = runLaunchctl("bootout", domain, p)
+			_ = runLaunchctl("unload", "-w", p)
+		}
+		if err := os.Rename(p, p+".disabled"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderDarwinPlist(label, exePath, subcmd string, paths *config.Paths) string {
 	baseDir := ""
 	if paths != nil {
 		baseDir = paths.BaseDir
 	}
+	args := []string{exePath, subcmd}
+	if baseDir != "" {
+		args = append(args, "--dir", baseDir)
+	}
+	var argXML strings.Builder
+	for _, a := range args {
+		argXML.WriteString("<string>")
+		argXML.WriteString(xmlEscape(a))
+		argXML.WriteString("</string>")
+	}
+	var envEntries strings.Builder
+	envEntries.WriteString("<key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>")
+	if baseDir != "" {
+		envEntries.WriteString(fmt.Sprintf("<key>AGY_PROXY_DIR</key><string>%s</string>", xmlEscape(baseDir)))
+	}
+	envBlock := fmt.Sprintf("<key>EnvironmentVariables</key><dict>%s</dict>\n", envEntries.String())
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>%s</string>
-<key>ProgramArguments</key><array><string>%s</string><string>%s</string></array>
-<key>EnvironmentVariables</key><dict><key>AGY_PROXY_DIR</key><string>%s</string></dict>
-<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
+<key>ProgramArguments</key><array>%s</array>
+%s<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>10</integer>
 </dict></plist>
-`, label, exePath, subcmd, baseDir)
+`, xmlEscape(label), argXML.String(), envBlock)
+}
+
+func xmlEscape(s string) string {
+	r := strings.NewReplacer(
+		"&", "&amp;",
+		"<", "&lt;",
+		">", "&gt;",
+		`"`, "&quot;",
+		"'", "&apos;",
+	)
+	return r.Replace(s)
 }

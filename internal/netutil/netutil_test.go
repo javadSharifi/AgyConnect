@@ -357,9 +357,10 @@ func TestIsTUNIPAndDetectSystemProxy(t *testing.T) {
 	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 
+	for _, k := range []string{"HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"} {
+		t.Setenv(k, "")
+	}
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:"+strconv.Itoa(port))
-	t.Setenv("HTTP_PROXY", "")
-	t.Setenv("ALL_PROXY", "")
 
 	if got := DetectSystemProxy(map[int]bool{port: true}); got != "" {
 		t.Fatalf("expected excluded port to return empty, got %q", got)
@@ -368,5 +369,45 @@ func TestIsTUNIPAndDetectSystemProxy(t *testing.T) {
 	want := "http://127.0.0.1:" + strconv.Itoa(port)
 	if !strings.EqualFold(got, want) {
 		t.Fatalf("DetectSystemProxy = %q, want %q", got, want)
+	}
+
+	t.Setenv("HTTPS_PROXY", "")
+	t.Setenv("https_proxy", want)
+	if got := DetectSystemProxy(map[int]bool{port: true}); got != "" {
+		t.Fatalf("expected excluded port for lowercase https_proxy to return empty, got %q", got)
+	}
+	if got := DetectSystemProxy(nil); !strings.EqualFold(got, want) {
+		t.Fatalf("DetectSystemProxy(lowercase) = %q, want %q", got, want)
+	}
+}
+
+func TestDialThroughProxy_CancelWithoutDeadline(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	// Accept and hold connection silent (tarpit)
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		time.Sleep(5 * time.Second)
+	}()
+
+	port := ln.Addr().(*net.TCPAddr).Port
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+
+	start := time.Now()
+	_, err = DialThroughProxy(ctx, &ProxyConfig{Scheme: "socks5", Host: "127.0.0.1", Port: port}, "example.com", 443, nil)
+	if err == nil {
+		t.Fatal("expected error after context cancellation")
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("DialThroughProxy took too long to abort on cancel: %v", time.Since(start))
 	}
 }

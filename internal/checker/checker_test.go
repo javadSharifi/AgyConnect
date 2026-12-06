@@ -477,3 +477,96 @@ func TestLoadInputTextSubscriptionURL(t *testing.T) {
 		t.Fatalf("ExtractLinks len = %d, want 2 (got=%q)", len(links), got)
 	}
 }
+
+func TestScanConfigs_MalformedLinksNoPanic(t *testing.T) {
+	malformed := "vless://\nvmess://invalid\ntrojan://@:0"
+	results, err := ScanConfigs(context.Background(), malformed, ScanOptions{
+		Concurrency: 2,
+	})
+	if err != nil {
+		t.Fatalf("ScanConfigs err = %v", err)
+	}
+	if len(results) != 3 {
+		t.Fatalf("len(results) = %d, want 3", len(results))
+	}
+	for i, r := range results {
+		if r.Status != "error" && r.Err == "" {
+			t.Fatalf("result[%d] = %+v, expected error status", i, r)
+		}
+	}
+}
+
+func TestCheckConnection_403StillRunsGeoAndSubURLPort(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/reach":
+			w.WriteHeader(http.StatusForbidden)
+		case "/geo":
+			_, _ = w.Write([]byte(`{"ip":"1.2.3.4","country_code":"DE","org":"Test ISP"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer ts.Close()
+
+	res := CheckConnection(context.Background(), nil, ScanOptions{
+		Timeout: 3 * time.Second,
+		Probes: &ProbeConfig{
+			ReachURL: ts.URL + "/reach",
+			GeoURLs:  []string{ts.URL + "/geo"},
+		},
+	})
+	if res.Status != "blocked" {
+		t.Fatalf("Status = %q, want blocked", res.Status)
+	}
+	if res.Geo == nil || res.Geo.IP != "1.2.3.4" || res.Geo.CountryCode != "DE" {
+		t.Fatalf("expected Geo populated on 403, got %+v", res.Geo)
+	}
+	if !isSubscriptionURL("https://sub.example.com:2096") {
+		t.Fatal("expected https://sub.example.com:2096 to be detected as subscription URL")
+	}
+	if isSubscriptionURL("http://127.0.0.1:8080") {
+		t.Fatal("expected http://127.0.0.1:8080 not to be treated as subscription URL")
+	}
+}
+
+func TestParseGeoBody_IPInfo(t *testing.T) {
+	info := parseGeoBody([]byte(`{"ip":"5.160.1.1","country":"IR","org":"AS12345"}`))
+	if info == nil {
+		t.Fatal("expected non-nil GeoInfo")
+	}
+	if info.CountryCode != "IR" || !info.IsRestricted {
+		t.Fatalf("got CountryCode=%q IsRestricted=%v, want IR and true", info.CountryCode, info.IsRestricted)
+	}
+}
+
+func TestMeasureDownloadSpeed_TruncatedBodyFails(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			http.Error(w, "no hijack", 500)
+			return
+		}
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n")
+		_, _ = buf.Write(bytes.Repeat([]byte("a"), 1024))
+		_ = buf.Flush()
+		_ = conn.Close()
+	}))
+	defer ts.Close()
+
+	sp := MeasureDownloadSpeed(context.Background(), nil, 3*time.Second, &ProbeConfig{SpeedURL: ts.URL})
+	if sp.OK || sp.Err == "" {
+		t.Fatalf("expected OK=false and non-empty Err on truncated body, got %+v", sp)
+	}
+}
+
+func TestLoadInputText_MultiLineSubFailurePropagatesError(t *testing.T) {
+	_, err := LoadInputText(context.Background(), "my sub:\nhttp://127.0.0.1:1/fail", "", "", nil, "", nil)
+	if err == nil {
+		t.Fatal("expected HTTP connection error when subscription fails and no valid links exist in otherLines")
+	}
+}

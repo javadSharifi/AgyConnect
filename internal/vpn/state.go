@@ -122,8 +122,9 @@ func DefaultVPNState() VPNState {
 // DefaultVPNRuntime returns an initialized disabled VPNRuntime.
 func DefaultVPNRuntime() VPNRuntime {
 	return VPNRuntime{
-		Running: false,
-		Status:  "disabled",
+		Running:     false,
+		Status:      "disabled",
+		ActiveIndex: -1,
 	}
 }
 
@@ -156,7 +157,7 @@ func IsStateFromPreviousBoot(state VPNState, currentBoot int64) bool {
 	if diff < 0 {
 		diff = -diff
 	}
-	return diff > 5
+	return diff > 60
 }
 
 // DisableIfPreviousBoot disables VPN state if it was enabled before the current OS boot.
@@ -176,6 +177,7 @@ func DisableIfPreviousBoot(paths *config.Paths) bool {
 		return false
 	}
 	st.Enabled = false
+	st.BootTime = 0
 	_ = SaveVPNState(paths, st)
 	return true
 }
@@ -208,7 +210,9 @@ func SaveVPNState(paths *config.Paths, st VPNState) error {
 		return fmt.Errorf("nil paths")
 	}
 	st.UpdatedAt = FlexTimestamp(time.Now().Unix())
-	if boot, ok := GetBootEpoch(); ok && st.Enabled && st.BootTime == 0 {
+	if !st.Enabled {
+		st.BootTime = 0
+	} else if boot, ok := GetBootEpoch(); ok && st.BootTime == 0 {
 		st.BootTime = FlexEpoch(boot)
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
@@ -286,10 +290,12 @@ func ResultToServerEntry(res checker.ConfigResult) ServerEntry {
 func LinkToServerEntry(link, _ string) ServerEntry {
 	name, out, direct, err := checker.ParseLink(link)
 	if err != nil {
-		return ServerEntry{Name: link, Link: link}
+		return ServerEntry{Name: link, Protocol: "invalid", Link: link}
 	}
 	proto := "proxy"
-	if direct == "" && out != nil {
+	if direct == "socks5" {
+		proto = "socks5"
+	} else if direct == "" && out != nil {
 		if p, ok := out["protocol"].(string); ok {
 			proto = p
 		}
@@ -318,7 +324,7 @@ func CleanupOrphanConfigs(paths *config.Paths, isPIDAlive func(int) bool) int {
 
 	dirs := []string{os.TempDir()}
 	if paths != nil {
-		dirs = append(dirs, paths.BaseDir)
+		dirs = append(dirs, paths.BaseDir, filepath.Join(paths.BaseDir, "runtime"))
 	}
 
 	removed := 0
@@ -339,6 +345,11 @@ func CleanupOrphanConfigs(paths *config.Paths, isPIDAlive func(int) bool) int {
 			n := e.Name()
 			if (strings.HasPrefix(n, "agy_vpn_") && strings.HasSuffix(n, ".json")) ||
 				(strings.HasPrefix(n, "agy_xray_err_") && strings.HasSuffix(n, ".log")) {
+				if dir == os.TempDir() {
+					if info, iErr := e.Info(); iErr == nil && time.Since(info.ModTime()) < 5*time.Minute {
+						continue
+					}
+				}
 				if os.Remove(filepath.Join(dir, n)) == nil {
 					removed++
 				}

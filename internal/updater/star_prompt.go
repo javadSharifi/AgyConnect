@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
@@ -52,27 +53,24 @@ func loadStarPromptState(path string) StarPromptState {
 	return state
 }
 
+var starPromptMu sync.Mutex
+
 func saveStarPromptState(path string, state StarPromptState) error {
 	if path == "" {
 		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
 	}
 	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return config.AtomicWriteFile(path, data, 0o600)
 }
 
 // ShouldShowStarPrompt reports whether the one-time star prompt should be shown
 // (true once 2 days have elapsed since first_seen_at, until completed).
 func ShouldShowStarPrompt(paths *config.Paths, now time.Time) bool {
+	starPromptMu.Lock()
+	defer starPromptMu.Unlock()
 	path := starPromptPath(paths)
 	if path == "" {
 		return false
@@ -93,6 +91,8 @@ func ShouldShowStarPrompt(paths *config.Paths, now time.Time) bool {
 
 // MarkStarPromptCompleted records that the user acted on or dismissed the star prompt.
 func MarkStarPromptCompleted(paths *config.Paths, action string, now time.Time) error {
+	starPromptMu.Lock()
+	defer starPromptMu.Unlock()
 	path := starPromptPath(paths)
 	if path == "" {
 		return nil

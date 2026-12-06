@@ -3,10 +3,13 @@
 package launcher
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
@@ -29,34 +32,96 @@ func legacyStartupCmdPath() string {
 
 // ServiceStatus returns Windows Startup script status.
 func ServiceStatus(_ *config.Paths) ServiceInfo {
-	p := startupVBSPath()
-	if p == "" {
+	return serviceStatusWindows(startupVBSPath(), legacyStartupCmdPath())
+}
+
+func serviceStatusWindows(vbsPath, legacyCmdPath string) ServiceInfo {
+	if vbsPath == "" {
 		return ServiceInfo{Kind: "windows-startup"}
 	}
-	if _, err := os.Stat(p); err == nil {
+	if _, err := os.Stat(vbsPath); err == nil {
 		return ServiceInfo{Kind: "windows-startup", Installed: true, Enabled: true}
 	}
-	if _, err := os.Stat(p + ".disabled"); err == nil {
+	if _, err := os.Stat(vbsPath + ".disabled"); err == nil {
 		return ServiceInfo{Kind: "windows-startup", Installed: true, Enabled: false}
 	}
-	if legacy := legacyStartupCmdPath(); legacy != "" {
-		if _, err := os.Stat(legacy); err == nil {
+	if legacyCmdPath != "" {
+		if _, err := os.Stat(legacyCmdPath); err == nil {
 			return ServiceInfo{Kind: "windows-startup", Installed: true, Enabled: true}
 		}
 	}
 	return ServiceInfo{Kind: "windows-startup"}
 }
 
-// EnableService installs/enables a hidden Windows Startup VBScript launcher (no console flash).
+// EnableService installs/enables a hidden Windows Startup VBScript launcher (no console flash)
+// and starts the background watcher immediately.
 func EnableService(paths *config.Paths, exePath string) error {
-	p := startupVBSPath()
-	if p == "" {
+	if strings.TrimSpace(exePath) == "" {
+		var err error
+		exePath, err = os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve executable path: %w", err)
+		}
+	}
+	if err := enableServiceWindows(startupVBSPath(), legacyStartupCmdPath(), paths, exePath); err != nil {
+		return err
+	}
+	startWatchDetached(paths, exePath)
+	return nil
+}
+
+func startWatchDetached(paths *config.Paths, exePath string) {
+	if paths != nil {
+		watchPIDPath := filepath.Join(paths.BaseDir, "watch.pid")
+		if pid := ReadPIDFile(watchPIDPath); pid > 0 && PIDAlive(pid) {
+			return
+		}
+	}
+	args := []string{"watch"}
+	if paths != nil && paths.BaseDir != "" {
+		args = append(args, "--dir", paths.BaseDir)
+	}
+	cmd := exec.Command(exePath, args...)
+	configureDetachedDaemon(cmd)
+	if paths != nil {
+		cmd.Env = mergeEnv(os.Environ(), map[string]string{
+			ManagedChildEnvKey: "1",
+			"AGY_PROXY_DIR":    paths.BaseDir,
+		})
+	} else {
+		cmd.Env = mergeEnv(os.Environ(), map[string]string{ManagedChildEnvKey: "1"})
+	}
+	if err := cmd.Start(); err == nil && cmd.Process != nil {
+		_ = cmd.Process.Release()
+	}
+}
+
+func encodeUTF16LEWithBOM(s string) []byte {
+	u16 := utf16.Encode([]rune(s))
+	buf := make([]byte, 2+len(u16)*2)
+	buf[0] = 0xFF
+	buf[1] = 0xFE
+	for i, v := range u16 {
+		binary.LittleEndian.PutUint16(buf[2+i*2:], v)
+	}
+	return buf
+}
+
+func enableServiceWindows(vbsPath, legacyCmdPath string, paths *config.Paths, exePath string) error {
+	if vbsPath == "" {
 		return fmt.Errorf("APPDATA not set")
 	}
-	_ = os.Remove(p + ".disabled")
-	if legacy := legacyStartupCmdPath(); legacy != "" {
-		_ = os.Remove(legacy)
-		_ = os.Remove(legacy + ".disabled")
+	if strings.TrimSpace(exePath) == "" {
+		var err error
+		exePath, err = os.Executable()
+		if err != nil {
+			return fmt.Errorf("resolve executable path: %w", err)
+		}
+	}
+	_ = os.Remove(vbsPath + ".disabled")
+	if legacyCmdPath != "" {
+		_ = os.Remove(legacyCmdPath)
+		_ = os.Remove(legacyCmdPath + ".disabled")
 	}
 
 	escExe := strings.ReplaceAll(exePath, `"`, `""`)
@@ -64,21 +129,35 @@ func EnableService(paths *config.Paths, exePath string) error {
 	if paths != nil {
 		baseDir = strings.ReplaceAll(paths.BaseDir, `"`, `""`)
 	}
-	content := fmt.Sprintf("Set WshShell = CreateObject(\"WScript.Shell\")\r\nWshShell.Run \"\"\"%s\"\" watch --dir \"\"%s\"\"\", 0, False\r\n", escExe, baseDir)
-	return config.AtomicWriteFile(p, []byte(content), 0o644)
+	var cmdLine string
+	if baseDir != "" {
+		cmdLine = fmt.Sprintf(`""%s"" watch --dir ""%s""`, escExe, baseDir)
+	} else {
+		cmdLine = fmt.Sprintf(`""%s"" watch`, escExe)
+	}
+	content := fmt.Sprintf("Set WshShell = CreateObject(\"WScript.Shell\")\r\nWshShell.Run \"%s\", 0, False\r\n", cmdLine)
+	return config.AtomicWriteFile(vbsPath, encodeUTF16LEWithBOM(content), 0o644)
 }
 
-// DisableService disables the Windows Startup script via .disabled marker.
-func DisableService(_ *config.Paths) error {
-	if legacy := legacyStartupCmdPath(); legacy != "" {
-		_ = os.Remove(legacy)
+// DisableService disables the Windows Startup script via .disabled marker and stops any running watcher.
+func DisableService(paths *config.Paths) error {
+	if err := disableServiceWindows(startupVBSPath(), legacyStartupCmdPath()); err != nil {
+		return err
 	}
-	p := startupVBSPath()
-	if p == "" {
+	stopWatchProcess(paths)
+	return nil
+}
+
+func disableServiceWindows(vbsPath, legacyCmdPath string) error {
+	if legacyCmdPath != "" {
+		_ = os.Remove(legacyCmdPath)
+		_ = os.Remove(legacyCmdPath + ".disabled")
+	}
+	if vbsPath == "" {
 		return nil
 	}
-	if _, err := os.Stat(p); err == nil {
-		return os.Rename(p, p+".disabled")
+	if _, err := os.Stat(vbsPath); err == nil {
+		return os.Rename(vbsPath, vbsPath+".disabled")
 	}
 	return nil
 }

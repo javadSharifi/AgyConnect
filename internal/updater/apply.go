@@ -1,8 +1,10 @@
 package updater
 
 import (
+	"archive/tar"
 	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -40,6 +42,9 @@ func SafeExtractZip(zipBytes []byte, destDir string) error {
 		if target != cleanDest && !strings.HasPrefix(target, prefix) {
 			return fmt.Errorf("zip slip path traversal blocked: %q", f.Name)
 		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("zip symlink blocked: %q", f.Name)
+		}
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(target, 0o755); err != nil {
 				return err
@@ -53,7 +58,7 @@ func SafeExtractZip(zipBytes []byte, destDir string) error {
 		if err != nil {
 			return err
 		}
-		data, rErr := io.ReadAll(io.LimitReader(rc, 200*1024*1024))
+		data, rErr := readAllLimit(rc, 200*1024*1024)
 		_ = rc.Close()
 		if rErr != nil {
 			return rErr
@@ -115,11 +120,12 @@ func CleanupOldBinary(exePath string) {
 
 // StageManifest records a background-downloaded, verified update ready for instant install.
 type StageManifest struct {
-	Version    string `json:"version"`
-	AssetURL   string `json:"asset_url"`
-	AssetName  string `json:"asset_name,omitempty"`
-	StagedPath string `json:"staged_path"`
-	StagedAt   string `json:"staged_at"`
+	Version      string `json:"version"`
+	AssetURL     string `json:"asset_url"`
+	AssetName    string `json:"asset_name,omitempty"`
+	BinarySHA256 string `json:"binary_sha256,omitempty"`
+	StagedPath   string `json:"staged_path"`
+	StagedAt     string `json:"staged_at"`
 }
 
 func stageDir(paths *config.Paths) string {
@@ -188,12 +194,14 @@ func StageUpdate(ctx context.Context, paths *config.Paths, info UpdateInfo, prox
 	if err := config.AtomicWriteFile(stagedBin, newBin, 0o755); err != nil {
 		return StageManifest{}, err
 	}
+	sum := sha256.Sum256(newBin)
 	manifest := StageManifest{
-		Version:    info.Latest,
-		AssetURL:   info.AssetURL,
-		AssetName:  info.AssetName,
-		StagedPath: stagedBin,
-		StagedAt:   time.Now().UTC().Format(time.RFC3339),
+		Version:      info.Latest,
+		AssetURL:     info.AssetURL,
+		AssetName:    info.AssetName,
+		BinarySHA256: hex.EncodeToString(sum[:]),
+		StagedPath:   stagedBin,
+		StagedAt:     time.Now().UTC().Format(time.RFC3339),
 	}
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
@@ -211,20 +219,23 @@ func InstallStagedOrDownload(ctx context.Context, paths *config.Paths, opts Appl
 	if opts.CurrentExe == "" {
 		return fmt.Errorf("InstallStagedOrDownload requires CurrentExe")
 	}
-	if m, ok := GetStagedUpdate(paths, version); ok && (opts.AssetURL == "" || m.AssetURL == opts.AssetURL) {
+	if m, ok := GetStagedUpdate(paths, version); ok && (opts.AssetURL == "" || m.AssetURL == opts.AssetURL) && m.BinarySHA256 != "" {
 		newBin, err := os.ReadFile(m.StagedPath)
 		if err == nil && len(newBin) > 0 {
-			targetExe := opts.CurrentExe
-			if resolved, rErr := filepath.EvalSymlinks(targetExe); rErr == nil {
-				targetExe = resolved
+			sum := sha256.Sum256(newBin)
+			if strings.EqualFold(hex.EncodeToString(sum[:]), m.BinarySHA256) {
+				targetExe := opts.CurrentExe
+				if resolved, rErr := filepath.EvalSymlinks(targetExe); rErr == nil {
+					targetExe = resolved
+				}
+				if err := replaceExecutable(targetExe, newBin); err != nil {
+					return err
+				}
+				if dir := stageDir(paths); dir != "" {
+					_ = os.RemoveAll(dir)
+				}
+				return nil
 			}
-			if err := replaceExecutable(targetExe, newBin); err != nil {
-				return err
-			}
-			if dir := stageDir(paths); dir != "" {
-				_ = os.RemoveAll(dir)
-			}
-			return nil
 		}
 	}
 	if err := ApplyBinaryUpdate(ctx, opts); err != nil {
@@ -236,8 +247,62 @@ func InstallStagedOrDownload(ctx context.Context, paths *config.Paths, opts Appl
 	return nil
 }
 
+// SafeExtractTarGz extracts a .tar.gz archive into destDir while blocking path traversal and symlinks.
+func SafeExtractTarGz(targzBytes []byte, destDir string) error {
+	gz, err := gzip.NewReader(bytes.NewReader(targzBytes))
+	if err != nil {
+		return fmt.Errorf("open gzip: %w", err)
+	}
+	defer gz.Close()
+
+	cleanDest, err := filepath.Abs(destDir)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(cleanDest, 0o755); err != nil {
+		return err
+	}
+	prefix := cleanDest + string(filepath.Separator)
+
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read tar: %w", err)
+		}
+		target := filepath.Clean(filepath.Join(cleanDest, hdr.Name))
+		if target != cleanDest && !strings.HasPrefix(target, prefix) {
+			return fmt.Errorf("tar path traversal blocked: %q", hdr.Name)
+		}
+		switch hdr.Typeflag {
+		case tar.TypeDir:
+			if err := os.MkdirAll(target, 0o755); err != nil {
+				return err
+			}
+		case tar.TypeReg:
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				return err
+			}
+			data, err := readAllLimit(tr, 200*1024*1024)
+			if err != nil {
+				return err
+			}
+			if err := config.AtomicWriteFile(target, data, os.FileMode(hdr.Mode)|0o644); err != nil {
+				return err
+			}
+		case tar.TypeSymlink, tar.TypeLink:
+			return fmt.Errorf("tar symlink/hardlink blocked: %q", hdr.Name)
+		}
+	}
+	return nil
+}
+
 func downloadAndVerifyAsset(ctx context.Context, opts ApplyOptions) ([]byte, error) {
 	client := netutil.NewHTTPClient(opts.Proxy, 120*time.Second, nil)
+	defer client.CloseIdleConnections()
 
 	assetBytes, err := fetchURLBytes(ctx, client, opts.AssetURL, 200*1024*1024)
 	if err != nil {
@@ -259,14 +324,24 @@ func downloadAndVerifyAsset(ctx context.Context, opts ApplyOptions) ([]byte, err
 	}
 
 	newBin := assetBytes
-	if strings.HasSuffix(strings.ToLower(opts.AssetName), ".zip") || strings.HasSuffix(strings.ToLower(opts.AssetURL), ".zip") {
+	lowerName := strings.ToLower(opts.AssetName)
+	lowerURL := strings.ToLower(opts.AssetURL)
+	isZip := strings.HasSuffix(lowerName, ".zip") || strings.HasSuffix(lowerURL, ".zip")
+	isTarGz := strings.HasSuffix(lowerName, ".tar.gz") || strings.HasSuffix(lowerURL, ".tar.gz") || strings.HasSuffix(lowerName, ".tgz") || strings.HasSuffix(lowerURL, ".tgz")
+	if isZip || isTarGz {
 		tmpDir, err := os.MkdirTemp("", "agy-upd-*")
 		if err != nil {
 			return nil, err
 		}
 		defer os.RemoveAll(tmpDir)
-		if err := SafeExtractZip(assetBytes, tmpDir); err != nil {
-			return nil, err
+		if isZip {
+			if err := SafeExtractZip(assetBytes, tmpDir); err != nil {
+				return nil, err
+			}
+		} else {
+			if err := SafeExtractTarGz(assetBytes, tmpDir); err != nil {
+				return nil, err
+			}
 		}
 		binName := filepath.Base(opts.CurrentExe)
 		extracted, err := findExtractedBinary(tmpDir, binName)
@@ -349,6 +424,17 @@ func ApplyBinaryUpdate(ctx context.Context, opts ApplyOptions) error {
 	return replaceExecutable(targetExe, newBin)
 }
 
+func readAllLimit(r io.Reader, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("payload exceeds %d bytes", limit)
+	}
+	return b, nil
+}
+
 func fetchURLBytes(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -362,23 +448,43 @@ func fetchURLBytes(ctx context.Context, client *http.Client, rawURL string, limi
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, limit))
+	return readAllLimit(resp.Body, limit)
+}
+
+func isNonExecutableExt(name string) bool {
+	lower := strings.ToLower(name)
+	for _, ext := range []string{".txt", ".md", ".sha256", ".json", ".sig", ".pem", ".log", ".yml", ".yaml"} {
+		if strings.HasSuffix(lower, ext) {
+			return true
+		}
+	}
+	return false
 }
 
 func findExtractedBinary(dir, wantName string) (string, error) {
-	var found string
+	var exactMatch, fallbackMatch string
 	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return nil
 		}
-		if strings.EqualFold(d.Name(), wantName) || strings.HasPrefix(strings.ToLower(d.Name()), "agyconnect") {
-			found = path
+		name := d.Name()
+		if isNonExecutableExt(name) {
+			return nil
+		}
+		if strings.EqualFold(name, wantName) {
+			exactMatch = path
 			return io.EOF
+		}
+		if fallbackMatch == "" && strings.HasPrefix(strings.ToLower(name), "agyconnect") {
+			fallbackMatch = path
 		}
 		return nil
 	})
-	if found == "" {
-		return "", fmt.Errorf("binary %q not found in zip", wantName)
+	if exactMatch != "" {
+		return exactMatch, nil
 	}
-	return found, nil
+	if fallbackMatch != "" {
+		return fallbackMatch, nil
+	}
+	return "", fmt.Errorf("binary %q not found in archive", wantName)
 }

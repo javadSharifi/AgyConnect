@@ -131,3 +131,37 @@ func TestAccountQuotaBadgeAndBestRanking(t *testing.T) {
 		t.Fatalf("bestCreditAccountIndex for unverified-only list = %d, want -1", idx)
 	}
 }
+
+func TestBestCreditAccountIndex_Zero5hExcluded(t *testing.T) {
+	exhausted5h := &accounts.QuotaSnapshot{
+		Groups: []accounts.QuotaGroup{
+			{
+				ID:   "gemini",
+				Name: "Gemini",
+				Buckets: []accounts.QuotaBucket{
+					{Window: "5h", RemainingPercent: 0},
+					{Window: "weekly", RemainingPercent: 100},
+				},
+			},
+		},
+	}
+	healthy := &accounts.QuotaSnapshot{
+		Groups: []accounts.QuotaGroup{
+			{
+				ID:   "gemini",
+				Name: "Gemini",
+				Buckets: []accounts.QuotaBucket{
+					{Window: "5h", RemainingPercent: 40},
+					{Window: "weekly", RemainingPercent: 60},
+				},
+			},
+		},
+	}
+	list := []accounts.AccountSummary{
+		{Name: "exhausted", Quota: exhausted5h},
+		{Name: "healthy", Quota: healthy},
+	}
+	if idx := bestCreditAccountIndex(list); idx != 1 {
+		t.Fatalf("bestCreditAccountIndex = %d, want 1 (healthy)", idx)
+	}
+}

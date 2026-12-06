@@ -1,6 +1,16 @@
 (() => {
   const params = new URLSearchParams(window.location.search);
   let apiToken = params.get("token") || "";
+  if (apiToken) {
+    try { sessionStorage.setItem("agy_api_token", apiToken); } catch {}
+    if (window.history?.replaceState) {
+      params.delete("token");
+      const qs = params.toString();
+      window.history.replaceState({}, "", window.location.pathname + (qs ? "?" + qs : "") + window.location.hash);
+    }
+  } else {
+    try { apiToken = sessionStorage.getItem("agy_api_token") || ""; } catch {}
+  }
 
   function t(key, vars) {
     return window.AGY_I18N ? window.AGY_I18N.t(key, vars) : key;
@@ -15,13 +25,21 @@
       .replace(/'/g, "&#39;");
   }
 
+  let sessionExpiredNotified = false;
   async function api(path, opts = {}) {
-    const headers = Object.assign({ "Content-Type": "application/json" }, opts.headers || {});
+    const headers = Object.assign({ "Content-Type": "application/json", "X-Agy-Requested-With": "1" }, opts.headers || {});
     if (apiToken) headers["X-Agy-Token"] = apiToken;
     const res = await fetch(path, Object.assign({}, opts, { headers, credentials: "same-origin" }));
     const text = await res.text();
     let data = {};
     try { data = JSON.parse(text); } catch { data = { raw: text }; }
+    if (res.status === 401) {
+      if (typeof stopHealthMonitoring === "function") stopHealthMonitoring();
+      if (!sessionExpiredNotified) {
+        sessionExpiredNotified = true;
+        toast(t("auth.sessionExpired") || "Session expired — press O in terminal to reopen AgyConnect.", true);
+      }
+    }
     if (!res.ok) throw new Error(data.error || text || `HTTP ${res.status}`);
     return data;
   }
@@ -42,12 +60,14 @@
     }
   }
 
+  let toastTimer = null;
   function toast(msg, isErr = false) {
     const el = document.getElementById("toast");
     el.textContent = msg;
     el.style.borderColor = isErr ? "var(--danger)" : "var(--primary)";
     el.classList.remove("hidden");
-    setTimeout(() => el.classList.add("hidden"), 4500);
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.add("hidden"), 4500);
   }
 
   // Theme switcher (dark default, light optional)
@@ -94,10 +114,33 @@
     try { return Number(sessionStorage.getItem("agy_last_quota_at") || "0") || 0; } catch { return 0; }
   })();
 
+  let accountsRenderVersion = 0;
+  let accountOpInFlight = false;
+
+  function setAccountButtonsDisabled(disabled) {
+    const saveBtn = document.getElementById("btn-account-save");
+    if (saveBtn) saveBtn.disabled = disabled;
+    document.querySelectorAll("[data-acct-switch], [data-acct-del], [data-dash-acct-switch]").forEach((el) => {
+      el.disabled = disabled;
+    });
+  }
+
+  function formatSavedAt(iso) {
+    if (!iso) return "-";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    try {
+      return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return iso;
+    }
+  }
+
   async function autoRefreshQuota(force = false) {
-    if (quotaRefreshInFlight) return;
+    if (quotaRefreshInFlight || accountOpInFlight) return;
     const now = Date.now();
     if (!force && now - lastAutoQuotaAt < 45000) return;
+    const reqVer = accountsRenderVersion;
     quotaRefreshInFlight = true;
     lastAutoQuotaAt = now;
     try { sessionStorage.setItem("agy_last_quota_at", String(now)); } catch {}
@@ -106,6 +149,7 @@
         method: "POST",
         body: JSON.stringify({ if_stale: !force }),
       });
+      if (reqVer !== accountsRenderVersion || accountOpInFlight) return;
       if (res && (res.active || res.accounts)) {
         const merged = {
           ...(window.__lastAccounts || {}),
@@ -128,9 +172,13 @@
     const targetBtn = document.querySelector(`.tab[data-tab="${tabName}"]`);
     const targetPanel = document.getElementById("tab-" + tabName);
     if (!targetBtn || !targetPanel) return false;
-    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab").forEach((b) => {
+      b.classList.remove("active");
+      b.setAttribute("aria-selected", "false");
+    });
     document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
     targetBtn.classList.add("active");
+    targetBtn.setAttribute("aria-selected", "true");
     targetPanel.classList.add("active");
     try { sessionStorage.setItem("agy_active_tab", tabName); } catch {}
     return true;
@@ -162,11 +210,16 @@
       refreshBtn.disabled = true;
     }
     try {
-      const [st, pool, accts] = await Promise.all([
+      const [st, pool, accts, scanSt] = await Promise.all([
         api("/api/status"),
         api("/api/vpn/pool"),
         api("/api/accounts"),
+        api("/api/vpn/scan/status").catch(() => null),
       ]);
+      const stopBtn = document.getElementById("btn-scan-stop");
+      if (stopBtn && scanSt) {
+        stopBtn.classList.toggle("hidden", scanSt.status !== "running");
+      }
       window.__lastStatus = st;
       window.__lastPool = pool;
       window.__lastAccounts = accts;
@@ -176,6 +229,9 @@
       renderStatus(st);
       renderPool(pool);
       renderAccounts(accts);
+      if (accts?.pending_add) {
+        document.getElementById("add-account-modal")?.classList.remove("hidden");
+      }
       autoRefreshQuota(false);
     } catch (e) {
       toast(t("toast.refreshFailed", { err: e.message }), true);
@@ -398,8 +454,21 @@
         : t("diag.footerAttention");
     }
 
+    const heroSub = document.getElementById("dash-hero-subtitle");
+    if (heroSub) {
+      if (!st.proxy_healthy) {
+        heroSub.textContent = t("dash.proxy.stopped");
+      } else if (!st.ca_ready) {
+        heroSub.textContent = t("diag.caMissing");
+      } else {
+        heroSub.textContent = "Your local proxy & CA bridge are active.";
+      }
+    }
     const xrayBtn = document.getElementById("btn-install-xray");
-    if (xrayBtn) xrayBtn.classList.toggle("hidden", !!st.xray_installed);
+    if (xrayBtn) xrayBtn.classList.remove("hidden");
+    if (st?.xray_install?.active) {
+      startXrayProgressPolling();
+    }
     const enBtn = document.getElementById("btn-proxy-enable");
     const disBtn = document.getElementById("btn-proxy-disable");
     if (enBtn) enBtn.classList.toggle("hidden", !!st.proxy_healthy);
@@ -416,17 +485,6 @@
     if (spText) {
       spText.textContent = sp.active ? t("dash.proxy.sysProxyOn") : t("dash.proxy.sysProxyOff");
     }
-
-    const svc = st.service || {};
-    const svcBtn = document.getElementById("btn-service-toggle");
-    const svcText = document.getElementById("btn-service-text");
-    window.__serviceEnabled = !!svc.enabled;
-    if (svcBtn) {
-      svcBtn.classList.toggle("dash-btn-active", !!svc.enabled);
-    }
-    if (svcText) {
-      svcText.textContent = svc.enabled ? t("dash.proxy.serviceOn") : t("dash.proxy.serviceOff");
-    }
   }
 
   let activeProtoFilter = "all";
@@ -441,8 +499,9 @@
 
   function formatSpeed(kbps) {
     if (!kbps) return "-";
-    if (kbps >= 1024) return (kbps / 1024).toFixed(1) + " MB/s";
-    return Math.round(kbps) + " KB/s";
+    const kBps = kbps / 8;
+    if (kBps >= 1000) return (kBps / 1000).toFixed(1) + " MB/s";
+    return Math.round(kBps) + " KB/s";
   }
 
   function applyPoolFilters() {
@@ -707,6 +766,10 @@
     if (footerDot) {
       footerDot.classList.toggle("is-active", isSignedIn);
     }
+    const dashSaveBtn = document.getElementById("btn-dash-save-account");
+    if (dashSaveBtn) {
+      dashSaveBtn.classList.toggle("hidden", !(isSignedIn && !(active && active.profile_name)));
+    }
     if (footerStatus) {
       footerStatus.textContent = isSignedIn
         ? t("acct.footerSignedIn", { name: displayName || displayEmail })
@@ -748,11 +811,23 @@
 
         dashAcctList.querySelectorAll("[data-dash-acct-switch]").forEach((b) => {
           b.addEventListener("click", async () => {
+            if (b.classList.contains("is-active") || accountOpInFlight) return;
+            accountOpInFlight = true;
+            accountsRenderVersion++;
+            setAccountButtonsDisabled(true);
             try {
-              await api("/api/accounts/switch", { method: "POST", body: JSON.stringify({ name: b.dataset.dashAcctSwitch, restart: true }) });
-              toast(t("acct.switched", { name: b.dataset.dashAcctSwitch }));
-              refreshAll();
+              const res = await api("/api/accounts/switch", { method: "POST", body: JSON.stringify({ name: b.dataset.dashAcctSwitch, restart: true }) });
+              if (res?.warning) {
+                toast(res.warning, true);
+              } else {
+                toast(t("acct.switched", { name: b.dataset.dashAcctSwitch }));
+              }
+              await refreshAll();
             } catch (e) { toast(e.message, true); }
+            finally {
+              accountOpInFlight = false;
+              setAccountButtonsDisabled(false);
+            }
           });
         });
       }
@@ -781,7 +856,7 @@
       </td>
       <td><span class="acct-cell-email">${esc(a.email || "-")}</span></td>
       <td>${renderQuotaCell(a.quota)}</td>
-      <td><span class="acct-cell-saved">${esc(a.saved_at || "-")}</span></td>
+      <td><span class="acct-cell-saved" title="${esc(a.saved_at || "")}">${esc(formatSavedAt(a.saved_at))}</span></td>
       <td>
         <span class="acct-status-pill ${a.active ? "is-active" : ""}">${esc(a.active ? t("acct.active") : t("acct.saved"))}</span>
       </td>
@@ -796,20 +871,42 @@
 
     tbody.querySelectorAll("[data-acct-switch]").forEach((b) => {
       b.addEventListener("click", async () => {
+        if (b.classList.contains("is-active") || accountOpInFlight) return;
+        accountOpInFlight = true;
+        accountsRenderVersion++;
+        setAccountButtonsDisabled(true);
         try {
-          await api("/api/accounts/switch", { method: "POST", body: JSON.stringify({ name: b.dataset.acctSwitch, restart: true }) });
-          toast(t("acct.switched", { name: b.dataset.acctSwitch }));
-          refreshAll();
+          const res = await api("/api/accounts/switch", { method: "POST", body: JSON.stringify({ name: b.dataset.acctSwitch, restart: true }) });
+          if (res?.warning) {
+            toast(res.warning, true);
+          } else {
+            toast(t("acct.switched", { name: b.dataset.acctSwitch }));
+          }
+          await refreshAll();
         } catch (e) { toast(e.message, true); }
+        finally {
+          accountOpInFlight = false;
+          setAccountButtonsDisabled(false);
+        }
       });
     });
     tbody.querySelectorAll("[data-acct-del]").forEach((b) => {
       b.addEventListener("click", async () => {
+        if (accountOpInFlight) return;
+        const name = b.dataset.acctDel;
+        if (!window.confirm(`Delete saved account "${name}"?`)) return;
+        accountOpInFlight = true;
+        accountsRenderVersion++;
+        setAccountButtonsDisabled(true);
         try {
-          await api("/api/accounts/delete", { method: "POST", body: JSON.stringify({ name: b.dataset.acctDel }) });
-          toast(t("acct.deleted", { name: b.dataset.acctDel }));
-          refreshAll();
+          await api("/api/accounts/delete", { method: "POST", body: JSON.stringify({ name }) });
+          toast(t("acct.deleted", { name }));
+          await refreshAll();
         } catch (e) { toast(e.message, true); }
+        finally {
+          accountOpInFlight = false;
+          setAccountButtonsDisabled(false);
+        }
       });
     });
   }
@@ -818,8 +915,14 @@
   document.getElementById("btn-refresh").addEventListener("click", refreshAll);
   document.getElementById("btn-shutdown").addEventListener("click", async () => {
     monitorState.userInitiatedShutdown = true;
-    await api("/api/shutdown", { method: "POST" });
-    toast(t("toast.shuttingDown"));
+    try {
+      await api("/api/shutdown", { method: "POST" });
+      stopHealthMonitoring();
+      toast(t("toast.shuttingDown"));
+    } catch (e) {
+      monitorState.userInitiatedShutdown = false;
+      toast(e.message, true);
+    }
   });
   document.getElementById("btn-proxy-enable").addEventListener("click", async () => {
     try { await api("/api/proxy/enable", { method: "POST", body: JSON.stringify({ launch: false }) }); toast(t("toast.proxyEnabled")); refreshAll(); } catch (e) { toast(e.message, true); }
@@ -845,26 +948,6 @@
         toast(e.message, true);
       } finally {
         sysProxyBtn.disabled = false;
-      }
-    });
-  }
-  const serviceBtn = document.getElementById("btn-service-toggle");
-  if (serviceBtn) {
-    serviceBtn.addEventListener("click", async () => {
-      serviceBtn.disabled = true;
-      try {
-        if (window.__serviceEnabled) {
-          await api("/api/service/disable", { method: "POST" });
-          toast(t("toast.serviceDisabled"));
-        } else {
-          await api("/api/service/enable", { method: "POST" });
-          toast(t("toast.serviceEnabled"));
-        }
-        await refreshAll();
-      } catch (e) {
-        toast(e.message, true);
-      } finally {
-        serviceBtn.disabled = false;
       }
     });
   }
@@ -1027,13 +1110,19 @@
   const dashVpnBtn = document.getElementById("btn-dash-vpn-connect");
   if (dashVpnBtn) {
     dashVpnBtn.addEventListener("click", async () => {
-      dashVpnBtn.disabled = true;
       const wasRunning = !!window.__dashVpnRunning;
+      if (!wasRunning && !window.__xrayInstalled) {
+        toast(t("vpn.xrayRequired") || "Install Xray first in the VPN tab.", true);
+        activateTab("vpn");
+        return;
+      }
+      dashVpnBtn.disabled = true;
       dashVpnBtn.textContent = wasRunning ? t("dash.vpn.disconnecting") : t("dash.vpn.connecting");
       try {
         if (wasRunning) {
           monitorState.userInitiatedVpnDisconnect = true;
           await api("/api/vpn/disconnect", { method: "POST" });
+          window.__lastIPReport = null;
           toast(t("vpn.pool.disconnected"));
         } else {
           await api("/api/vpn/connect", { method: "POST" });
@@ -1041,6 +1130,7 @@
         }
         window.__lastExitOrg = "";
         await refreshAll();
+        if (wasRunning) runEndpointProbe();
       } catch (e) {
         monitorState.userInitiatedVpnDisconnect = false;
         toast(e.message, true);
@@ -1085,10 +1175,13 @@
   const dashAddAcctBtn = document.getElementById("btn-dash-add-account");
   if (dashAddAcctBtn) {
     dashAddAcctBtn.addEventListener("click", async () => {
+      if (dashAddAcctBtn.disabled) return;
+      dashAddAcctBtn.disabled = true;
       try {
         await api("/api/accounts/add/begin", { method: "POST" });
         document.getElementById("add-account-modal").classList.remove("hidden");
       } catch (e) { toast(e.message, true); }
+      finally { dashAddAcctBtn.disabled = false; }
     });
   }
 
@@ -1099,6 +1192,11 @@
       const scanStartBtn = document.getElementById("btn-scan-start");
       if (scanStopBtn && !scanStopBtn.classList.contains("hidden")) {
         scanStopBtn.click();
+        return;
+      }
+      if (!window.__xrayInstalled) {
+        toast(t("vpn.xrayRequired") || "Install Xray first in the VPN tab.", true);
+        activateTab("vpn");
         return;
       }
       if (dashScanMode) {
@@ -1216,6 +1314,7 @@
     try {
       await api("/api/vpn/scan/stop", { method: "POST" });
       if (scanTimer) clearInterval(scanTimer);
+      updateScanProgress("stopped", 0, 0, 0);
       document.getElementById("btn-scan-stop").classList.add("hidden");
       document.getElementById("btn-scan-start").classList.remove("hidden");
       const progressEl = document.getElementById("scan-progress");
@@ -1265,9 +1364,11 @@
     monitorState.userInitiatedVpnDisconnect = true;
     try {
       await api("/api/vpn/disconnect", { method: "POST" });
+      window.__lastIPReport = null;
       toast(t("vpn.pool.disconnected"));
       window.__lastExitOrg = "";
       await refreshAll();
+      runEndpointProbe();
     } catch (e) {
       monitorState.userInitiatedVpnDisconnect = false;
       toast(e.message, true);
@@ -1283,35 +1384,96 @@
   });
 
   document.getElementById("btn-account-save").addEventListener("click", async () => {
+    if (accountOpInFlight) return;
+    accountOpInFlight = true;
+    accountsRenderVersion++;
+    setAccountButtonsDisabled(true);
     try {
       const name = document.getElementById("save-account-name").value;
       await api("/api/accounts/save", { method: "POST", body: JSON.stringify({ name }) });
       toast(t("acct.savedToast"));
-      refreshAll();
+      await refreshAll();
     } catch (e) { toast(e.message, true); }
+    finally {
+      accountOpInFlight = false;
+      setAccountButtonsDisabled(false);
+    }
   });
-  document.getElementById("btn-account-add").addEventListener("click", async () => {
+  const dashSaveAcctBtn = document.getElementById("btn-dash-save-account");
+  if (dashSaveAcctBtn) {
+    dashSaveAcctBtn.addEventListener("click", async () => {
+      if (accountOpInFlight) return;
+      accountOpInFlight = true;
+      accountsRenderVersion++;
+      setAccountButtonsDisabled(true);
+      dashSaveAcctBtn.disabled = true;
+      try {
+        await api("/api/accounts/save", { method: "POST", body: JSON.stringify({ name: "" }) });
+        toast(t("acct.savedToast"));
+        await refreshAll();
+      } catch (e) { toast(e.message, true); }
+      finally {
+        accountOpInFlight = false;
+        setAccountButtonsDisabled(false);
+        dashSaveAcctBtn.disabled = false;
+      }
+    });
+  }
+  const addAcctBtn = document.getElementById("btn-account-add");
+  addAcctBtn.addEventListener("click", async () => {
+    if (addAcctBtn.disabled) return;
+    addAcctBtn.disabled = true;
     try {
       await api("/api/accounts/add/begin", { method: "POST" });
       document.getElementById("add-account-modal").classList.remove("hidden");
     } catch (e) { toast(e.message, true); }
+    finally { addAcctBtn.disabled = false; }
   });
-  document.getElementById("btn-add-finish").addEventListener("click", async () => {
+  const addFinishBtn = document.getElementById("btn-add-finish");
+  addFinishBtn.addEventListener("click", async () => {
+    if (addFinishBtn.disabled) return;
+    addFinishBtn.disabled = true;
     try {
-      const name = document.getElementById("add-account-name").value;
+      const nameEl = document.getElementById("add-account-name");
+      const name = nameEl ? nameEl.value : "";
       await api("/api/accounts/add/finish", { method: "POST", body: JSON.stringify({ name }) });
+      if (nameEl) nameEl.value = "";
       document.getElementById("add-account-modal").classList.add("hidden");
       toast(t("acct.addedToast"));
       refreshAll();
     } catch (e) { toast(e.message, true); }
+    finally { addFinishBtn.disabled = false; }
   });
-  document.getElementById("btn-add-cancel").addEventListener("click", async () => {
+  const addCancelBtn = document.getElementById("btn-add-cancel");
+  addCancelBtn.addEventListener("click", async () => {
+    if (addCancelBtn.disabled) return;
+    addCancelBtn.disabled = true;
     try {
       await api("/api/accounts/add/cancel", { method: "POST" });
       document.getElementById("add-account-modal").classList.add("hidden");
       toast(t("acct.restoredToast"));
       refreshAll();
-    } catch (e) { toast(e.message, true); }
+    } catch (e) {
+      toast(e.message, true);
+      if (String(e.message || "").toLowerCase().includes("no pending") || String(e.message || "").toLowerCase().includes("not found")) {
+        document.getElementById("add-account-modal").classList.add("hidden");
+      }
+    }
+    finally { addCancelBtn.disabled = false; }
+  });
+  const addCloseBtn = document.getElementById("btn-add-close");
+  if (addCloseBtn) {
+    addCloseBtn.addEventListener("click", () => {
+      document.getElementById("add-account-modal").classList.add("hidden");
+    });
+  }
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key === "Escape") {
+      const modal = document.getElementById("add-account-modal");
+      if (modal && !modal.classList.contains("hidden")) {
+        modal.classList.add("hidden");
+      }
+    }
   });
   const refreshQuotaBtn = document.getElementById("btn-refresh-quota");
   if (refreshQuotaBtn) {
@@ -1320,6 +1482,9 @@
       refreshQuotaBtn.textContent = t("acct.refreshingQuota");
       try {
         await api("/api/accounts/quota", { method: "POST", body: JSON.stringify({}) });
+        lastAutoQuotaAt = Date.now();
+        try { sessionStorage.setItem("agy_last_quota_at", String(lastAutoQuotaAt)); } catch {}
+        accountsRenderVersion++;
         toast(t("acct.quotaRefreshed"));
         await refreshAll();
       } catch (e) {
@@ -1402,10 +1567,11 @@
     const pills = [];
     for (const g of quota.groups) {
       const shortName = g.id === "gemini" ? "Gem" : (g.id === "third_party" ? "C/G" : (g.name || g.id));
-      const b = (g.buckets || [])[0];
-      if (!b) continue;
-      const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
-      pills.push(`<span class="dash-quota-pill ${quotaLevelClass(pct)}">${esc(shortName)} ${pct}%</span>`);
+      for (const b of (g.buckets || [])) {
+        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        const win = b.window ? ` ${esc(b.window)}` : "";
+        pills.push(`<span class="dash-quota-pill ${quotaLevelClass(pct)}">${esc(shortName)}${win} ${pct}%</span>`);
+      }
     }
     if (needsVerificationWarning(quota)) {
       pills.push(`<span class="dash-quota-pill is-warn" title="${esc(t("acct.verifyWarning"))}">⚠ ${esc(t("acct.verifyWarningShort"))}</span>`);
@@ -1460,6 +1626,16 @@
     const titleEl = document.getElementById("xray-progress-title");
     const metaEl = document.getElementById("xray-progress-meta");
     const fillEl = document.getElementById("xray-progress-fill");
+    const heroSub = document.getElementById("dash-hero-subtitle");
+    if (heroSub) {
+      if (!st.proxy_healthy) {
+        heroSub.textContent = t("dash.proxy.stopped");
+      } else if (!st.ca_ready) {
+        heroSub.textContent = t("diag.caMissing");
+      } else {
+        heroSub.textContent = "Your local proxy & CA bridge are active.";
+      }
+    }
     const xrayBtn = document.getElementById("btn-install-xray");
     if (!banner || !st) return;
 
@@ -1564,9 +1740,12 @@
     try {
       const form = new FormData();
       form.append("file", file);
+      const headers = { "X-Agy-Requested-With": "1" };
+      if (apiToken) headers["X-Agy-Token"] = apiToken;
       const resp = await fetch("/api/xray/upload", {
         method: "POST",
-        headers: { Authorization: "Bearer " + TOKEN },
+        headers,
+        credentials: "same-origin",
         body: form,
       });
       const data = await resp.json().catch(() => ({}));
@@ -1602,6 +1781,7 @@
   function renderUpdateResult(res, showRaw) {
     if (!res) return;
     latestUpdate = res;
+    writeSessionJSON("agy_cache_update", res);
     const outEl = document.getElementById("update-output");
     if (outEl && showRaw) {
       outEl.textContent = JSON.stringify(res, null, 2);
@@ -1613,6 +1793,14 @@
       applyBtn.textContent = res.staged ? t("diag.installUpdateReady") : t("diag.applyUpdate");
     }
     const latestVer = res.latest || res.latest_version || "new";
+    const topUpdateBtn = document.getElementById("btn-topbar-update");
+    const topUpdateText = document.getElementById("btn-topbar-update-text");
+    if (topUpdateBtn) {
+      topUpdateBtn.classList.toggle("hidden", !(res.update_available && res.staged));
+      if (topUpdateText) {
+        topUpdateText.textContent = t("topbar.updateReady", { ver: latestVer });
+      }
+    }
     const currentVer = res.current || res.current_version || document.getElementById("diag-core-version")?.textContent || "latest";
     const badgeEl = document.getElementById("update-badge");
     if (badgeEl) {
@@ -1639,7 +1827,6 @@
       await api("/api/update/stage", { method: "POST", body: JSON.stringify(res) });
       res.staged = true;
       renderUpdateResult(res, false);
-      toast(t("diag.updateStagedToast", { ver: res.latest || res.latest_version || "new" }));
     } catch (_) {
       // Non-fatal: user can still click Apply Update to retry download & install.
     } finally {
@@ -1650,14 +1837,12 @@
   async function checkForUpdatesOnStartup() {
     try {
       const res = await api("/api/update/check", { method: "POST" });
+      if (res && !res.error) {
+        try { sessionStorage.setItem("agy_update_checked_at", String(Date.now())); } catch {}
+      }
       renderUpdateResult(res, false);
-      if (res && res.update_available) {
-        if (res.staged) {
-          toast(t("diag.updateReadyToast", { ver: res.latest || res.latest_version || "new" }));
-        } else {
-          toast(t("diag.updateAvailToast", { ver: res.latest || res.latest_version || "new" }));
-          stageUpdateInBackground(res);
-        }
+      if (res && res.update_available && !res.staged) {
+        stageUpdateInBackground(res);
       }
     } catch (_) {
       // Non-fatal on startup if offline or GitHub is unreachable.
@@ -1688,13 +1873,59 @@
       }
     });
   }
-  document.getElementById("btn-apply-update").addEventListener("click", async () => {
-    if (!latestUpdate) return;
+  let applyingUpdate = false;
+  async function applyUpdateAndRestart() {
+    if (!latestUpdate || applyingUpdate) return;
+    applyingUpdate = true;
+    const topBtn = document.getElementById("btn-topbar-update");
+    const topText = document.getElementById("btn-topbar-update-text");
+    const applyBtn = document.getElementById("btn-apply-update");
+    if (topBtn) topBtn.disabled = true;
+    if (applyBtn) applyBtn.disabled = true;
+    if (topText) topText.textContent = t("topbar.restarting");
     try {
       const res = await api("/api/update/apply", { method: "POST", body: JSON.stringify(latestUpdate) });
+      try {
+        sessionStorage.removeItem("agy_cache_update");
+        sessionStorage.removeItem("agy_update_checked_at");
+      } catch {}
+      if (res && res.restarting) {
+        stopHealthMonitoring();
+        if (topBtn) topBtn.classList.add("hidden");
+        toast(t("diag.updateRestarting"));
+        const startedAt = Date.now();
+        const reloadPoll = setInterval(async () => {
+          if (Date.now() - startedAt > 30000) {
+            clearInterval(reloadPoll);
+            return;
+          }
+          try {
+            const st = await api("/api/status");
+            if (st && st.version) {
+              clearInterval(reloadPoll);
+              window.location.reload();
+            }
+          } catch {}
+        }, 700);
+        return;
+      }
       toast(res?.installed_path ? t("diag.updateAppliedPath", { path: res.installed_path }) : t("diag.updateApplied"));
-    } catch (e) { toast(e.message, true); }
-  });
+    } catch (e) {
+      toast(e.message, true);
+      if (topBtn) topBtn.disabled = false;
+      if (applyBtn) applyBtn.disabled = false;
+      if (topText && latestUpdate) {
+        topText.textContent = t("topbar.updateReady", { ver: latestUpdate.latest || latestUpdate.latest_version || "new" });
+      }
+    } finally {
+      applyingUpdate = false;
+    }
+  }
+  document.getElementById("btn-apply-update").addEventListener("click", applyUpdateAndRestart);
+  const topbarUpdateBtn = document.getElementById("btn-topbar-update");
+  if (topbarUpdateBtn) {
+    topbarUpdateBtn.addEventListener("click", applyUpdateAndRestart);
+  }
 
   async function refreshLogs() {
     try {
@@ -1934,6 +2165,7 @@
     if (wizardTimer) {
       clearInterval(wizardTimer);
       wizardTimer = null;
+      api("/api/vpn/scan/stop", { method: "POST" }).catch(() => {});
     }
     wizardModal?.classList.add("hidden");
   });
@@ -2350,10 +2582,23 @@
     pollIPHealth();
   });
 
+  let healthTimerId = null;
+  let ipTimerId = null;
   function startHealthMonitoring() {
     updateNotifButton();
-    setInterval(pollHealthStatus, 5000);
-    setInterval(pollIPHealth, 30000);
+    stopHealthMonitoring();
+    healthTimerId = setInterval(pollHealthStatus, 5000);
+    ipTimerId = setInterval(pollIPHealth, 30000);
+  }
+  function stopHealthMonitoring() {
+    if (healthTimerId) {
+      clearInterval(healthTimerId);
+      healthTimerId = null;
+    }
+    if (ipTimerId) {
+      clearInterval(ipTimerId);
+      ipTimerId = null;
+    }
   }
 
   function applyStarPromptLinks(st) {
@@ -2391,14 +2636,16 @@
       window.__lastIPReport = cachedIP;
       renderIPReport(cachedIP);
     }
+    const cachedUpdate = readSessionJSON("agy_cache_update");
+    if (cachedUpdate && (!cachedStatus?.version || cachedUpdate.current === cachedStatus.version)) {
+      renderUpdateResult(cachedUpdate, false);
+    }
   }
 
   function shouldCheckUpdatesNow() {
     try {
       const last = Number(sessionStorage.getItem("agy_update_checked_at") || "0") || 0;
-      if (Date.now() - last < 30 * 60 * 1000) return false;
-      sessionStorage.setItem("agy_update_checked_at", String(Date.now()));
-      return true;
+      return Date.now() - last >= 30 * 60 * 1000;
     } catch {
       return true;
     }
@@ -2424,6 +2671,16 @@
         if (overlay) overlay.classList.add("hidden");
         await refreshAll();
         initialStatus = window.__lastStatus || initialStatus;
+        let prevBootID = "";
+        try { prevBootID = sessionStorage.getItem("agy_server_boot_id") || ""; } catch {}
+        if (initialStatus?.server_boot_id && initialStatus.server_boot_id !== prevBootID) {
+          try { sessionStorage.setItem("agy_server_boot_id", initialStatus.server_boot_id); } catch {}
+          if (!initialStatus.proxy_healthy) {
+            await api("/api/proxy/enable", { method: "POST", body: JSON.stringify({ launch: false }) }).catch(() => {});
+            await refreshAll();
+            initialStatus = window.__lastStatus || initialStatus;
+          }
+        }
         applyStarPromptLinks(initialStatus);
       } else {
         if (stepEl) stepEl.textContent = t("boot.checkingServices");
@@ -2433,6 +2690,9 @@
           api("/api/accounts"),
         ]);
         initialStatus = st;
+        if (st?.server_boot_id) {
+          try { sessionStorage.setItem("agy_server_boot_id", st.server_boot_id); } catch {}
+        }
         applyStarPromptLinks(st);
         if (!st.proxy_healthy) {
           if (stepEl) stepEl.textContent = t("boot.startingProxy");
@@ -2468,6 +2728,11 @@
       startHealthMonitoring();
       pollIPHealth();
       refreshLogs();
+      api("/api/vpn/scan/status").then((s) => {
+        if (s?.state === "running") {
+          updateScanProgress("running", s.completed || 0, s.total || 0, s.ok_count || 0);
+        }
+      }).catch(() => {});
       if (shouldCheckUpdatesNow()) {
         checkForUpdatesOnStartup();
       }
@@ -2482,6 +2747,17 @@
     if (window.__lastIPReport) renderIPReport(window.__lastIPReport);
     if (latestUpdate) renderUpdateResult(latestUpdate, false);
     updateNotifButton();
+  });
+
+  document.addEventListener("keydown", (ev) => {
+    if (ev.key !== "Escape") return;
+    if (!wizardModal?.classList.contains("hidden")) {
+      document.getElementById("btn-wizard-close")?.click();
+    } else if (!document.getElementById("star-support-modal")?.classList.contains("hidden")) {
+      document.getElementById("star-support-modal")?.classList.add("hidden");
+    } else if (!document.getElementById("notif-prompt-modal")?.classList.contains("hidden")) {
+      document.getElementById("notif-prompt-modal")?.classList.add("hidden");
+    }
   });
 
   runStartupChecks();

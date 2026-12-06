@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
+	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
 )
 
 // Options configures the local Web UI and JSON API server.
@@ -26,6 +28,7 @@ type Options struct {
 	ExePath       string
 	AccountsMgr   *accounts.Manager
 	ShutdownCh    chan<- struct{}
+	RestartCh     chan<- struct{}
 }
 
 // Server serves the embedded Web UI and authenticated /api/* endpoints.
@@ -33,17 +36,26 @@ type Server struct {
 	opts       Options
 	accounts   *accounts.Manager
 	token      string
+	bootID     string
 	remoteMode bool
 	httpSrv    *http.Server
 	ln         net.Listener
 
-	scanJob     scanJobState
-	xrayMu      sync.Mutex
-	xrayInstall xrayInstallState
-	bgCtx       context.Context
-	bgCancel  context.CancelFunc
-	bgWG      sync.WaitGroup
-	closeOnce sync.Once
+	scanJob      scanJobState
+	xrayMu       sync.Mutex
+	xrayInstall  xrayInstallState
+	updateMu     sync.Mutex
+	latestUpdate *updater.UpdateInfo
+	acctCacheMu  sync.Mutex
+	acctCachedAt time.Time
+	acctActive   accounts.ActiveStatus
+	acctCount    int
+	bgCtx        context.Context
+	bgCancel     context.CancelFunc
+	bgWG         sync.WaitGroup
+	closeOnce    sync.Once
+	authMu       sync.Mutex
+	authFailures map[string][]time.Time
 }
 
 // NewServer constructs an API Server, rejecting non-loopback binds without a password.
@@ -78,15 +90,21 @@ func NewServer(opts Options) (*Server, error) {
 		}
 	}
 
-	tok, err := generateSessionToken()
-	if err != nil {
-		return nil, err
+	var tok string
+	if envTok := strings.TrimSpace(os.Getenv("AGY_RESTART_TOKEN")); envTok != "" {
+		tok = envTok
+	} else {
+		tok, err = generateSessionToken()
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	return &Server{
 		opts:       opts,
 		accounts:   acctMgr,
 		token:      tok,
+		bootID:     fmt.Sprintf("%d", time.Now().UnixNano()),
 		remoteMode: remote,
 		scanJob:    scanJobState{State: "idle"},
 	}, nil
@@ -101,6 +119,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	_ = os.Unsetenv("AGY_RESTART_TOKEN")
 	s.ln = ln
 	s.bgCtx, s.bgCancel = context.WithCancel(ctx)
 
@@ -162,6 +181,9 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	}()
 
 	addr := ln.Addr().String()
+	if host, port, err := net.SplitHostPort(addr); err == nil && (host == "0.0.0.0" || host == "::" || host == "") {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
 	if s.remoteMode {
 		return fmt.Sprintf("http://%s/", addr), nil
 	}

@@ -11,7 +11,9 @@ import (
 // ExportXrayJSON exports a single link as a formatted Xray JSON config.
 func ExportXrayJSON(link, baseText string, profile *AntiDpiProfile, flavor string) (string, error) {
 	_, _, direct, outs, stopFrag, err := BuildTunnelOutbounds(context.Background(), link, baseText, profile)
-	defer stopFrag()
+	if stopFrag != nil {
+		defer stopFrag()
+	}
 	if err != nil {
 		return "", err
 	}

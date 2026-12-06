@@ -22,6 +22,7 @@ import (
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/ca"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
 
 type mockNotifier struct {
@@ -344,5 +345,81 @@ func TestBrotliAcceptEncodingForced(t *testing.T) {
 	}
 	if strings.Contains(string(body), "ineligibleTiers") {
 		t.Fatalf("expected ineligibleTiers stripped, got %s", body)
+	}
+}
+
+func TestLocalhostBypassesUpstreamAndHealthNeverStarves(t *testing.T) {
+	localTarget := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.WriteString(w, "local-ok")
+	}))
+	defer localTarget.Close()
+
+	// Dead upstream proxy that would fail if localhost traffic were routed through it.
+	srv, _ := startTestProxy(t, Options{
+		MaxConns: 2,
+		Upstream: &netutil.ProxyConfig{Scheme: "socks5", Host: "127.0.0.1", Port: 1},
+	})
+	proxyURL, _ := url.Parse(fmt.Sprintf("http://127.0.0.1:%d", srv.Port()))
+	client := &http.Client{
+		Timeout:   2 * time.Second,
+		Transport: &http.Transport{Proxy: http.ProxyURL(proxyURL)},
+	}
+	resp, err := client.Get(localTarget.URL)
+	if err != nil {
+		t.Fatalf("localhost through proxy with dead upstream failed: %v", err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "local-ok" {
+		t.Fatalf("got %q, want local-ok", string(b))
+	}
+
+	// Saturate MaxConns=2 and verify /_agy_proxy_health still responds 200 OK immediately.
+	srv.sem <- struct{}{}
+	srv.sem <- struct{}{}
+	defer func() {
+		<-srv.sem
+		<-srv.sem
+	}()
+	hClient := &http.Client{Timeout: time.Second, Transport: &http.Transport{Proxy: nil}}
+	hResp, err := hClient.Get(fmt.Sprintf("http://127.0.0.1:%d/_agy_proxy_health", srv.Port()))
+	if err != nil {
+		t.Fatalf("health check while saturated failed: %v", err)
+	}
+	hResp.Body.Close()
+	if hResp.StatusCode != http.StatusOK {
+		t.Fatalf("health check status = %d, want 200", hResp.StatusCode)
+	}
+}
+
+func TestRewriteResponse_PreservesInt64AndEmptyGzipError(t *testing.T) {
+	plain := []byte(`{"bigId":9007199254740993,"ineligibleTiers":["x"],"name":"ok"}`)
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body:       io.NopCloser(bytes.NewReader(plain)),
+	}
+	out, _, err := RewriteResponse(resp, http.MethodPost, false, false)
+	if err != nil {
+		t.Fatalf("RewriteResponse: %v", err)
+	}
+	if !bytes.Contains(out, []byte("9007199254740993")) {
+		t.Fatalf("expected 64-bit integer preserved, got %s", out)
+	}
+	if bytes.Contains(out, []byte("ineligibleTiers")) {
+		t.Fatalf("expected ineligibleTiers stripped, got %s", out)
+	}
+
+	errResp := &http.Response{
+		StatusCode: http.StatusForbidden,
+		Header:     http.Header{"Content-Encoding": []string{"gzip"}},
+		Body:       io.NopCloser(bytes.NewReader(nil)),
+	}
+	outErr, _, err := RewriteResponse(errResp, http.MethodPost, true, true)
+	if err != nil {
+		t.Fatalf("expected empty 403 gzip response not to error, got %v", err)
+	}
+	if len(outErr) != 0 {
+		t.Fatalf("expected empty body, got %d bytes", len(outErr))
 	}
 }

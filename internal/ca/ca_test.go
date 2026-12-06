@@ -4,6 +4,7 @@ import (
 	"crypto/x509"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
@@ -119,6 +120,44 @@ func TestLeafCertVerificationAndCache(t *testing.T) {
 	for _, bad := range []string{"", "bad\nhost", "bad\rhost", "a,b", "a/b", "a\x00b"} {
 		if _, err := mgr.LeafTLSConfig(bad); err == nil {
 			t.Errorf("expected error for unsafe host %q", bad)
+		}
+	}
+}
+
+func TestLeafTLSConfig_SingleflightConcurrent(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	mgr, err := NewManager(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 16
+	serials := make([]string, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			cfg, err := mgr.LeafTLSConfig("daily-cloudcode-pa.googleapis.com")
+			if err != nil {
+				t.Errorf("LeafTLSConfig: %v", err)
+				return
+			}
+			parsed, err := x509.ParseCertificate(cfg.Certificates[0].Certificate[0])
+			if err != nil {
+				t.Errorf("ParseCertificate: %v", err)
+				return
+			}
+			serials[idx] = parsed.SerialNumber.String()
+		}(i)
+	}
+	wg.Wait()
+	for i := 1; i < workers; i++ {
+		if serials[i] == "" || serials[i] != serials[0] {
+			t.Fatalf("expected singleflight identical serials, got serials[0]=%q serials[%d]=%q", serials[0], i, serials[i])
 		}
 	}
 }

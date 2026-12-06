@@ -27,46 +27,13 @@ func newWebCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := launcher.AcquireSingleInstance(cmd.Context(), paths, opts.port); err != nil {
-				return err
-			}
-			defer launcher.ReleaseSingleInstance()
 			exe, _ := os.Executable()
-			shutdownCh := make(chan struct{}, 1)
-			srv, err := api.NewServer(api.Options{
-				Paths:         paths,
-				PreferredPort: opts.port,
-				ListenAddr:    listenAddr,
-				Password:      password,
-				ExePath:       exe,
-				ShutdownCh:    shutdownCh,
-			})
+			restart, err := runWebSession(cmd.Context(), opts, paths, exe, listenAddr, password, noBrowser)
 			if err != nil {
 				return err
 			}
-			uiURL, err := srv.Start(cmd.Context())
-			if err != nil {
-				return err
-			}
-			defer func() {
-				_ = sysproxy.DisableIfActive(paths)
-				shCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				_ = srv.Close(shCtx)
-			}()
-
-			fmt.Printf("AgyConnect Web UI: %s\n", uiURL)
-			host, port, _ := net.SplitHostPort(listenAddr)
-			if config.IsHeadless() && netutil.IsLoopbackHost(host) {
-				fmt.Printf("SSH Tunnel Hint: ssh -N -L %s:127.0.0.1:%s user@your-vps\n", port, port)
-			}
-			if !noBrowser && !config.IsHeadless() {
-				_ = api.OpenBrowser(uiURL)
-			}
-
-			select {
-			case <-cmd.Context().Done():
-			case <-shutdownCh:
+			if restart {
+				return reexecSelf(exe)
 			}
 			return nil
 		},
@@ -76,4 +43,79 @@ func newWebCmd(opts *rootOpts) *cobra.Command {
 	cmd.Flags().StringVar(&password, "password", "", "Password required when binding non-loopback addresses")
 	cmd.Flags().BoolVar(&noBrowser, "no-browser", false, "Do not open browser automatically")
 	return cmd
+}
+
+func runWebSession(
+	ctx context.Context,
+	opts *rootOpts,
+	paths *config.Paths,
+	exe string,
+	listenAddr string,
+	password string,
+	noBrowser bool,
+) (bool, error) {
+	if err := launcher.AcquireSingleInstance(ctx, paths, opts.port); err != nil {
+		return false, err
+	}
+	defer launcher.ReleaseSingleInstance()
+
+	shutdownCh := make(chan struct{}, 1)
+	restartCh := make(chan struct{}, 1)
+	srv, err := api.NewServer(api.Options{
+		Paths:         paths,
+		PreferredPort: opts.port,
+		ListenAddr:    listenAddr,
+		Password:      password,
+		ExePath:       exe,
+		ShutdownCh:    shutdownCh,
+		RestartCh:     restartCh,
+	})
+	if err != nil {
+		return false, err
+	}
+	var uiURL string
+	for attempt := 0; attempt < 5; attempt++ {
+		uiURL, err = srv.Start(ctx)
+		if err == nil {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		_ = sysproxy.DisableIfActive(paths)
+		shCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = srv.Close(shCtx)
+	}()
+
+	fmt.Printf("AgyConnect Web UI: %s\n", uiURL)
+	host, port, _ := net.SplitHostPort(listenAddr)
+	if uPort := extractPort(uiURL); uPort != "" {
+		port = uPort
+	}
+	if config.IsHeadless() && netutil.IsLoopbackHost(host) {
+		fmt.Printf("SSH Tunnel Hint: ssh -N -L %s:127.0.0.1:%s user@your-vps\n", port, port)
+	}
+	if !noBrowser && !config.IsHeadless() {
+		_ = api.OpenBrowser(uiURL)
+	}
+
+	select {
+	case <-ctx.Done():
+		if !launcher.ServiceStatus(paths).Enabled {
+			_ = launcher.StopProxyDaemon(paths, opts.port)
+		}
+		return false, nil
+	case <-shutdownCh:
+		if !launcher.ServiceStatus(paths).Enabled {
+			_ = launcher.StopProxyDaemon(paths, opts.port)
+		}
+		return false, nil
+	case <-restartCh:
+		_ = launcher.StopProxyDaemon(paths, opts.port)
+		return true, nil
+	}
 }

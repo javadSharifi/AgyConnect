@@ -48,6 +48,7 @@ func resolveProbeConfig(cfgs []*ProbeConfig) *ProbeConfig {
 func ProbeReach(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) (int, int64, string) {
 	pc := resolveProbeConfig(cfgs)
 	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	defer client.CloseIdleConnections()
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pc.ReachURL, nil)
 	if err != nil {
@@ -74,6 +75,7 @@ func ProbeReach(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Du
 func ProbeAntigravity(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) (string, map[string]int, string) {
 	pc := resolveProbeConfig(cfgs)
 	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	defer client.CloseIdleConnections()
 	results := make(map[string]int, len(pc.AntigravityProbes))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -146,28 +148,40 @@ func ProbeAntigravity(ctx context.Context, proxy *netutil.ProxyConfig, timeout t
 	if firstErr != "" {
 		return "error", results, firstErr
 	}
+	if len(results) > 0 {
+		return "reachable", results, "antigravity probe status mismatch"
+	}
 	return "error", results, "antigravity probe status mismatch"
 }
 
 // ProbeGeo queries IP geolocation and classifies datacenter / IPv6 / restricted countries.
 func ProbeGeo(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) (*GeoInfo, error) {
 	pc := resolveProbeConfig(cfgs)
-	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	perURLTimeout := 4 * time.Second
+	if timeout > 0 && timeout < perURLTimeout {
+		perURLTimeout = timeout
+	}
+	client := netutil.NewHTTPClient(proxy, perURLTimeout, nil)
+	defer client.CloseIdleConnections()
 
 	var lastErr error
 	for _, rawURL := range pc.GeoURLs {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		reqCtx, cancel := context.WithTimeout(ctx, perURLTimeout)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
 		if err != nil {
+			cancel()
 			lastErr = err
 			continue
 		}
 		resp, err := client.Do(req)
 		if err != nil {
+			cancel()
 			lastErr = err
 			continue
 		}
 		body, rErr := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 		_ = resp.Body.Close()
+		cancel()
 		if rErr != nil || resp.StatusCode != http.StatusOK {
 			lastErr = fmt.Errorf("geo status %d", resp.StatusCode)
 			continue
@@ -193,6 +207,9 @@ func parseGeoBody(body []byte) *GeoInfo {
 		cc, _ := m["country_code"].(string)
 		if cc == "" {
 			cc, _ = m["countryCode"].(string)
+		}
+		if cc == "" && len(strings.TrimSpace(country)) == 2 {
+			cc = strings.TrimSpace(country)
 		}
 		org, _ := m["org"].(string)
 		if org == "" {
@@ -256,6 +273,7 @@ func finalizeGeo(ip, country, cc, org string) *GeoInfo {
 func MeasureDownloadSpeed(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) SpeedResult {
 	pc := resolveProbeConfig(cfgs)
 	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	defer client.CloseIdleConnections()
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pc.SpeedURL, nil)
 	if err != nil {
@@ -267,22 +285,35 @@ func MeasureDownloadSpeed(ctx context.Context, proxy *netutil.ProxyConfig, timeo
 	}
 	defer resp.Body.Close()
 	ttfb := time.Since(start).Milliseconds()
-
-	n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 2*1024*1024))
-	elapsed := time.Since(start)
-	if err != nil && n == 0 {
-		return SpeedResult{TTFBMs: ttfb, ElapsedMs: elapsed.Milliseconds(), Err: err.Error()}
+	if resp.StatusCode != http.StatusOK {
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return SpeedResult{
+			TTFBMs:    ttfb,
+			ElapsedMs: time.Since(start).Milliseconds(),
+			Err:       fmt.Sprintf("speed test HTTP %d", resp.StatusCode),
+		}
 	}
-	secs := elapsed.Seconds()
+
+	afterHeader := time.Now()
+	n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, 2*1024*1024))
+	dlElapsed := time.Since(afterHeader)
+	totalElapsed := time.Since(start)
+	if err != nil {
+		return SpeedResult{OK: false, TTFBMs: ttfb, ElapsedMs: totalElapsed.Milliseconds(), Bytes: n, Err: err.Error()}
+	}
+	secs := dlElapsed.Seconds()
+	if secs <= 0 {
+		secs = totalElapsed.Seconds()
+	}
 	var kbps float64
 	if secs > 0 {
 		kbps = (float64(n) * 8.0 / 1000.0) / secs
 	}
 	return SpeedResult{
-		OK:        resp.StatusCode == http.StatusOK && n > 0,
+		OK:        n > 0,
 		SpeedKbps: kbps,
 		TTFBMs:    ttfb,
-		ElapsedMs: elapsed.Milliseconds(),
+		ElapsedMs: totalElapsed.Milliseconds(),
 		Bytes:     n,
 	}
 }
@@ -301,6 +332,9 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 	if reachCode == http.StatusForbidden {
 		res.Status = "blocked"
 		res.Err = rErr
+		if geo, err := ProbeGeo(ctx, proxy, timeout, opts.Probes); err == nil {
+			res.Geo = geo
+		}
 		return res
 	}
 	if rErr != "" {
@@ -308,11 +342,32 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 		return res
 	}
 
-	verdict, probeRes, agErr := ProbeAntigravity(ctx, proxy, timeout, opts.Probes)
+	var (
+		verdict  string
+		probeRes map[string]int
+		agErr    string
+		geo      *GeoInfo
+		geoErr   error
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		verdict, probeRes, agErr = ProbeAntigravity(ctx, proxy, timeout, opts.Probes)
+	}()
+	go func() {
+		defer wg.Done()
+		geo, geoErr = ProbeGeo(ctx, proxy, timeout, opts.Probes)
+	}()
+	wg.Wait()
+
 	res.ProbeResults = probeRes
 	switch verdict {
 	case "ok":
 		res.Status = "ok"
+	case "reachable":
+		res.Status = "reachable"
+		res.Err = agErr
 	case "blocked":
 		res.Status = "blocked"
 		res.Err = agErr
@@ -321,7 +376,7 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 		res.Err = agErr
 	}
 
-	if geo, err := ProbeGeo(ctx, proxy, timeout, opts.Probes); err == nil {
+	if geoErr == nil && geo != nil {
 		res.Geo = geo
 		if geo.IsRestricted && res.Status == "ok" {
 			res.Status = "blocked"

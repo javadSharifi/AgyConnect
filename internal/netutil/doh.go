@@ -46,12 +46,15 @@ type DoHResolver struct {
 // NewDoHResolver creates a DoHResolver using the provided endpoints or defaults.
 func NewDoHResolver(endpoints ...string) *DoHResolver {
 	tr := &http.Transport{
-		Proxy:           nil, // Never loop through system proxy for DoH.
-		TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		Proxy:               nil, // Never loop through system proxy for DoH.
+		TLSHandshakeTimeout: 10 * time.Second,
+		IdleConnTimeout:     30 * time.Second,
+		ForceAttemptHTTP2:   true,
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
 	}
 	client := &http.Client{
 		Transport: tr,
-		Timeout:   5 * time.Second,
+		Timeout:   3 * time.Second,
 	}
 	return NewDoHResolverWithClient(client, endpoints...)
 }
@@ -91,8 +94,22 @@ func (r *DoHResolver) Resolve(ctx context.Context, host string) ([]net.IP, error
 	)
 
 	for _, ep := range r.endpoints {
-		ips4, ttl4, err4 := r.queryRecord(ctx, ep, clean, "A")
-		ips6, ttl6, err6 := r.queryRecord(ctx, ep, clean, "AAAA")
+		var (
+			ips4, ips6 []net.IP
+			ttl4, ttl6 time.Duration
+			err4, err6 error
+			wg         sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			ips4, ttl4, err4 = r.queryRecord(ctx, ep, clean, "A")
+		}()
+		go func() {
+			defer wg.Done()
+			ips6, ttl6, err6 = r.queryRecord(ctx, ep, clean, "AAAA")
+		}()
+		wg.Wait()
 
 		if err4 != nil && err6 != nil {
 			lastErr = errors.Join(err4, err6)

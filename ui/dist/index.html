@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AgyConnect — Neon VPN Dashboard</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23080C14'/%3E%3Cpath d='M36 8L14 36h16l-2 20 22-28H34l2-20z' fill='%232DF59D'/%3E%3C/svg%3E" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@500;600;700&family=Commissioner:wght@400;500;600&family=Spline+Sans+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <script>try{if(sessionStorage.getItem("agy_session_booted")==="1")document.documentElement.classList.add("agy-booted");}catch(e){}</script>
   <link rel="stylesheet" href="/style.css" />
 </head>
@@ -50,6 +47,15 @@
         </div>
 
         <div class="topbar-actions">
+          <button id="btn-topbar-update" type="button" class="topbar-update-btn hidden" title="Update ready — click to restart and apply" data-i18n-title="topbar.updateTitle" data-i18n-aria="topbar.updateTitle">
+            <svg class="topbar-update-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="10" />
+              <polyline points="16 12 12 8 8 12" />
+              <line x1="12" y1="16" x2="12" y2="8" />
+            </svg>
+            <span id="btn-topbar-update-text" data-i18n="topbar.updateReady">Update</span>
+          </button>
+
           <div id="header-status-pill" class="header-status-pill" role="status">
             <span class="header-status-dot"></span>
             <span id="header-status-text" data-i18n="dash.proxy.running">Running</span>
@@ -87,6 +93,13 @@
             <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M21 12a9 9 0 1 1-2.64-6.36" />
               <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+
+          <button id="btn-notif-toggle" type="button" class="icon-circle-btn" aria-label="Notifications" title="Notifications">
+            <svg class="cmd-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+              <path d="M13.73 21a2 2 0 0 1-3.46 0" />
             </svg>
           </button>
 
@@ -133,7 +146,7 @@
           </div>
 
           <nav class="tabs sidebar-nav" role="tablist" aria-label="Primary">
-            <button type="button" class="tab sidebar-nav-item active" data-tab="dashboard">
+            <button type="button" role="tab" aria-selected="true" class="tab sidebar-nav-item active" data-tab="dashboard">
               <span class="sidebar-nav-icon">
                 <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z" />
@@ -142,7 +155,7 @@
               <span data-i18n="nav.dashboard">Dashboard</span>
             </button>
 
-            <button type="button" class="tab sidebar-nav-item" data-tab="vpn">
+            <button type="button" role="tab" aria-selected="false" class="tab sidebar-nav-item" data-tab="vpn">
               <span class="sidebar-nav-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <circle cx="12" cy="12" r="10" />
@@ -153,7 +166,7 @@
               <span data-i18n="nav.vpn">VPN &amp; Scanner</span>
             </button>
 
-            <button type="button" class="tab sidebar-nav-item" data-tab="accounts">
+            <button type="button" role="tab" aria-selected="false" class="tab sidebar-nav-item" data-tab="accounts">
               <span class="sidebar-nav-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
@@ -163,7 +176,7 @@
               <span data-i18n="nav.accounts">Accounts</span>
             </button>
 
-            <button type="button" class="tab sidebar-nav-item" data-tab="diagnostics">
+            <button type="button" role="tab" aria-selected="false" class="tab sidebar-nav-item" data-tab="diagnostics">
               <span class="sidebar-nav-icon">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
@@ -203,7 +216,7 @@
         </div>
 
         <!-- Tab 1: Dashboard -->
-        <section id="tab-dashboard" class="tab-panel active">
+        <section id="tab-dashboard" role="tabpanel" class="tab-panel active">
           <div class="dash-workspace">
             <!-- Persistent Status / Error Alert Banner -->
             <div id="dash-alert-banner" class="dash-alert-banner hidden" role="alert">
@@ -317,23 +330,6 @@
                       </button>
                     </div>
                     <p class="dash-sysproxy-hint" data-i18n="dash.proxy.sysProxyHint">Only needed if you want your browser or Windows apps (like Gemini web) to use AgyConnect's VPN. Antigravity doesn't need this when launched above.</p>
-                  </div>
-
-                  <div class="dash-sysproxy-box">
-                    <div class="dash-sysproxy-row">
-                      <span class="dash-sysproxy-label">
-                        <span data-i18n="dash.proxy.serviceLabel">Auto-Start Service</span>
-                        <span class="dash-sysproxy-opt" data-i18n="dash.proxy.sysProxyOpt">(Optional)</span>
-                      </span>
-                      <button id="btn-service-toggle" type="button" class="dash-btn-sm dash-btn-secondary dash-sysproxy-pill" title="Run AgyConnect automatically in the background on system startup" data-i18n-title="dash.proxy.serviceTitle">
-                        <svg class="dash-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                          <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
-                          <line x1="12" y1="2" x2="12" y2="12" />
-                        </svg>
-                        <span id="btn-service-text" data-i18n="dash.proxy.serviceOff">Auto-Start: Off</span>
-                      </button>
-                    </div>
-                    <p class="dash-sysproxy-hint" data-i18n="dash.proxy.serviceHint">Disabled by default. Enable to start AgyConnect automatically in the background when your OS boots or logs in.</p>
                   </div>
                 </footer>
               </article>
@@ -452,7 +448,10 @@
                       </svg>
                       <h2 class="dash-heading" data-i18n="dash.accounts.title">Accounts</h2>
                     </div>
-                    <button id="btn-dash-add-account" type="button" class="dash-btn-sm dash-btn-outlined-accent" data-i18n="dash.accounts.add">+ Add Account</button>
+                    <div class="btn-row" style="gap:6px;margin:0">
+                      <button id="btn-dash-save-account" type="button" class="dash-btn-sm dash-btn-outlined-accent hidden" data-i18n="acct.save">Save Current</button>
+                      <button id="btn-dash-add-account" type="button" class="dash-btn-sm dash-btn-outlined-accent" data-i18n="dash.accounts.add">+ Add Account</button>
+                    </div>
                   </header>
 
                   <div id="dash-accounts-list" class="dash-accounts-list">
@@ -488,7 +487,7 @@
         </section>
 
     <!-- Tab 2: VPN & Scanner -->
-    <section id="tab-vpn" class="tab-panel">
+    <section id="tab-vpn" role="tabpanel" class="tab-panel">
       <div id="vpn-xray-gate" class="vpn-card vpn-xray-gate hidden">
         <div class="vpn-xray-gate-head">
           <div class="vpn-xray-gate-icon" aria-hidden="true">
@@ -572,7 +571,7 @@
                 <circle cx="12" cy="12" r="2" />
               </svg>
               <h1 class="vpn-heading-lg" data-i18n="vpn.scanner.title">Scanner &amp; Pool Setup</h1>
-              <span id="scan-progress" class="vpn-status-pill" data-i18n="vpn.scanner.idle">Idle</span>
+              <span id="scan-progress" class="vpn-status-pill">Idle</span>
             </div>
 
             <div class="vpn-scanner-actions">
@@ -634,6 +633,8 @@
                 <button type="button" data-proto-filter="shadowsocks" class="vpn-filter-btn">Shadowsocks</button>
                 <button type="button" data-proto-filter="vmess" class="vpn-filter-btn">VMess</button>
                 <button type="button" data-proto-filter="vless" class="vpn-filter-btn">VLESS</button>
+                <button type="button" data-proto-filter="trojan" class="vpn-filter-btn">Trojan</button>
+                <button type="button" data-proto-filter="socks5" class="vpn-filter-btn">SOCKS5</button>
               </div>
             </div>
 
@@ -688,7 +689,7 @@
     </section>
 
     <!-- Tab 3: Accounts -->
-    <section id="tab-accounts" class="tab-panel">
+    <section id="tab-accounts" role="tabpanel" class="tab-panel">
       <div class="acct-workspace">
         <div class="acct-main-stack">
           <div id="account-conflict-banner" class="banner hidden"></div>
@@ -763,7 +764,7 @@
     </section>
 
     <!-- Tab 4: Diagnostics & Updates -->
-    <section id="tab-diagnostics" class="tab-panel">
+    <section id="tab-diagnostics" role="tabpanel" class="tab-panel">
       <div class="diag-workspace">
         <div class="diag-main-stack">
           <!-- Row 1: Endpoint Probe & Core Updates -->
@@ -890,7 +891,7 @@
                 <button id="btn-clear-logs" type="button" class="diag-btn diag-btn-danger-sm" title="Clear logs" aria-label="Clear logs" data-i18n-title="diag.clearLogs" data-i18n-aria="diag.clearLogs" data-i18n="diag.clearLogs">Clear</button>
               </div>
             </header>
-            <pre id="logs-output" class="diag-codebox" data-i18n="diag.noLogs">No log entries yet.</pre>
+            <pre id="logs-output" class="diag-codebox">No log entries yet.</pre>
           </section>
         </div>
 
@@ -904,9 +905,12 @@
       </div>
     </section>
 
-    <div id="add-account-modal" class="modal hidden">
+    <div id="add-account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="add-account-modal-title">
       <div class="modal-card acct-modal-card">
-        <h3 data-i18n="acct.modal.title">Add New Account</h3>
+        <div class="star-modal-header">
+          <h3 id="add-account-modal-title" data-i18n="acct.modal.title">Add New Account</h3>
+          <button id="btn-add-close" type="button" class="cmd-btn cmd-btn-secondary cmd-icon-btn" aria-label="Close" data-i18n-aria="btn.close">&times;</button>
+        </div>
         <p class="muted" data-i18n="acct.modal.desc">Antigravity has been cleared and relaunched. Sign in inside Antigravity, then click Finish, or Cancel to restore your previous session.</p>
         <input id="add-account-name" class="acct-input acct-modal-input" placeholder="New profile name (optional)" data-i18n-placeholder="acct.modal.placeholder" />
         <div class="btn-row">

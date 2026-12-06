@@ -91,6 +91,8 @@ func restoreOSProxy(st State) error {
 		}
 		if st.PrevOverride != "" {
 			_ = k.SetStringValue("ProxyOverride", st.PrevOverride)
+		} else {
+			_ = k.DeleteValue("ProxyOverride")
 		}
 		if err := k.SetDWordValue("ProxyEnable", 1); err != nil {
 			return err
@@ -104,6 +106,8 @@ func restoreOSProxy(st State) error {
 		}
 		if st.PrevOverride != "" {
 			_ = k.SetStringValue("ProxyOverride", st.PrevOverride)
+		} else {
+			_ = k.DeleteValue("ProxyOverride")
 		}
 	}
 	notifyWinINet()

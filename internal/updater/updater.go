@@ -126,7 +126,7 @@ func CheckForUpdates(ctx context.Context, opts CheckOptions) UpdateInfo {
 	if opts.Paths != nil {
 		cachePath = filepath.Join(opts.Paths.BaseDir, "update_check.json")
 		if !opts.Force {
-			if cached, ok := readCachedUpdate(cachePath); ok {
+			if cached, ok := readCachedUpdate(cachePath, cur, repo); ok {
 				return cached
 			}
 		}
@@ -138,6 +138,7 @@ func CheckForUpdates(ctx context.Context, opts CheckOptions) UpdateInfo {
 	}
 
 	client := netutil.NewHTTPClient(opts.Proxy, 15*time.Second, nil)
+	defer client.CloseIdleConnections()
 	tag, relURL, assets, err := fetchLatestRelease(ctx, client, apiBase, repo)
 	if err != nil {
 		info.Status = "error"
@@ -152,15 +153,30 @@ func CheckForUpdates(ctx context.Context, opts CheckOptions) UpdateInfo {
 	info.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 
 	wantPrefix := fmt.Sprintf("agyconnect-%s-%s", runtime.GOOS, runtime.GOARCH)
+	var checksumsTxtURL, exactSha256URL string
 	for _, a := range assets {
 		lower := strings.ToLower(a.Name)
-		if lower == "checksums.txt" || strings.HasSuffix(lower, ".sha256") {
-			info.ChecksumURL = a.BrowserDownloadURL
+		if lower == "checksums.txt" {
+			checksumsTxtURL = a.BrowserDownloadURL
 		}
-		if strings.HasPrefix(lower, wantPrefix) && (strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, ".zip") || strings.HasSuffix(lower, ".tar.gz") || !strings.Contains(strings.TrimPrefix(lower, wantPrefix), ".")) {
+		if matchesPlatformAsset(lower, wantPrefix) {
 			info.AssetURL = a.BrowserDownloadURL
 			info.AssetName = a.Name
 		}
+	}
+	if info.AssetName != "" {
+		wantSha := strings.ToLower(info.AssetName) + ".sha256"
+		for _, a := range assets {
+			if strings.ToLower(a.Name) == wantSha {
+				exactSha256URL = a.BrowserDownloadURL
+				break
+			}
+		}
+	}
+	if checksumsTxtURL != "" {
+		info.ChecksumURL = checksumsTxtURL
+	} else if exactSha256URL != "" {
+		info.ChecksumURL = exactSha256URL
 	}
 
 	if cachePath != "" {
@@ -229,13 +245,24 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, apiBase, repo 
 	return rel.TagName, rel.HTMLURL, rel.Assets, nil
 }
 
-func readCachedUpdate(path string) (UpdateInfo, bool) {
+func matchesPlatformAsset(lower, wantPrefix string) bool {
+	switch lower {
+	case wantPrefix, wantPrefix + ".exe", wantPrefix + ".zip", wantPrefix + ".tar.gz", wantPrefix + ".tgz":
+		return true
+	}
+	return strings.HasPrefix(lower, wantPrefix+"-") && (strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, ".zip") || strings.HasSuffix(lower, ".tar.gz"))
+}
+
+func readCachedUpdate(path, cur, repo string) (UpdateInfo, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return UpdateInfo{}, false
 	}
 	var info UpdateInfo
 	if json.Unmarshal(raw, &info) != nil || info.CheckedAt == "" {
+		return UpdateInfo{}, false
+	}
+	if info.Current != cur || info.Repo != repo {
 		return UpdateInfo{}, false
 	}
 	ts, err := time.Parse(time.RFC3339, info.CheckedAt)

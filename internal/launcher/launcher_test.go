@@ -123,7 +123,7 @@ func TestSingleInstanceTakeoverKillsPreviousAndCleansState(t *testing.T) {
 
 	err := acquireSingleInstanceWith(context.Background(), paths, 19200, pidFile, lockFile, func() []int {
 		return []int{oldPID}
-	})
+	}, false)
 	if err != nil {
 		t.Fatalf("acquireSingleInstanceWith: %v", err)
 	}
@@ -159,6 +159,69 @@ func TestSingleInstanceTakeoverKillsPreviousAndCleansState(t *testing.T) {
 	}
 }
 
+func TestSingleInstancePreservesEnabledService(t *testing.T) {
+	tmp := t.TempDir()
+	paths, _ := config.ResolvePaths(filepath.Join(tmp, "state"))
+	_ = config.EnsureDir(paths.BaseDir, 0o700)
+	_ = os.WriteFile(paths.PortFile(), []byte("19200"), 0o644)
+	_ = os.WriteFile(paths.TokenFile(), []byte("tok"), 0o600)
+
+	startSleep := func() (*exec.Cmd, chan error) {
+		var cmd *exec.Cmd
+		if runtime.GOOS == "windows" {
+			cmd = exec.Command("cmd", "/c", "ping -n 30 127.0.0.1 > nul")
+		} else {
+			cmd = exec.Command("sleep", "30")
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start dummy process: %v", err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		t.Cleanup(func() {
+			if PIDAlive(cmd.Process.Pid) {
+				_ = StopProcessTree(cmd.Process.Pid)
+			}
+		})
+		return cmd, done
+	}
+
+	watchCmd, _ := startSleep()
+	proxyCmd, _ := startSleep()
+	oldUICmd, oldUIDone := startSleep()
+
+	_ = os.WriteFile(filepath.Join(paths.BaseDir, "watch.pid"), []byte(strconv.Itoa(watchCmd.Process.Pid)), 0o644)
+	_ = os.WriteFile(paths.PIDFile(), []byte(strconv.Itoa(proxyCmd.Process.Pid)), 0o644)
+
+	pidFile := filepath.Join(tmp, "agyconnect.instance.pid")
+	lockFile := filepath.Join(tmp, "agyconnect.takeover.lock")
+	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(oldUICmd.Process.Pid)), 0o644)
+
+	err := acquireSingleInstanceWith(context.Background(), paths, 19200, pidFile, lockFile, func() []int {
+		return []int{watchCmd.Process.Pid, proxyCmd.Process.Pid, oldUICmd.Process.Pid}
+	}, true)
+	if err != nil {
+		t.Fatalf("acquireSingleInstanceWith(preserveService=true): %v", err)
+	}
+
+	select {
+	case <-oldUIDone:
+	case <-time.After(3 * time.Second):
+		t.Fatalf("expected previous UI process %d to be terminated", oldUICmd.Process.Pid)
+	}
+	if !PIDAlive(watchCmd.Process.Pid) {
+		t.Fatalf("expected watch process %d to remain alive when service is preserved", watchCmd.Process.Pid)
+	}
+	if !PIDAlive(proxyCmd.Process.Pid) {
+		t.Fatalf("expected proxy process %d to remain alive when service is preserved", proxyCmd.Process.Pid)
+	}
+	for _, f := range []string{paths.PIDFile(), paths.PortFile(), paths.TokenFile()} {
+		if _, err := os.Stat(f); err != nil {
+			t.Fatalf("expected %s to remain when service is preserved, got err=%v", f, err)
+		}
+	}
+}
+
 func TestIsManagedChildEnv(t *testing.T) {
 	t.Setenv(ManagedChildEnvKey, "")
 	if IsManagedChild() {
@@ -167,5 +230,78 @@ func TestIsManagedChildEnv(t *testing.T) {
 	t.Setenv(ManagedChildEnvKey, "1")
 	if !IsManagedChild() {
 		t.Fatal("expected IsManagedChild() == true when set to 1")
+	}
+}
+
+func TestSingleInstanceSkipsRestartParentPID(t *testing.T) {
+	tmp := t.TempDir()
+	paths, _ := config.ResolvePaths(filepath.Join(tmp, "state"))
+	_ = config.EnsureDir(paths.BaseDir, 0o700)
+
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "ping -n 30 127.0.0.1 > nul")
+	} else {
+		cmd = exec.Command("sleep", "30")
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start dummy parent: %v", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() {
+		if PIDAlive(cmd.Process.Pid) {
+			_ = StopProcessTree(cmd.Process.Pid)
+		}
+	})
+
+	t.Setenv(RestartParentPIDEnvKey, strconv.Itoa(cmd.Process.Pid))
+	pidFile := filepath.Join(tmp, "agyconnect.instance.pid")
+	lockFile := filepath.Join(tmp, "agyconnect.takeover.lock")
+
+	err := acquireSingleInstanceWith(context.Background(), paths, 19200, pidFile, lockFile, func() []int {
+		return []int{cmd.Process.Pid}
+	}, false)
+	if err != nil {
+		t.Fatalf("acquireSingleInstanceWith: %v", err)
+	}
+	if got := os.Getenv(RestartParentPIDEnvKey); got != "" {
+		t.Fatalf("expected %s to be unset after acquisition, got %q", RestartParentPIDEnvKey, got)
+	}
+	if !PIDAlive(cmd.Process.Pid) {
+		t.Fatalf("expected restart parent PID %d not to be killed via StopProcessTree", cmd.Process.Pid)
+	}
+}
+
+func TestSingleInstancePathsIsolatedByBaseDir(t *testing.T) {
+	tmp := t.TempDir()
+	p1, _ := config.ResolvePaths(filepath.Join(tmp, "dir1"))
+	p2, _ := config.ResolvePaths(filepath.Join(tmp, "dir2"))
+	if instancePIDPath(p1) == instancePIDPath(p2) {
+		t.Fatalf("expected distinct instance.pid paths, got %s", instancePIDPath(p1))
+	}
+	if takeoverLockPath(p1) == takeoverLockPath(p2) {
+		t.Fatalf("expected distinct takeover.lock paths, got %s", takeoverLockPath(p1))
+	}
+}
+
+func TestWatchStepSkipsWhenProxyPaused(t *testing.T) {
+	tmp := t.TempDir()
+	paths, _ := config.ResolvePaths(filepath.Join(tmp, "state"))
+	_ = config.EnsureDir(paths.BaseDir, 0o700)
+	if err := SetProxyPaused(paths, true); err != nil {
+		t.Fatal(err)
+	}
+	if !IsProxyPaused(paths) {
+		t.Fatal("expected IsProxyPaused to be true")
+	}
+	relaunched, err := WatchStep(context.Background(), WatchOptions{Paths: paths})
+	if err != nil || relaunched {
+		t.Fatalf("WatchStep when paused = (%v, %v), want (false, nil)", relaunched, err)
+	}
+	if err := SetProxyPaused(paths, false); err != nil {
+		t.Fatal(err)
+	}
+	if IsProxyPaused(paths) {
+		t.Fatal("expected IsProxyPaused to be false after clearing")
 	}
 }

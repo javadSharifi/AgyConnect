@@ -138,15 +138,27 @@ func (a *AppControllerAdapter) Relaunch(attachProxy bool) error {
 type ProxyDaemonAdapter struct {
 	Paths   *config.Paths
 	ExePath string
+	Port    int
+}
+
+// PreferredPort returns the configured preferred proxy port, or 0 for default.
+func (p *ProxyDaemonAdapter) PreferredPort() int {
+	return p.Port
 }
 
 // FindHealthyPort locates a healthy local proxy port.
 func (p *ProxyDaemonAdapter) FindHealthyPort(preferred int) int {
+	if preferred <= 0 {
+		preferred = p.Port
+	}
 	return FindHealthyPort(preferred, p.Paths, true)
 }
 
 // RestartProxy stops any existing proxy daemon and starts a fresh one.
 func (p *ProxyDaemonAdapter) RestartProxy(preferred int) (int, error) {
+	if preferred <= 0 {
+		preferred = p.Port
+	}
 	_ = StopProxyDaemon(p.Paths, preferred)
 	return StartProxyDaemon(context.Background(), p.Paths, preferred, p.ExePath)
 }

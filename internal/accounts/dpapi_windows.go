@@ -5,6 +5,7 @@ package accounts
 import (
 	"encoding/base64"
 	"fmt"
+	"runtime"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -33,6 +34,9 @@ func ProtectSecret(plain string) (string, error) {
 	if plain == "" {
 		return "", nil
 	}
+	if strings.HasPrefix(plain, dpapiPrefix) {
+		return plain, nil
+	}
 	raw := []byte(plain)
 	inBlob := dataBlob{
 		cbData: uint32(len(raw)),
@@ -48,6 +52,8 @@ func ProtectSecret(plain string) (string, error) {
 		uintptr(cryptProtectUIForbidden),
 		uintptr(unsafe.Pointer(&outBlob)),
 	)
+	runtime.KeepAlive(raw)
+	runtime.KeepAlive(&inBlob)
 	if r1 == 0 {
 		return "", fmt.Errorf("CryptProtectData failed: %w", err)
 	}
@@ -87,6 +93,8 @@ func UnprotectSecret(val string) (string, error) {
 		uintptr(cryptProtectUIForbidden),
 		uintptr(unsafe.Pointer(&outBlob)),
 	)
+	runtime.KeepAlive(raw)
+	runtime.KeepAlive(&inBlob)
 	if r1 == 0 {
 		return "", fmt.Errorf("CryptUnprotectData failed: %w", callErr)
 	}

@@ -48,14 +48,30 @@ func (m *memKeyring) Delete() error {
 }
 
 type mockApp struct {
-	running   bool
-	quits     int
-	relaunches int
+	running      bool
+	failQuit     bool
+	failRelaunch bool
+	quits        int
+	relaunches   int
 }
 
-func (a *mockApp) IsRunning() bool              { return a.running }
-func (a *mockApp) Quit(time.Duration) bool      { a.running = false; a.quits++; return true }
-func (a *mockApp) Relaunch(bool) error          { a.running = true; a.relaunches++; return nil }
+func (a *mockApp) IsRunning() bool { return a.running }
+func (a *mockApp) Quit(time.Duration) bool {
+	a.quits++
+	if a.failQuit {
+		return false
+	}
+	a.running = false
+	return true
+}
+func (a *mockApp) Relaunch(bool) error {
+	if a.failRelaunch {
+		return os.ErrInvalid
+	}
+	a.running = true
+	a.relaunches++
+	return nil
+}
 
 func makeJWT(email string) string {
 	hdr := base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"none"}`))
@@ -158,6 +174,11 @@ func TestTokenExtractionAndGoKeyringPrefix(t *testing.T) {
 	if !HasUsableToken(encoded) || HasUsableToken("{}") {
 		t.Fatal("HasUsableToken returned unexpected result")
 	}
+
+	idTokenEmailPayload := GoKeyringPrefix + base64.StdEncoding.EncodeToString([]byte(`{"id_token_email":"carol@example.com","token":{"refresh_token":"rt-carol"}}`))
+	if got := ExtractEmail(idTokenEmailPayload); got != "carol@example.com" {
+		t.Fatalf("ExtractEmail(id_token_email) = %q, want carol@example.com", got)
+	}
 }
 
 func TestSaveSwitchRollbackAndClear(t *testing.T) {
@@ -187,18 +208,35 @@ func TestSaveSwitchRollbackAndClear(t *testing.T) {
 		t.Fatal("expected .rollback.json to be deleted after successful switch")
 	}
 
-	// Simulate failure during switch to bob -> must roll back to alice
+	// Simulate failure during switch to bob with restart=true -> must roll back to alice AND relaunch app
+	app := mgr.App.(*mockApp)
+	app.running = true
+	relaunchesBefore := app.relaunches
 	kr.failWritesRemaining = 1
-	resFail, err := mgr.SwitchAccount(ctx, "bob", false, false)
+	resFail, err := mgr.SwitchAccount(ctx, "bob", true, false)
 	if err == nil {
 		t.Fatal("expected error when keyring write fails")
 	}
 	if resFail == nil || !resFail.RolledBack {
 		t.Fatalf("expected rollback on failure, got %+v", resFail)
 	}
+	if app.relaunches != relaunchesBefore+1 || !app.running {
+		t.Fatalf("expected app to relaunch on rollback, relaunches=%d running=%v", app.relaunches, app.running)
+	}
 	active, err := mgr.GetActiveStatus()
 	if err != nil || active.Email != "alice@example.com" {
 		t.Fatalf("expected rollback to restore alice, got %+v (err=%v)", active, err)
+	}
+
+	// Simulate Quit failure -> must abort switch without overwriting stores
+	app.failQuit = true
+	_, err = mgr.SwitchAccount(ctx, "bob", true, false)
+	if err == nil {
+		t.Fatal("expected error when Quit fails")
+	}
+	app.failQuit = false
+	if active, _ := mgr.GetActiveStatus(); active.Email != "alice@example.com" {
+		t.Fatalf("expected alice to remain active when Quit fails, got %+v", active)
 	}
 
 	// ClearActiveSession must clear all 5 DBAuthKeys including google.google-antigravity
@@ -221,13 +259,34 @@ func TestAddAccountWizardCancelAndFinish(t *testing.T) {
 
 	seedLiveCreds(t, mgr, dbPath, appPath, "alice@example.com", "rt-alice")
 
-	// Begin -> Cancel restores alice
+	// Begin -> re-entering BeginAddAccount while pending must preserve original rollback
+	app := mgr.App.(*mockApp)
+	app.running = true
+	app.failQuit = true
+	if err := mgr.BeginAddAccount(ctx, false); err == nil {
+		t.Fatal("expected BeginAddAccount error when Quit fails")
+	}
+	if st, _ := mgr.GetActiveStatus(); !st.SignedIn || st.Email != "alice@example.com" {
+		t.Fatalf("expected alice to remain active when Quit fails, got %+v", st)
+	}
+	app.failQuit = false
+
+	if err := mgr.BeginAddAccount(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	// Second BeginAddAccount while session is cleared must NOT wipe .pending_add_rollback.json
 	if err := mgr.BeginAddAccount(ctx, false); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := mgr.GetActiveStatus(); st.SignedIn {
 		t.Fatal("expected signed out after BeginAddAccount")
 	}
+	app.running = true
+	app.failQuit = true
+	if err := mgr.CancelAddAccount(ctx, false, true); err == nil {
+		t.Fatal("expected CancelAddAccount error when Quit fails")
+	}
+	app.failQuit = false
 	if err := mgr.CancelAddAccount(ctx, false, true); err != nil {
 		t.Fatal(err)
 	}
@@ -400,4 +459,227 @@ func TestBeginAddAutoSavesPreviousAndChecksAccess(t *testing.T) {
 			t.Fatalf("expected CheckStoreAccess to report read-only dbPath, got %+v", access)
 		}
 	}
+}
+
+func TestConcurrentQuotaRefreshAndDelete_Race(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "race@example.com", "rt-race")
+	if _, err := mgr.SaveCurrentAccount(ctx, "raceacct"); err != nil {
+		t.Fatal(err)
+	}
+
+	qc := NewQuotaClient(nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _, _ = mgr.RefreshAllQuotas(ctx, qc)
+	}()
+	_ = mgr.DeleteAccount("raceacct")
+	<-done
+
+	// Deleted account must not be resurrected by concurrent quota refresh.
+	_, list, err := mgr.ListAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range list {
+		if a.Name == "raceacct" {
+			t.Fatalf("deleted account raceacct was resurrected: %+v", list)
+		}
+	}
+}
+
+func TestBeginAddAccountRollbackOnRelaunchError(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	app := mgr.App.(*mockApp)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "keep@example.com", "rt-keep")
+	app.failRelaunch = true
+	if err := mgr.BeginAddAccount(ctx, false); err == nil {
+		t.Fatal("expected BeginAddAccount to fail when Relaunch fails")
+	}
+	if mgr.HasPendingAdd() {
+		t.Fatal("expected .pending_add_rollback.json to be removed after Relaunch failure")
+	}
+	st, err := mgr.GetActiveStatus()
+	if err != nil || !st.SignedIn || st.Email != "keep@example.com" {
+		t.Fatalf("expected keep@example.com restored after Relaunch failure, got %+v (err=%v)", st, err)
+	}
+}
+
+func TestAutoSaveDoesNotWipeTokensOnSignOut(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "signout@example.com", "rt-valid-token")
+	if _, err := mgr.SaveCurrentAccount(ctx, "signout"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate user signing out inside Antigravity: tokens cleared, but app_storage.json still has email.
+	_ = kr.Delete()
+	for _, p := range mgr.Locator.TokenFilePaths() {
+		_ = os.Remove(p)
+	}
+	_ = WriteDBAuth(dbPath, nil, true)
+	_ = WriteAppStorageKeys(appPath, map[string]any{"agy.onboarding.lastLoginUsername": "signout@example.com"}, true)
+
+	action, _, err := mgr.AutoSaveActiveAccount(ctx)
+	if err != nil {
+		t.Fatalf("AutoSaveActiveAccount: %v", err)
+	}
+	if action != "none" {
+		t.Fatalf("action = %q, want none when token fingerprint is empty", action)
+	}
+	prof, err := mgr.loadProfile("signout")
+	if err != nil || prof.Fingerprint == "" || prof.State.Keyring == "" {
+		t.Fatalf("expected saved profile tokens preserved, got prof=%+v err=%v", prof, err)
+	}
+}
+
+func TestRefreshStaleQuotasPreservesCachedOnTimeout(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "cached@example.com", "rt-cached")
+	prof, err := mgr.SaveCurrentAccount(ctx, "cached")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prof.Quota = &QuotaSnapshot{
+		ObservedAt: time.Now().Add(-10 * time.Minute).UTC().Format(time.RFC3339),
+		Groups:     []QuotaGroup{{ID: "gemini", Name: "Gemini"}},
+	}
+	if err := mgr.saveProfile(prof); err != nil {
+		t.Fatal(err)
+	}
+
+	expiredCtx, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+	defer cancel()
+	_, _, _ = mgr.RefreshStaleQuotas(expiredCtx, NewQuotaClient(nil), time.Minute)
+
+	after, err := mgr.loadProfile("cached")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Quota == nil || len(after.Quota.Groups) != 1 || after.Quota.Groups[0].ID != "gemini" {
+		t.Fatalf("expected cached quota preserved on timeout, got %+v", after.Quota)
+	}
+}
+
+func TestSaveCurrentAccount_CaseInsensitiveCollision(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "a@example.com", "rt-a")
+	if _, err := mgr.SaveCurrentAccount(ctx, "Main"); err != nil {
+		t.Fatal(err)
+	}
+	seedLiveCreds(t, mgr, dbPath, appPath, "b@example.com", "rt-b")
+	if _, err := mgr.SaveCurrentAccount(ctx, "main"); err == nil {
+		t.Fatal("expected case-insensitive collision error saving 'main' when 'Main' exists")
+	}
+}
+
+func TestHasUsableToken_LoggedOutPayloads(t *testing.T) {
+	for _, raw := range []string{"", "false", `""`, `{}`, `[]`, `null`, `{"signedIn":false}`} {
+		if HasUsableToken(raw) {
+			t.Fatalf("HasUsableToken(%q) = true, want false", raw)
+		}
+	}
+	inner := `{"refresh_token":"rt-double","email":"double@example.com"}`
+	doubleEncoded, _ := json.Marshal(inner)
+	if !HasUsableToken(string(doubleEncoded)) {
+		t.Fatalf("expected double-encoded JSON token to be usable: %s", doubleEncoded)
+	}
+	if got := ExtractEmail(string(doubleEncoded)); got != "double@example.com" {
+		t.Fatalf("ExtractEmail(doubleEncoded) = %q, want double@example.com", got)
+	}
+}
+
+func TestSwitchAccount_PreservesUnsavedSessionAndDoesNotRelaunchWhenStopped(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	app := &mockApp{running: false}
+	mgr.App = app
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "b@example.com", "rt-b")
+	if _, err := mgr.SaveCurrentAccount(ctx, "acct-b"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Now sign in as unsaved account A while Antigravity is stopped.
+	seedLiveCreds(t, mgr, dbPath, appPath, "a@example.com", "rt-a")
+	res, err := mgr.SwitchAccount(ctx, "acct-b", true, true)
+	if err != nil {
+		t.Fatalf("SwitchAccount: %v", err)
+	}
+	if res.Restarted || app.relaunches != 0 {
+		t.Fatalf("expected no relaunch when Antigravity was stopped, got restarted=%v calls=%d", res.Restarted, app.relaunches)
+	}
+
+	// Unsaved A must have been auto-saved before switching to B.
+	_, list, err := mgr.ListAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 {
+		t.Fatalf("expected 2 saved accounts (acct-b and auto-saved A), got %d", len(list))
+	}
+	if _, err := os.Stat(filepath.Join(mgr.Paths.AccountsDir(), rollbackFileName)); !os.IsNotExist(err) {
+		t.Fatalf("expected rollback file removed after switch, got err=%v", err)
+	}
+}
+
+func TestSaveCurrentAccount_UnicodeAndSpaceTrimming(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "u1@example.com", "rt-u1")
+	p1, err := mgr.SaveCurrentAccount(ctx, " work ")
+	if err != nil {
+		t.Fatalf("SaveCurrentAccount(' work '): %v", err)
+	}
+	if p1.Name != "work" {
+		t.Fatalf("expected trimmed name 'work', got %q", p1.Name)
+	}
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "u2@example.com", "rt-u2")
+	p2, err := mgr.SaveCurrentAccount(ctx, "پروفایل-۱")
+	if err != nil {
+		t.Fatalf("SaveCurrentAccount(Persian): %v", err)
+	}
+	if p2.Name != "پروفایل-۱" {
+		t.Fatalf("expected 'پروفایل-۱', got %q", p2.Name)
+	}
+}
+
+func TestRefreshStaleQuotas_ConcurrentSafe(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+	seedLiveCreds(t, mgr, dbPath, appPath, "c@example.com", "rt-c")
+	if _, err := mgr.SaveCurrentAccount(ctx, "conc"); err != nil {
+		t.Fatal(err)
+	}
+	qc := NewQuotaClient(nil)
+	var wg sync.WaitGroup
+	for i := 0; i < 3; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, _, _ = mgr.RefreshStaleQuotas(ctx, qc, 0)
+		}()
+	}
+	wg.Wait()
 }

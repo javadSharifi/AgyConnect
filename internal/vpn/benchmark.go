@@ -102,11 +102,21 @@ func BenchmarkTopServers(ctx context.Context, candidates []ServerEntry, opts Ben
 		tested = append(tested, entry)
 	}
 
+	statusRank := func(s string) int {
+		switch s {
+		case "ok":
+			return 2
+		case "reachable":
+			return 1
+		default:
+			return 0
+		}
+	}
 	sort.SliceStable(tested, func(i, j int) bool {
 		a, b := tested[i], tested[j]
-		okA, okB := a.Status == "ok" || a.Status == "reachable", b.Status == "ok" || b.Status == "reachable"
-		if okA != okB {
-			return okA
+		ra, rb := statusRank(a.Status), statusRank(b.Status)
+		if ra != rb {
+			return ra > rb
 		}
 		if a.SpeedKbps != b.SpeedKbps {
 			return a.SpeedKbps > b.SpeedKbps
@@ -120,13 +130,8 @@ func BenchmarkTopServers(ctx context.Context, candidates []ServerEntry, opts Ben
 			out = append(out, e)
 		}
 	}
-	if limit < len(unique) {
-		out = append(out, unique[limit:]...)
-	}
-	for _, e := range tested {
-		if e.Status != "ok" && e.Status != "reachable" {
-			out = append(out, e)
-		}
+	if len(tested) < len(unique) {
+		out = append(out, unique[len(tested):]...)
 	}
 	return out
 }
@@ -165,6 +170,33 @@ func ApplySpeedTestToResults(ctx context.Context, results []checker.ConfigResult
 		_ = tun.Stop()
 		tested++
 	}
+	statusRank := func(s string) int {
+		switch s {
+		case "ok":
+			return 2
+		case "reachable":
+			return 1
+		default:
+			return 0
+		}
+	}
+	sort.SliceStable(results, func(i, j int) bool {
+		ra, rb := statusRank(results[i].Status), statusRank(results[j].Status)
+		if ra != rb {
+			return ra > rb
+		}
+		sa, sb := 0.0, 0.0
+		if results[i].Speed != nil {
+			sa = results[i].Speed.SpeedKbps
+		}
+		if results[j].Speed != nil {
+			sb = results[j].Speed.SpeedKbps
+		}
+		if sa != sb {
+			return sa > sb
+		}
+		return results[i].LatencyMs < results[j].LatencyMs
+	})
 	return results
 }
 
@@ -265,6 +297,12 @@ func QuickVerifySavedPool(ctx context.Context, paths *config.Paths, opts QuickVe
 	for i, s := range cur.Servers {
 		if aliveFlags[i] {
 			kept = append(kept, s)
+		}
+	}
+	if len(kept) == 0 {
+		return QuickVerifySummary{
+			Total:   len(origLinks),
+			Skipped: true,
 		}
 	}
 	cur.Servers = kept

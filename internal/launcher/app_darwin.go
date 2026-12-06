@@ -42,9 +42,19 @@ func FindAntigravityApp() string {
 	return ""
 }
 
+func darwinAppName() string {
+	if env := strings.TrimSpace(os.Getenv("AGY_APP_PATH")); env != "" {
+		base := strings.TrimSuffix(filepath.Base(env), ".app")
+		if base != "" {
+			return base
+		}
+	}
+	return "Antigravity"
+}
+
 // ListAntigravityPIDs returns PIDs of running Antigravity processes.
 func ListAntigravityPIDs() []int {
-	out, err := exec.Command("pgrep", "-x", "Antigravity").Output()
+	out, err := exec.Command("pgrep", "-x", darwinAppName()).Output()
 	if err != nil {
 		return nil
 	}
@@ -65,13 +75,44 @@ func PIDAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
-// StopProcessTree terminates pid on macOS.
+func collectDescendantPIDs(rootPID int) []int {
+	var all []int
+	seen := map[int]bool{rootPID: true}
+	queue := []int{rootPID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		out, err := exec.Command("pgrep", "-P", strconv.Itoa(cur)).Output()
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			if child, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && child > 0 && !seen[child] {
+				seen[child] = true
+				all = append(all, child)
+				queue = append(queue, child)
+			}
+		}
+	}
+	return all
+}
+
+// StopProcessTree terminates pid and all of its descendant processes on macOS.
 func StopProcessTree(pid int) error {
 	if pid <= 0 {
 		return nil
 	}
+	descendants := collectDescendantPIDs(pid)
+	for i := len(descendants) - 1; i >= 0; i-- {
+		_ = syscall.Kill(descendants[i], syscall.SIGTERM)
+	}
 	_ = syscall.Kill(pid, syscall.SIGTERM)
 	time.Sleep(300 * time.Millisecond)
+	for i := len(descendants) - 1; i >= 0; i-- {
+		if PIDAlive(descendants[i]) {
+			_ = syscall.Kill(descendants[i], syscall.SIGKILL)
+		}
+	}
 	if PIDAlive(pid) {
 		return syscall.Kill(pid, syscall.SIGKILL)
 	}
@@ -100,37 +141,90 @@ func FindUnattachedAntigravity(paths *config.Paths) []int {
 	return unattached
 }
 
-// QuitAntigravity quits Antigravity gracefully via osascript, falling back to pkill.
+func listAntigravityAppProcessPIDs() []int {
+	pattern := "/" + darwinAppName() + ".app/Contents/"
+	out, err := exec.Command("pgrep", "-f", pattern).Output()
+	if err != nil {
+		return nil
+	}
+	var pids []int
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if pid, err := strconv.Atoi(strings.TrimSpace(line)); err == nil && pid > 0 {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+// QuitAntigravity quits Antigravity gracefully via osascript, falling back to SIGTERM then pkill -9.
 func QuitAntigravity(timeout time.Duration) bool {
-	_ = exec.Command("osascript", "-e", `tell application "Antigravity" to quit`).Run()
-	deadline := time.Now().Add(timeout)
+	appName := darwinAppName()
+	waitUntil := timeout
+	if err := exec.Command("osascript", "-e", fmt.Sprintf(`tell application %q to quit`, appName)).Run(); err != nil {
+		// Without macOS Automation permission (-1743), osascript fails immediately;
+		// send SIGTERM and wait up to 3s instead of stalling the full timeout.
+		_ = exec.Command("pkill", "-TERM", "-x", appName).Run()
+		_ = exec.Command("pkill", "-TERM", "-f", "/"+appName+".app/Contents/").Run()
+		if waitUntil > 3*time.Second {
+			waitUntil = 3 * time.Second
+		}
+	}
+	deadline := time.Now().Add(waitUntil)
 	for time.Now().Before(deadline) {
-		if len(ListAntigravityPIDs()) == 0 {
+		if len(ListAntigravityPIDs()) == 0 && len(listAntigravityAppProcessPIDs()) == 0 {
 			return true
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	_ = exec.Command("pkill", "-9", "-x", "Antigravity").Run()
-	return len(ListAntigravityPIDs()) == 0
+	_ = exec.Command("pkill", "-9", "-x", appName).Run()
+	_ = exec.Command("pkill", "-9", "-f", "/"+appName+".app/Contents/").Run()
+	killDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(killDeadline) {
+		if len(ListAntigravityPIDs()) == 0 && len(listAntigravityAppProcessPIDs()) == 0 {
+			return true
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return len(ListAntigravityPIDs()) == 0 && len(listAntigravityAppProcessPIDs()) == 0
 }
 
-// LaunchAntigravity launches Antigravity.app with env and records live PIDs up to 5s.
+// LaunchAntigravity launches Antigravity.app with env and records newly spawned PIDs up to 12s.
 func LaunchAntigravity(appPath string, env map[string]string, paths *config.Paths) error {
+	before := make(map[int]bool)
+	for _, p := range ListAntigravityPIDs() {
+		before[p] = true
+	}
 	args := []string{"-n", "-a", appPath}
 	for k, v := range env {
 		args = append(args, "--env", k+"="+v)
 	}
-	if err := exec.Command("open", args...).Start(); err != nil {
+	if err := exec.Command("open", args...).Run(); err != nil {
 		return err
 	}
 	if len(env) > 0 && paths != nil {
-		deadline := time.Now().Add(5 * time.Second)
+		deadline := time.Now().Add(12 * time.Second)
+		var settleUntil time.Time
+		seenNew := make(map[int]bool)
 		for time.Now().Before(deadline) {
-			if pids := ListAntigravityPIDs(); len(pids) > 0 {
-				RecordAttachedPIDs(paths, pids)
+			for _, p := range ListAntigravityPIDs() {
+				if !before[p] && !seenNew[p] {
+					seenNew[p] = true
+					if settleUntil.IsZero() {
+						settleUntil = time.Now().Add(1500 * time.Millisecond)
+					}
+				}
+			}
+			if !settleUntil.IsZero() && time.Now().After(settleUntil) {
 				break
 			}
 			time.Sleep(200 * time.Millisecond)
+		}
+		if len(seenNew) > 0 {
+			newPIDs := make([]int, 0, len(seenNew))
+			for p := range seenNew {
+				newPIDs = append(newPIDs, p)
+			}
+			RecordAttachedPIDs(paths, newPIDs)
 		}
 	}
 	return nil
