@@ -92,8 +92,16 @@ func XrayReleaseAsset(goos, goarch string) string {
 	}
 }
 
+// XrayProgressFunc reports download/install progress for Xray-core.
+type XrayProgressFunc func(stage string, downloaded, total int64)
+
 // InstallXray downloads, verifies SHA-256 against .dgst, and atomically installs xray into paths.XrayBinDir().
 func InstallXray(ctx context.Context, paths *config.Paths, proxy *netutil.ProxyConfig, baseURL string) (string, error) {
+	return InstallXrayWithProgress(ctx, paths, proxy, baseURL, nil)
+}
+
+// InstallXrayWithProgress downloads, verifies SHA-256 against .dgst, and atomically installs xray while reporting progress.
+func InstallXrayWithProgress(ctx context.Context, paths *config.Paths, proxy *netutil.ProxyConfig, baseURL string, onProgress XrayProgressFunc) (string, error) {
 	if paths == nil {
 		return "", fmt.Errorf("InstallXray requires non-nil paths")
 	}
@@ -112,14 +120,14 @@ func InstallXray(ctx context.Context, paths *config.Paths, proxy *netutil.ProxyC
 
 	usedProxy := proxy
 	client := netutil.NewHTTPClient(usedProxy, 120*time.Second, nil)
-	zipBytes, err := downloadBytes(ctx, client, zipURL, 100*1024*1024)
+	zipBytes, err := downloadBytesWithProgress(ctx, client, zipURL, 100*1024*1024, onProgress)
 	if err != nil && proxy == nil {
 		if sysURL := netutil.DetectSystemProxy(nil); sysURL != "" {
 			if parsed, pErr := netutil.ParseProxyURL(sysURL); pErr == nil {
 				config.LogInfo("xray", "retrying %s via system proxy %s", asset, parsed.RedactedString())
 				usedProxy = parsed
 				client = netutil.NewHTTPClient(usedProxy, 120*time.Second, nil)
-				zipBytes, err = downloadBytes(ctx, client, zipURL, 100*1024*1024)
+				zipBytes, err = downloadBytesWithProgress(ctx, client, zipURL, 100*1024*1024, onProgress)
 			}
 		}
 	}
@@ -132,6 +140,9 @@ func InstallXray(ctx context.Context, paths *config.Paths, proxy *netutil.ProxyC
 		return "", fmt.Errorf("downloaded xray asset %s is not a valid ZIP archive", asset)
 	}
 
+	if onProgress != nil {
+		onProgress("verifying", int64(len(zipBytes)), int64(len(zipBytes)))
+	}
 	dgstBytes, err := downloadBytes(ctx, client, dgstURL, 64*1024)
 	if err != nil {
 		config.LogError("xray", "download %s failed: %v", dgstURL, err)
@@ -149,6 +160,9 @@ func InstallXray(ctx context.Context, paths *config.Paths, proxy *netutil.ProxyC
 		return "", fmt.Errorf("xray SHA-256 mismatch: got %s, want %s", gotSHA, wantSHA)
 	}
 
+	if onProgress != nil {
+		onProgress("extracting", int64(len(zipBytes)), int64(len(zipBytes)))
+	}
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {
 		return "", fmt.Errorf("open xray zip: %w", err)
@@ -185,6 +199,10 @@ func InstallXray(ctx context.Context, paths *config.Paths, proxy *netutil.ProxyC
 }
 
 func downloadBytes(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {
+	return downloadBytesWithProgress(ctx, client, rawURL, limit, nil)
+}
+
+func downloadBytesWithProgress(ctx context.Context, client *http.Client, rawURL string, limit int64, onProgress XrayProgressFunc) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
@@ -197,7 +215,37 @@ func downloadBytes(ctx context.Context, client *http.Client, rawURL string, limi
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, limit))
+	total := resp.ContentLength
+	if onProgress != nil {
+		onProgress("downloading", 0, total)
+	}
+	lr := io.LimitReader(resp.Body, limit)
+	if onProgress == nil {
+		return io.ReadAll(lr)
+	}
+	var buf bytes.Buffer
+	chunk := make([]byte, 32*1024)
+	var downloaded int64
+	var lastReported int64
+	for {
+		n, readErr := lr.Read(chunk)
+		if n > 0 {
+			buf.Write(chunk[:n])
+			downloaded += int64(n)
+			if downloaded-lastReported >= 64*1024 || readErr == io.EOF {
+				onProgress("downloading", downloaded, total)
+				lastReported = downloaded
+			}
+		}
+		if readErr == io.EOF {
+			break
+		}
+		if readErr != nil {
+			return nil, readErr
+		}
+	}
+	onProgress("downloading", downloaded, total)
+	return buf.Bytes(), nil
 }
 
 var dgstSHA256Re = regexp.MustCompile(`(?i)SHA2?-256\s*=\s*([0-9a-f]{64})`)

@@ -1,51 +1,98 @@
 <div align="center">
 
-<img src="assets/logo.jpg" alt="لوگوی AgyConnect v2" width="140" />
+<img src="assets/logo.jpg" alt="لوگوی AgyConnect v2 — رفع تحریم Google Antigravity و VPN داخلی" width="132" />
 
 # AgyConnect v2
 
-**زبان:** [English](README.md) • [فارسی](README.fa.md)
+**رفع خطای `UNSUPPORTED_LOCATION` و تحریم Google Antigravity (`agy` CLI و دسکتاپ)**  
+*پروکسی انتخابی هوشمند (Selective MITM) • VPN داخلی Xray/V2Ray با Anti-DPI • جابه‌جایی امن چند اکانت*
 
-**رفع خطای `UNSUPPORTED_LOCATION` و تحریم Google Antigravity (`agy` CLI و دسکتاپ) — پروکسی انتخابی هوشمند (Selective MITM)، VPN داخلی Xray/V2Ray با Anti-DPI و مدیریت امن چند اکانت در یک فایل اجرایی Go**
+[![Latest Release](https://img.shields.io/github/v/release/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Release&color=2EA44F)](https://github.com/javadSharifi/AgyConnect/releases/latest)
+[![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
+[![Build: Static CGO=0](https://img.shields.io/badge/Build-Single%20Static%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
+[![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#windows)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#macos)
+[![Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM64%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#linux-و-vps)
+[![Telegram](https://img.shields.io/badge/Telegram-Support%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
+[![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Stars)](https://github.com/javadSharifi/AgyConnect)
 
-[![Go Version](https://img.shields.io/badge/Go-1.23%2B%20(CI%201.25)-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
-[![Build: Static CGO=0](https://img.shields.io/badge/Build-Static%20Single%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
-[![Platform: Windows](https://img.shields.io/badge/Windows-PC%20%7C%20Snapdragon-0078D6?style=flat-square&logo=windows&logoColor=white)](#-دانلود-و-نصب-سریع)
-[![Platform: macOS](https://img.shields.io/badge/macOS-M--Series%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-دانلود-و-نصب-سریع)
-[![Platform: Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#-دانلود-و-نصب-سریع)
-[![Telegram Group](https://img.shields.io/badge/Telegram-Join%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
-[![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Star%20on%20GitHub)](https://github.com/javadSharifi/AgyConnect)
-
-*بازنویسی کامل از صفر با زبان Go (`CGO_ENABLED=0`) — بدون نیاز به Python یا OpenSSL، انتخاب خودکار پورت، پنل وب داخلی و پشتیبانی کامل از سرورهای لینوکس (VPS / SSH).*
-
-[چه مشکلاتی را حل می‌کند؟](#-agyconnect-v2-چه-مشکلاتی-را-حل-می‌کند) • [نحوه عملکرد و معماری](#-نحوه-عملکرد-معماری-فنی) • [دانلود و نصب](#-دانلود-و-نصب-سریع) • [پنل کنترل وب](#-پنل-کنترل-وب) • [مرجع کامل دستورات CLI](#-مرجع-کامل-دستورات-cli) • [سوالات متداول](#-سوالات-متداول-faq)
+**زبان:** [English](README.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
 
 </div>
 
 ---
 
-## معرفی
+## دانلود و نصب سریع
 
-**AgyConnect v2** یک ابزار همه‌کاره و کراس‌پلتفرم برای **Google Antigravity** (اپلیکیشن دسکتاپ و ابزار خط فرمان `agy` CLI) است. این برنامه در قالب یک فایل اجرایی مستقل با زبان Go ساخته شده و سه مشکل اصلی کاربران در شبکه‌های محدود یا استفاده چنداکانتی را به‌صورت خودکار حل می‌کند:
+سیستم‌عامل خود را از جدول زیر انتخاب کنید و **AgyConnect v2** را در چند ثانیه اجرا کنید — **بدون نیاز به Python یا OpenSSL**.
 
-1. **خطای تحریم و عدم دسترسی (`UNSUPPORTED_LOCATION` / `ineligibleTiers`)** — از طریق یک پروکسی محلی انتخابی (`127.0.0.1:8899`) با گواهی CA محلی.
-2. **کانفیگ‌های قطع، فیلتر یا اختلال DPI / TLS** — از طریق اسکنر داخلی **Xray-core**، قابلیت **Anti-DPI TLS Fragmentation** (`chrome` uTLS + ALPN)، پشتیبانی از **Clean-IP**، **DNS-over-HTTPS (DoH)** و سوپروایزر VPN با Failover خودکار.
-3. **جابه‌جایی امن بین چند اکانت گوگل** — از طریق ذخیره و همگام‌سازی اتمیک ۴ مخزن احراز هویت (OS Keyring، Windows DPAPI، `.gemini`، `app_storage.json` و SQLite `state.vscdb`) همراه با بازگشت خودکار (Rollback) در صورت خطا.
+| سیستم‌عامل و معماری | لینک دانلود مستقیم | دستگاه‌های پشتیبانی‌شده |
+| :--- | :--- | :--- |
+| **Windows (64-bit)** | [**دانلود `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | کامپیوترها و لپ‌تاپ‌های ویندوز ۱۰ و ۱۱ (`amd64` — Intel / AMD) |
+| **Windows (ARM64)** | [**دانلود `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | دستگاه‌های Surface Pro X و لپ‌تاپ‌های Snapdragon Copilot+ (`arm64`) |
+| **macOS (Apple Silicon)** | [**دانلود `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | مک‌های سری M اپل سیلیکون (`arm64` — M1 تا M5+) |
+| **macOS (Intel)** | [**دانلود `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | مک‌های مبتنی بر پردازنده اینتل (`amd64`) |
+| **Linux (64-bit)** | [**دانلود `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | دسکتاپ‌های لینوکس و سرورهای ابری VPS (`amd64`) |
+| **Linux (ARM64)** | [**دانلود `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | رزبری‌پای و سرورهای لینوکس `arm64` |
+
+> تمامی نسخه‌ها در صفحه [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) نیز در دسترس هستند.
+
+### Windows
+1. فایل [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (یا [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) برای ARM64) را دانلود کنید.
+2. روی فایل **دبل‌کلیک** کنید — نیازی به ترمینال نیست. برنامه در پس‌زمینه اجرا شده و **پنل کنترل وب** را در مرورگر باز می‌کند.
+
+### macOS
+**روش اول — نصب تک‌خطی در ترمینال (پیشنهادی — تنظیم خودکار Gatekeeper):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+agyconnect
+```
+
+**روش دوم — دانلود فایل ZIP:**
+1. فایل [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) (یا [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip)) را دانلود و اکسترکت کنید.
+2. روی **`Install-Mac.command`** دبل‌کلیک کنید *(برای اولین بار در صورت نیاز: کلیک راست ← **Open**)*.
+3. نصاب به‌صورت خودکار Quarantine را پاک کرده، برنامه را امضا و نصب می‌کند، میانبر `~/Applications/AgyConnect.app` را می‌سازد و پنل وب را باز می‌کند.
+
+### Linux و VPS
+**روش اول — نصب تک‌خطی (دسکتاپ و سرورهای بدون رابط گرافیکی VPS):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+agyconnect
+```
+
+**روش دوم — دانلود آرشیو:**
+1. فایل [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) (یا [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz)) را دانلود و اکسترکت کنید.
+2. اسکریپت **`Install-Linux.sh`** (یا `Start-Linux.sh`) را اجرا کنید.
 
 ---
 
-## AgyConnect v2 چه مشکلاتی را حل می‌کند؟
+## فهرست مطالب
 
-| مشکل یا خطا | علت فنی مشکل | راه‌حل دقیق AgyConnect v2 |
+- [دانلود و نصب سریع](#دانلود-و-نصب-سریع)
+- [چرا AgyConnect v2؟](#چرا-agyconnect-v2)
+- [نحوه عملکرد (معماری فنی)](#نحوه-عملکرد-معماری-فنی)
+- [پنل کنترل وب و داشبورد ترمینال](#پنل-کنترل-وب-و-داشبورد-ترمینال)
+- [مرجع کامل دستورات CLI](#مرجع-کامل-دستورات-cli)
+- [تنظیمات و مسیرهای ذخیره](#تنظیمات-و-مسیرهای-ذخیره)
+- [سوالات متداول (FAQ)](#سوالات-متداول-faq)
+- [ساخت از سورس (Build from Source)](#ساخت-از-سورس-build-from-source)
+- [مشارکت، امنیت و پشتیبانی](#مشارکت-امنیت-و-پشتیبانی)
+
+---
+
+## چرا AgyConnect v2؟
+
+**AgyConnect v2** به‌طور کامل از صفر با زبان Go (`CGO_ENABLED=0`) در قالب یک فایل اجرایی مستقل همراه با پنل وب داخلی بازنویسی شده است و سه مانع اصلی استفاده از **Google Antigravity** (نسخه دسکتاپ و `agy` CLI) را برطرف می‌کند:
+
+| مشکل / خطا | علت وقوع | راه‌حل AgyConnect v2 |
 | :--- | :--- | :--- |
-| **خطای `UNSUPPORTED_LOCATION` / عدم دسترسی به سطح رایگان** | سرویس Antigravity وضعیت منطقه و دسترسی را از پاسخ‌های CloudCode `loadCodeAssist` (`ineligibleTiers` / `ineligible_tiers`) بررسی می‌کند. | یک پروکسی محلی سبک (`127.0.0.1:8899` با fallback خودکار روی پورت‌های `8899..8909`) اجرا می‌کند و با گواهی CA محلی معتبر، فیلدهای `ineligibleTiers` و `ineligible_tiers` را در مسیر `/v1internal:loadCodeAssist` (با پشتیبانی از `gzip`، `deflate` و raw `deflate`) حذف می‌کند. |
-| **نگرانی امنیتی از پروکسی‌های MITM عمومی** | پروکسی‌های MITM معمولی تمام ترافیک HTTPS سیستم را رمزگشایی می‌کنند. | **لیست سفید سخت‌گیرانه ۳ دامنه:** AgyConnect v2 *فقط* دامنه‌های `daily-cloudcode-pa.googleapis.com`، `cloudcode-pa.googleapis.com` و `autopush-cloudcode-pa.googleapis.com` را روی پورت `443` رمزگشایی می‌کند. تمام ترافیک دیگر به‌صورت Raw TCP بدون رمزگشایی عبور داده می‌شود. |
-| **سرورها و کانفیگ‌های V2Ray خراب یا مسدود در سرویس‌های گوگل** | بسیاری از کانفیگ‌های عمومی روی Gemini یا Antigravity خطای `403` می‌دهند یا وسط کار قطع می‌شوند. | اسکنر داخلی **Xray-core** لینک‌های `vless://`، `vmess://`، `trojan://`، `ss://`، `socks5://`، `socks4://`، `http://`، `https://`، سابسکریپشن‌های Base64 و منابع رایگان (`top100`، `verified`، `fast`، `secure` و...) را مستقیم روی **Antigravity**، **Gemini API** و **Google AI Studio** همراه با تست سرعت و Geo-IP بررسی می‌کند. |
-| **نیاز به برنامه VPN جداگانه و قطعی‌های ناگهانی** | اجرای هم‌زمان VPN خارجی با پروکسی محلی باعث تداخل پورت یا قطع شدن تونل می‌شود. | **VPN Supervisor داخلی** سرورهای سالم را رتبه‌بندی می‌کند، به سریع‌ترین نود وصل می‌شود، تداخل TUN (`172.19.0.*`، `198.18.*`، `198.19.*`) را تشخیص می‌دهد و در صورت قطعی خودکار به سرور بعدی سوییچ می‌کند. |
-| **اختلال DPI و محدودیت TLS / نیاز به Clean-IP** | شبکه‌های محدودشده هندشیک TLS را کند یا مسدود می‌کنند. | پشتیبانی از پروفایل **Anti-DPI** (فینگرپرینت `chrome` uTLS، ALPN و تکه‌تکه‌سازی TLS از طریق `FragProxy`) و حالت زنجیره‌ای **Clean-IP** با `--base`. |
-| **خراب شدن نشست یا تداخل هویت هنگام تغییر اکانت گوگل** | اطلاعات ورود Antigravity در چند فایل و Keyring سیستم پخش است؛ کپی دستی باعث تداخل و Logout می‌شود. | **سوئیچر اتمیک ۴ مخزنه** نشست‌ها را در Keyring سیستم (`go-keyring-base64:`)، فایل‌های `.gemini`، `app_storage.json` و دیتابیس SQLite `state.vscdb` با قفل فایل سیستم‌عامل همگام می‌کند (رمزنگاری DPAPI در ویندوز و سطح دسترسی `0600` در مک/لینوکس) و در صورت خطا از `.rollback.json` بازیابی می‌کند. |
-| **استفاده در سرورهای لینوکس بدون رابط گرافیکی (VPS / SSH)** | ابزارهای گرافیکی در ترمینال سرور یا SSH قابل اجرا نیستند. | تشخیص خودکار محیط Headless (زمانی که `DISPLAY`/`WAYLAND_DISPLAY` خالی باشد، `SSH_CONNECTION`/`SSH_TTY` ست باشد یا `AGY_HEADLESS=1`) همراه با تمام دستورات CLI (`up`، `scan --connect`، `exec -- agy`، `account`، `web`). |
-| **سختی نصب Python و وابستگی‌ها در نسخه قبلی** | نسخه قبلی نیازمند Python 3.8+، کتابخانه‌ها یا ابزار `openssl` بود. | **تک‌فایل باینری Go (`CGO_ENABLED=0`)** — بدون هیچ پیش‌نیاز خارجی، همراه با پنل وب داخلی و آپدیت خودکار تاییدشده با SHA-256 (`agyconnect update --apply`). |
+| **خطای `UNSUPPORTED_LOCATION` و محدودیت پلن رایگان** | سرورهای CloudCode گوگل وضعیت تحریم را در پاسخ `/v1internal:loadCodeAssist` (`ineligibleTiers` / `ineligible_tiers`) برمی‌گردانند. | اجرای پروکسی محلی انتخابی (`127.0.0.1:8899` با fallback تا `8909`) همراه با Root CA محلی که فیلدهای `ineligibleTiers` و `ineligible_tiers` را حذف می‌کند (پشتیبانی از `gzip`، `deflate` و `identity`). |
+| **نگرانی امنیتی از پروکسی‌های MITM عمومی** | پروکسی‌های معمولی کل ترافیک HTTPS سیستم شما را رمزگشایی می‌کنند. | **فقط ۳ دامنه مجاز (Strict Allowlist):** فقط دامنه‌های `daily-cloudcode-pa.googleapis.com`، `cloudcode-pa.googleapis.com` و `autopush-cloudcode-pa.googleapis.com` روی پورت `443` بازرسی می‌شوند. سایر ترافیک‌ها به‌صورت Raw TCP بدون رمزگشایی عبور می‌کنند. |
+| **خراب یا فیلتر بودن کانفیگ‌های VPN / V2Ray** | بسیاری از سرورهای عمومی به سرویس‌های گوگل دسترسی ندارند یا وسط کار قطع می‌شوند. | اسکنر داخلی **Xray-core** لینک‌های `vless://`، `vmess://`، `trojan://`، `ss://`، `socks5://`، `http://`، سابسکریپشن Base64 و لیست‌های رایگان (`top100`، `verified`، `fast` و...) را مستقیم روی **Antigravity**، **Gemini API** و **Google AI Studio** تست می‌کند. |
+| **نیاز به VPN مستقل + قطع و وصل شدن تونل** | اجرای کلاینت‌های VPN جداگانه باعث تداخل پورت یا قطعی بدون جایگزین می‌شود. | **سوپروایزر VPN داخلی** سریع‌ترین سرورها را رتبه‌بندی و متصل می‌کند، سلامت تونل و تداخل TUN (`172.19.0.*`، `198.18.*`، `198.19.*`) را پایش کرده و در صورت قطعی به‌صورت خودکار Failover انجام می‌دهد. |
+| **اختلال DPI / TLS و نیاز به آی‌پی تمیز** | شبکه‌های محدودکننده هندشیک TLS را مختل می‌کنند یا آی‌پی سرور را می‌بندند. | پروفایل **Anti-DPI** (`chrome` uTLS + `h2`/`http/1.1` ALPN + تکه‌تکه کردن TLS با `FragProxy`) و حالت **Clean-IP / Chained** (`--base`). |
+| **خراب شدن سشن هنگام تعویض اکانت گوگل** | اطلاعات اکانت Antigravity در چند بخش مختلف ذخیره می‌شود و کپی دستی باعث خطا می‌شود. | **سوئیچر اتمیک ۴ مخزن:** همگام‌سازی OS Keyring، فایل‌های `.gemini`، `app_storage.json` و دیتابیس SQLite `state.vscdb` با رمزنگاری DPAPI در ویندوز یا دسترسی `0600` و بازگشت خودکار (`.rollback.json`) در صورت بروز خطا. |
+| **استفاده در سرورهای لینوکس بدون گرافیک (VPS / SSH)** | ابزارهای صرفاً گرافیکی روی سرور و SSH قابل اجرا نیستند. | تشخیص خودکار محیط Headless (یا با `AGY_HEADLESS=1`) و ارائه کنترل کامل از طریق خط فرمان (`up`، `scan --connect`، `exec -- agy`، `account`، `web`). |
 
 ---
 
@@ -53,190 +100,152 @@
 
 ```mermaid
 flowchart LR
-    App["Antigravity Desktop / agy CLI"] -->|"HTTPS / Proxy (127.0.0.1:8899)"| Proxy["پروکسی انتخابی MITM"]
+    App["Antigravity Desktop / agy CLI"] -->|"HTTPS / Proxy (127.0.0.1:8899)"| Proxy["Selective MITM Proxy"]
     Proxy -->|"فقط ۳ دامنه CloudCode\n(حذف ineligibleTiers)"| Upstream
-    Proxy -->|"سایر دامنه‌ها\n(عبور مستقیم TCP بدون رمزگشایی)"| Upstream
-    Upstream["مسیردهی خروجی\n(مستقیم یا Xray VPN داخلی)"] -->|"Anti-DPI / Clean IP اختیاری"| Internet["Google CloudCode / Gemini / AI Studio"]
-    Sup["سوپروایزر VPN\n(پایش سلامت + Failover خودکار)"] -.->|"آپدیت زنده پروکسی"| Proxy
+    Proxy -->|"سایر دامنه‌ها\n(عبور Raw TCP بدون تغییر)"| Upstream
+    Upstream["Upstream Router\n(مستقیم یا Xray VPN داخلی)"] -->|"Anti-DPI / Clean IP اختیاری"| Internet["Google CloudCode / Gemini / AI Studio"]
+    Sup["VPN Supervisor\n(پایش سلامت + Failover خودکار)"] -.->|"تغییر آنی مسیر"| Proxy
     Web["پنل وب داخلی و REST API\n(127.0.0.1:8990)"] -.->|"توکن نشست / رمز عبور"| Proxy
-    Web -.->|"مدیریت استخر سرور و اکانت‌ها"| Sup
+    Web -.->|"مدیریت سرورها و اکانت‌ها"| Sup
 ```
 
 ---
 
-## دانلود و نصب سریع
+## پنل کنترل وب و داشبورد ترمینال
 
-فایل مناسب سیستم و پردازنده خود را از بخش [**Latest Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) دانلود کنید:
+اجرای دستور `agyconnect` (بدون زیرفرمان در سیستم‌عامل‌های دسکتاپ) سرویس پروکسی را در پس‌زمینه بالا آورده، داشبورد وب را در آدرس `http://127.0.0.1:8990/?token=<session-token>` باز می‌کند و یک **داشبورد زنده در ترمینال** با کلیدهای میانبر سریع نمایش می‌دهد (`[O]` باز کردن مرورگر، `[C]` کپی آدرس پنل وب، `[P]` کپی آدرس پروکسی، `[R]` بروزرسانی، `[Q]` خروج).
 
-| سیستم‌عامل | نام فایل | مناسب چه دستگاه‌هایی؟ |
-| :--- | :--- | :--- |
-| **Windows (64-bit)** | `AgyConnect-Windows-PC.exe` | تمام کامپیوترها و لپ‌تاپ‌های استاندارد ویندوز (`amd64` — Intel و AMD) |
-| **Windows (ARM64)** | `AgyConnect-Windows-Snapdragon.exe` | لپ‌تاپ‌های Snapdragon Copilot+ و Surface Pro X (`arm64`) |
-| **macOS (اپل سیلیکون)** | `AgyConnect-macOS-M-Series.zip` | تمام مک‌های سری M (`arm64` — M1، M2، M3، M4، M5 و...) |
-| **macOS (اینتل)** | `AgyConnect-macOS-Intel.zip` | مک‌های قدیمی‌تر با پردازنده Intel (`amd64`) |
-| **Linux (64-bit)** | `AgyConnect-Linux-PC.tar.gz` | کامپیوترها و سرورهای استاندارد لینوکس (`amd64`) |
-| **Linux (ARM64)** | `AgyConnect-Linux-ARM.tar.gz` | رزبری‌پای و سرورهای ARM64 لینوکس (`arm64`) |
+پنل وب از ۳ زبان **English**، **فارسی** و **Русский** پشتیبانی می‌کند و شامل ۴ بخش است:
 
-### ویندوز
-1. فایل `AgyConnect-Windows-PC.exe` (یا نسخه Snapdragon) را دانلود کنید.
-2. روی فایل **دابل‌کلیک** کنید (نیازی به باز کردن `cmd` نیست). سرویس پروکسی در پس‌زمینه اجرا شده و **پنل کنترل وب** در مرورگر باز می‌شود.
+1. **داشبورد (Dashboard):** نمایش وضعیت زنده **پروکسی محلی MITM**، **VPN داخلی و IP خروجی**، **اکانت فعال** (همراه با پلن و سهمیه باقیمانده)، **استخر سرورهای VPN** و **سلامت دسترسی به Antigravity / Gemini**.
+2. **VPN و اسکنر (VPN & Scanner):** اسکن لیست‌های رایگان، وارد کردن لینک سابسکریپشن یا کانفیگ‌های دستی (`vless://`، `vmess://`، `trojan://`، `ss://`، `socks5://`، `http://`)، فعال‌سازی **Anti-DPI**، بنچمارک و تعویض سرور با یک کلیک.
+3. **مدیریت اکانت‌ها (Accounts):** ذخیره اسنپ‌شات از سشن فعال، مشاهده **پلن و اعتبار باقیمانده (Quota)** اکانت‌ها، بررسی تداخل بین مخازن احراز هویت و جابه‌جایی یا حذف اکانت‌ها با قابلیت Rollback خودکار.
+4. **عیب‌یابی و آپدیت (Diagnostics & Updates):** اجرای `doctor`، نصب و آپدیت **Xray-core** (تاییدشده با SHA-256 همراه با نوار پیشرفت زنده)، مشاهده لاگ‌های زنده و آپدیت خودکار برنامه.
 
-### مک (macOS)
-**روش اول — نصب تک‌خطی در ترمینال (پیشنهادی — حل خودکار خطای Gatekeeper):**
-```bash
-curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
-agyconnect
-```
-
-**روش دوم — دانلود فایل ZIP:**
-1. فایل `AgyConnect-macOS-M-Series.zip` (یا `Intel`) را دانلود و استخراج کنید.
-2. روی **`Install-Mac.command`** دابل‌کلیک کنید *(در اجرای اول اگر مک هشدار داد، کلیک راست کرده و **Open** را بزنید)*.
-3. اسکریپت محدودیت quarantine را برمی‌دارد، باینری را امضای محلی می‌کند، `agyconnect` و `~/Applications/AgyConnect.app` را نصب کرده و پنل وب را باز می‌کند.
-
-### لینوکس (دسکتاپ و سرور VPS)
-**روش اول — نصب تک‌خطی:**
-```bash
-curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
-agyconnect
-```
-
-**روش دوم — دانلود فایل فشرده:**
-1. فایل `AgyConnect-Linux-PC.tar.gz` (یا `ARM`) را استخراج کنید.
-2. اسکریپت **`Install-Linux.sh`** (یا `Start-Linux.sh`) را اجرا کنید تا برنامه نصب شود و آیکون آن در منوی برنامه‌ها ساخته شود.
-
----
-
-## پنل کنترل وب
-
-با اجرای `agyconnect` (روی سیستم‌های دسکتاپ)، پنل وب داخلی در آدرس `http://127.0.0.1:8990/?token=<session-token>` باز می‌شود (اگر پورت `8990` اشغال باشد، پورت آزاد دیگری انتخاب می‌شود) و ۴ بخش دارد:
-
-1. **Dashboard:** نمایش زنده وضعیت **پروکسی محلی** (پورت، گواهی CA، اتصال به Antigravity)، **VPN داخلی و IP خروجی**، **اکانت فعال**، **استخر سرورها** و سلامت اتصال به اندپوینت‌های Antigravity و Gemini.
-2. **VPN & Scanner:** اسکن خودکار منابع رایگان، تست لینک سابسکریپشن یا کانفیگ دستی (`vless://`، `vmess://`، `trojan://`، `ss://`، `socks5://`، `http://`)، فعال‌سازی **Anti-DPI**، بنچمارک برترین سرورها و سوییچ تک‌کلیکی بین نودها.
-3. **Accounts:** ذخیره نشست فعلی، تشخیص تداخل هویت بین مخزن‌های سیستم، و جابه‌جایی یا حذف امن اکانت‌ها با قابلیت Rollback خودکار.
-4. **Diagnostics & Updates:** اجرای عیب‌یابی سیستم (`doctor`)، نصب/آپدیت **Xray-core** (با تایید SHA-256)، مشاهده لاگ‌ها و دریافت آپدیت‌های برنامه.
-
-### دسترسی به پنل وب روی سرور ریموت (VPS)
-- **از طریق SSH Tunnel (روش پیشنهادی و امن):**
+### دسترسی از راه دور به پنل وب (VPS)
+- **از طریق تونل SSH (روش پیشنهادی):**
   ```bash
   agyconnect web --no-browser
-  # سپس در کامپیوتر خودتان اجرا کنید:
+  # سپس در سیستم شخصی خود اجرا کنید:
   ssh -N -L 8990:127.0.0.1:8990 user@your-vps
   ```
-- **باز کردن مستقیم روی IP سرور (نیازمند رمز عبور):**
+- **دسترسی مستقیم با رمز عبور:**
   ```bash
   agyconnect web --listen 0.0.0.0:8990 --password "your-strong-password"
   ```
-  *(برای امنیت، اجرای پنل روی آدرس غیرلوپ‌بک بدون `--password` مسدود شده است.)*
+  *(اتصال روی آدرس‌های غیرلوپ‌بک بدون `--password` مجاز نیست.)*
 
 ---
 
 ## مرجع کامل دستورات CLI
 
-### فلگ‌های عمومی (Global Flags)
-- `--port <int>` — تعیین پورت ترجیحی پروکسی محلی (پیش‌فرض: `8899` یا متغیر `AGY_PROXY_PORT`).
-- `--dir <path>` — تغییر پوشه ذخیره تنظیمات و داده‌ها (پیش‌فرض: `AGY_PROXY_DIR` یا `~/.config/agy-proxy`).
+### فلگ‌های عمومی
+- `--port <int>` — پورت دلخواه برای پروکسی محلی MITM (پیش‌فرض: `8899` یا متغیر `AGY_PROXY_PORT`).
+- `--dir <path>` — تغییر مسیر پوشه تنظیمات (پیش‌فرض: `AGY_PROXY_DIR` یا `~/.config/agy-proxy`).
 
 ### دستورات اصلی و پروکسی
-| دستور | توضیح | فلگ‌ها و مثال‌های کاربردی |
+| دستور | توضیح | مثال و فلگ‌های مهم |
 | :--- | :--- | :--- |
-| `agyconnect` | اجرای پروکسی + پنل وب (دسکتاپ) یا خلاصه وضعیت (سرور Headless) | `agyconnect` |
-| `agyconnect up` | اجرای سرویس پروکسی در پس‌زمینه | `--launch` (اجرای هم‌زمان Antigravity)، `--service` (فعال‌سازی اجرای خودکار سیستم) |
+| `agyconnect` | اجرای پروکسی + پنل وب + داشبورد ترمینال (دسکتاپ)، منوی تعاملی (Headless TTY) یا خلاصه وضعیت | `agyconnect` |
+| `agyconnect menu` | باز کردن منوی شماره‌دار تعاملی در ترمینال | `agyconnect menu` |
+| `agyconnect up` | اجرای سرویس پروکسی در پس‌زمینه | `--launch` (اجرای Antigravity)، `--service` (اجرای خودکار با بوت) |
 | `agyconnect down` | توقف سرویس پروکسی، واچر و تونل‌های VPN | `agyconnect down` |
-| `agyconnect status` | نمایش وضعیت پروکسی، VPN، سرویس و اکانت فعال | `agyconnect status` |
-| `agyconnect doctor` | عیب‌یابی کامل سیستم، گواهی CA، پورت و مخزن‌ها | `agyconnect doctor` |
-| `agyconnect check-ip` | تست دسترسی به Google، Antigravity و نمایش Geo-IP خروجی | `--proxy <url>` |
+| `agyconnect status` | نمایش وضعیت پروکسی، VPN، سرویس سیستم‌عامل و اکانت فعال | `agyconnect status` |
+| `agyconnect doctor` | بررسی سلامت کامل سیستم، گواهی CA، پورت‌ها و مخازن اکانت | `agyconnect doctor` |
+| `agyconnect check-ip` | تست دسترسی به گوگل، اندپوینت‌های Antigravity و موقعیت IP خروجی | `--proxy <url>` |
 | `agyconnect exec -- <cmd>` | اجرای هر دستور با تزریق خودکار متغیرهای پروکسی و CA | `agyconnect exec -- agy` |
-| `agyconnect proxy` | اجرای پیش‌زمینه (Foreground) پروکسی + سوپروایزر VPN | `--strict-port`، `--upstream <url>` |
-| `agyconnect watch` | اجرای واچر اتصال خودکار به Antigravity | `agyconnect watch` |
-| `agyconnect web` | اجرای سرور پنل کنترل وب | `--listen 127.0.0.1:8990`، `--password <pass>`، `--no-browser` |
-| `agyconnect install-xray` | دانلود و تایید SHA-256 هسته رسمی Xray-core | `--proxy <url>` |
-| `agyconnect update` | بررسی و نصب خودکار آخرین نسخه از GitHub | `--apply`، `--proxy <url>` |
-| `agyconnect version` | نمایش نسخه و کامیت فعلی | `agyconnect version` |
+| `agyconnect proxy` | اجرای پروکسی MITM + سوپروایزر VPN در پیش‌زمینه | `--strict-port`، `--upstream <url>` |
+| `agyconnect watch` | پایش و اتصال خودکار به فرآیند Antigravity در پیش‌زمینه | `agyconnect watch` |
+| `agyconnect web` | راه‌اندازی سرور پنل وب داخلی | `--listen 127.0.0.1:8990`، `--password <pass>`، `--no-browser` |
+| `agyconnect install-xray` | دانلود و تایید امضای SHA-256 هسته رسمی Xray-core | `--proxy <url>` |
+| `agyconnect update` | بررسی و نصب نسخه جدید از GitHub Releases | `--apply`، `--proxy <url>` |
+| `agyconnect version` | نمایش نسخه و کامیت گیت | `agyconnect version` |
 
 ### دستورات اسکنر و VPN داخلی
 ```bash
-# اسکن منابع رایگان و اتصال خودکار به سریع‌ترین سرور سالم
+# اسکن کانفیگ‌های رایگان و اتصال خودکار به سریع‌ترین سرور
 agyconnect scan --connect
 
-# اسکن منبع مشخص با هم‌زمانی بالا و ذخیره خروجی در فایل
+# اسکن از منبع مشخص با همزمانی دلخواه و خروجی گرفتن از لینک‌های سالم
 agyconnect scan --source top100 --concurrency 16 --top 5 --out healthy.txt --format links
 
-# اسکن Clean-IP / زنجیره‌ای با یک کانفیگ پایه
+# تست آی‌پی تمیز (Clean-IP) روی یک کانفیگ پایه با فعال‌سازی Anti-DPI
 agyconnect scan clean_ips.txt --base "vless://..." --anti-dpi --connect
 
-# مدیریت استخر سرورهای VPN داخلی
+# مدیریت استخر سرورهای VPN
 agyconnect vpn status              # نمایش لیست سرورها و نود فعال
-agyconnect vpn setup <links-or-url># ذخیره لینک‌ها/سابسکریپشن در استخر و اتصال
-agyconnect vpn switch 2            # سوییچ به سرور شماره ۲
-agyconnect vpn next                # سوییچ اضطراری (Failover) به سرور بعدی
+agyconnect vpn setup <links-or-url># ذخیره لینک‌ها یا سابسکریپشن و اتصال
+agyconnect vpn switch 2            # تغییر به سرور شماره ۲
+agyconnect vpn next                # پرش به سرور بعدی در لیست
 agyconnect vpn off                 # خاموش کردن VPN داخلی
-agyconnect vpn clear               # خاموش کردن VPN و پاک‌سازی استخر سرورها
+agyconnect vpn clear               # خاموش کردن VPN و پاک‌سازی لیست ذخیره شده
 ```
 
-منابع پیش‌فرض `--source`: `default`، `top100`، `verified`، `fast`، `secure`، `all`، `heavy`، `vless`، `vmess`، `trojan`، `ss`.
+منابع پشتیبانی‌شده برای `--source`: `default`، `top100`، `verified`، `fast`، `secure`، `all`، `heavy`، `vless`، `vmess`، `trojan`، `ss`.  
 فرمت‌های خروجی `--format`: `links`، `base64`، `json`، `xray`.
 
-### دستورات مدیریت اکانت‌ها
+### دستورات مدیریت چند اکانت
 ```bash
-agyconnect account list                    # لیست اکانت‌های ذخیره‌شده و اکانت فعال
-agyconnect account save [name]             # ذخیره نشست فعلی Antigravity
-agyconnect account switch <name>           # سوییچ به اکانت دیگر و اجرای مجدد Antigravity
+agyconnect account list                    # لیست پروفایل‌ها، اکانت فعال و سهمیه باقیمانده
+agyconnect account quota [name]            # دریافت سهمیه و اعتبار باقیمانده اکانت‌ها (--json برای خروجی JSON)
+agyconnect account save [name]             # ذخیره وضعیت اکانت فعلی
+agyconnect account switch <name>           # تعویض اکانت و راه‌اندازی مجدد Antigravity
 agyconnect account switch <name> --no-restart
-agyconnect account delete <name>           # حذف پروفایل ذخیره‌شده
-agyconnect account doctor                  # بررسی تداخل هویت در ۴ مخزن سیستم
+agyconnect account delete <name>           # حذف پروفایل ذخیره شده
+agyconnect account doctor                  # بررسی سلامت ۴ مخزن احراز هویت
 ```
 
 ---
 
-## متغیرهای محیطی و ساختار فایل‌ها
+## تنظیمات و مسیرهای ذخیره
 
-| متغیر | کاربرد | مقدار پیش‌فرض |
+| متغیر محیطی | کاربرد | مقدار پیش‌فرض |
 | :--- | :--- | :--- |
-| `AGY_PROXY_DIR` | تغییر مسیر پوشه تنظیمات و وضعیت AgyConnect | `~/.config/agy-proxy` |
-| `AGY_PROXY_PORT` | پورت ترجیحی پروکسی محلی | `8899` (fallback روی `8899..8909`) |
-| `AGY_HEADLESS` | اجبار به اجرای حالت بدون رابط گرافیکی (`1`) | تشخیص خودکار در لینوکس/SSH |
+| `AGY_PROXY_DIR` | تغییر مسیر ذخیره فایل‌های AgyConnect | `~/.config/agy-proxy` |
+| `AGY_PROXY_PORT` | پورت پیش‌فرض پروکسی محلی MITM | `8899` (تلاش خودکار تا `8909`) |
+| `AGY_HEADLESS` | اجبار به اجرای حالت خط فرمان (`1`) | تشخیص خودکار در لینوکس بدون گرافیک یا SSH |
 
-تمام فایل‌های زمان اجرا در مسیر `~/.config/agy-proxy/` (یا `AGY_PROXY_DIR`) نگهداری می‌شوند:
-- `ca/` — گواهی Root CA تولیدشده به‌صورت محلی (`ca.crt`، `ca.key`، `ca-bundle.pem`) و گواهی‌های موقت (`leaves/`).
-- `accounts/` — بکاپ نشست‌های اکانت (رمزنگاری‌شده یا با دسترسی محدود).
-- `bin/` — فایل باینری `xray` تاییدشده با SHA-256.
-- `vpn_state.json`، `vpn_runtime.json`، `configs.txt` — اطلاعات استخر سرورها و وضعیت VPN.
+تمامی فایل‌های اجرایی و تنظیمات در مسیر `~/.config/agy-proxy/` (یا `AGY_PROXY_DIR`) نگهداری می‌شوند:
+- `ca/` — گواهی Root CA محلی (`ca.crt`، `ca.key`، `ca-bundle.pem`) و گواهی‌های موقت (`leaves/`).
+- `accounts/` — اسنپ‌شات‌های رمزنگاری‌شده اکانت‌ها.
+- `bin/` — فایل اجرایی `xray` (تاییدشده با SHA-256).
+- `vpn_state.json`، `vpn_runtime.json`، `configs.txt` — وضعیت و استخر سرورهای VPN.
 - `proxy.port`، `proxy.pid`، `proxy.token`، `proxy.log` — وضعیت سرویس پروکسی و توکن کنترل (`0600`).
 
 ---
 
 ## سوالات متداول (FAQ)
 
-### AgyConnect v2 چطور خطای `UNSUPPORTED_LOCATION` را در Google Antigravity حل می‌کند؟
-هنگامی که Antigravity یا `agy` CLI درخواست `/v1internal:loadCodeAssist` را به سرورهای CloudCode گوگل می‌فرستد، پروکسی محلی AgyConnect فیلدهای `ineligibleTiers` و `ineligible_tiers` را از پاسخ JSON حذف می‌کند. با عبور هم‌زمان ترافیک از یک نود سالم VPN/پروکسی، دسترسی به‌درستی برقرار می‌شود.
+### AgyConnect v2 چطور خطای `UNSUPPORTED_LOCATION` را در Google Antigravity رفع می‌کند؟
+هنگامی که Antigravity یا `agy` CLI درخواست `/v1internal:loadCodeAssist` را به سرورهای CloudCode گوگل می‌فرستد، پروکسی انتخابی AgyConnect فیلدهای `ineligibleTiers` و `ineligible_tiers` را از پاسخ JSON حذف می‌کند. در ترکیب با یک مسیر شبکه یا VPN سالم، دسترسی بدون محدودیت برقرار می‌شود.
 
-### آیا AgyConnect تمام ترافیک HTTPS سیستم من را رمزگشایی می‌کند؟
-خیر. AgyConnect v2 یک **لیست سفید ۳ دامنه‌ای** دارد و *فقط* دامنه‌های `daily-cloudcode-pa.googleapis.com`، `cloudcode-pa.googleapis.com` و `autopush-cloudcode-pa.googleapis.com` را روی پورت `443` بازرسی می‌کند. سایر دامنه‌ها بدون رمزگشایی به‌صورت Raw TCP عبور می‌کنند و کلید خصوصی CA هرگز از دستگاه شما خارج نمی‌شود. جزئیات بیشتر در [SECURITY.md](SECURITY.md).
+### آیا استفاده از AgyConnect امن است؟ آیا تمام ترافیک من رمزگشایی می‌شود؟
+خیر. AgyConnect v2 تنها **۳ دامنه مجاز** (`daily-cloudcode-pa.googleapis.com`، `cloudcode-pa.googleapis.com` و `autopush-cloudcode-pa.googleapis.com`) روی پورت `443` را بررسی می‌کند. سایر ترافیک‌ها به‌صورت Raw TCP عبور می‌کنند و کلید خصوصی CA هرگز از سیستم شما خارج نمی‌شود. جزئیات بیشتر در [SECURITY.md](SECURITY.md) آمده است.
 
-### چرا بعد از ری‌استارت سیستم، VPN داخلی به‌صورت خودکار خاموش می‌شود؟
-این رفتار عمدی است (مطابق [INVARIANTS.md](INVARIANTS.md)) تا سیستم پس از روشن شدن مجدد، ناخواسته به یک تونل قدیمی یا قطع‌شده متصل نماند.
+### چرا پس از ریستارت سیستم، VPN داخلی خاموش می‌شود؟
+طبق قوانین طراحی ([INVARIANTS.md](INVARIANTS.md))، وضعیت VPN داخلی در بوت جدید سیستم‌عامل به‌صورت خودکار غیرفعال می‌شود تا سیستم با مسیر پروکسی قدیمی یا ازکارافتاده بالا نیاید.
 
-### چطور از AgyConnect روی سرور لینوکس (VPS) استفاده کنم؟
-با دستور `curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash` نصب کنید، سپس با `agyconnect scan --connect` بهترین سرور را وصل کنید و ابزارها را با `agyconnect exec -- agy` اجرا نمایید. برای دیدن داشبورد وب، `agyconnect web --no-browser` را اجرا و پورت `8990` را روی SSH فوروارد کنید.
+### چطور روی سرور لینوکس (VPS) بدون محیط گرافیکی از برنامه استفاده کنم؟
+با دستور `curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash` نصب کنید، `agyconnect scan --connect` (یا `agyconnect up`) را بزنید و دستورات خود را با `agyconnect exec -- agy` اجرا کنید. برای مشاهده پنل وب نیز `agyconnect web --no-browser` را اجرا و پورت `8990` را روی SSH فوروارد کنید.
 
 ---
 
 ## ساخت از سورس (Build from Source)
 
-نیازمند **Go 1.23+** (نسخه CI: **Go 1.25**):
+نیازمند **Go 1.23+** (در CI از **Go 1.25** استفاده می‌شود):
 
 ```bash
 git clone https://github.com/javadSharifi/AgyConnect.git
 cd AgyConnect
 
-# بررسی کد و اجرای تست‌ها با race detector
+# بررسی کد و اجرای تست‌ها
 make vet
 make test
 
-# ساخت فایل اجرایی استاتیک برای سیستم فعلی (خروجی در bin/agyconnect)
+# ساخت فایل اجرایی برای سیستم‌عامل فعلی (خروجی در bin/agyconnect)
 make build
 
-# ساخت خروجی برای همه ۶ پلتفرم و معماری (خروجی در dist/)
+# ساخت باینری برای تمام ۶ پلتفرم (خروجی در dist/)
 make build-all
 ```
 
@@ -244,6 +253,6 @@ make build-all
 
 ## مشارکت، امنیت و پشتیبانی
 
-- **مشارکت در توسعه:** پیش از ارسال Pull Request فایل‌های [CONTRIBUTING.md](CONTRIBUTING.md) و [INVARIANTS.md](INVARIANTS.md) را بخوانید.
-- **امنیت:** برای آشنایی با معماری امنیت و گزارش محرمانه باگ‌ها به [SECURITY.md](SECURITY.md) مراجعه کنید.
-- **گروه تلگرام:** [عضویت در گروه پشتیبانی و گفتگو](https://t.me/+oaiLS5lL1bk3OTk0)
+- **مشارکت در توسعه:** پیش از ارسال Pull Request فایل‌های [CONTRIBUTING.md](CONTRIBUTING.md) و [INVARIANTS.md](INVARIANTS.md) را مطالعه کنید.
+- **امنیت:** برای آشنایی با معماری امنیت و گزارش آسیب‌پذیری‌ها [SECURITY.md](SECURITY.md) را ببینید.
+- **گروه پشتیبانی:** به [گروه تلگرام AgyConnect](https://t.me/+oaiLS5lL1bk3OTk0) بپیوندید.

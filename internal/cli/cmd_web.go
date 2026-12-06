@@ -9,6 +9,7 @@ import (
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/api"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 	"github.com/javadSharifi/AgyConnect/v2/internal/sysproxy"
 	"github.com/spf13/cobra"
@@ -26,6 +27,10 @@ func newWebCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := launcher.AcquireSingleInstance(cmd.Context(), paths, opts.port); err != nil {
+				return err
+			}
+			defer launcher.ReleaseSingleInstance()
 			exe, _ := os.Executable()
 			shutdownCh := make(chan struct{}, 1)
 			srv, err := api.NewServer(api.Options{

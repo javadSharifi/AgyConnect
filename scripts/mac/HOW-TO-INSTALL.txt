@@ -1,0 +1,70 @@
+====================================================================
+  AgyConnect - macOS Installation Guide / راهنمای نصب در مک (macOS)
+====================================================================
+
+--------------------------------------------------------------------
+  فارسی (Persian)
+--------------------------------------------------------------------
+
+چرا مک با دبل‌کلیک ارور می‌دهد؟
+وقتی فایل ZIP را از اینترنت دانلود می‌کنید، macOS به‌صورت خودکار
+فایل‌ها را قرنطینه (Gatekeeper) می‌کند. برای نصب راحت، از روش ۱ استفاده کنید:
+
+✅ روش ۱ (ساده‌ترین و سریع‌ترین - کپی و پیست در ترمینال):
+1. ترمینال (Terminal) را باز کنید:
+   کلیدهای Cmd + Space را بزنید، بنویسید Terminal و Enter بزنید.
+2. اگر فایل را در Downloads اکسترکت کرده‌اید، دستور زیر را کپی و در ترمینال پیست کنید و Enter بزنید:
+
+   cd ~/Downloads/AgyConnect-macOS-* && xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+
+   (نکته: اگر پوشه جای دیگری است، اول در ترمینال بنویسید cd و یک فاصله بزنید،
+   پوشه اکسترکت‌شده را با موس بکشید داخل ترمینال و Enter بزنید، سپس این دستور را اجرا کنید:)
+
+   xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+
+✅ روش ۲ (نصب آنلاین تک‌خطی در ترمینال):
+   curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash && agyconnect
+
+✅ روش ۳ (بدون ترمینال - کلیک راست):
+1. روی فایل Install-Mac.command کلیک راست کنید و گزینه Open را بزنید.
+2. اگر باز هم پیام خطا داد:
+   وارد System Settings > Privacy & Security شوید، پایین صفحه بروید
+   و کنار Install-Mac.command روی Open Anyway کلیک کنید.
+
+🚀 اجرای برنامه در دفعات بعدی:
+- از طریق Spotlight (کلیدهای Cmd + Space) عبارت AgyConnect را جستجو و اجرا کنید،
+- یا از پوشه Applications داخل یوزر (~/Applications/AgyConnect.app) باز کنید،
+- یا در ترمینال دستور agyconnect را بزنید.
+
+
+--------------------------------------------------------------------
+  English
+--------------------------------------------------------------------
+
+Why does macOS block double-clicking?
+macOS automatically adds a Gatekeeper quarantine flag to files
+downloaded from the internet. Use Method 1 for a quick, hassle-free install:
+
+✅ Method 1 (Easiest - Copy & Paste in Terminal):
+1. Open Terminal (press Cmd + Space, type Terminal, press Enter).
+2. If you extracted the ZIP in your Downloads folder, copy & paste this command:
+
+   cd ~/Downloads/AgyConnect-macOS-* && xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+
+   (Tip: If you extracted it elsewhere, type `cd ` with a space, drag the
+   extracted folder into Terminal, press Enter, then run:)
+
+   xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+
+✅ Method 2 (One-line Online Install):
+   curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash && agyconnect
+
+✅ Method 3 (Without Terminal - Right-click):
+1. Right-click (or Control-click) Install-Mac.command and select Open.
+2. If macOS still blocks it, go to:
+   System Settings -> Privacy & Security -> scroll down -> click "Open Anyway".
+
+🚀 Launching AgyConnect next time:
+- Search "AgyConnect" in Spotlight (Cmd + Space),
+- Or open ~/Applications/AgyConnect.app,
+- Or run `agyconnect` in Terminal.

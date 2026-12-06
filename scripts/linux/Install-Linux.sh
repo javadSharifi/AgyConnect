@@ -14,6 +14,20 @@ mkdir -p "$INSTALL_DIR"
 cp -f "$BIN_SRC" "${INSTALL_DIR}/agyconnect"
 chmod +x "${INSTALL_DIR}/agyconnect"
 
+# Ensure ~/.local/bin is in PATH for bash/zsh/profile
+for rc in "${HOME}/.bashrc" "${HOME}/.zshrc" "${HOME}/.profile"; do
+  if [ -f "$rc" ] && ! grep -q '\.local/bin' "$rc"; then
+    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
+  fi
+done
+
+# Install application icon
+ICON_DIR="${HOME}/.local/share/icons/hicolor/512x512/apps"
+mkdir -p "$ICON_DIR"
+if [ -f "${SCRIPT_DIR}/icon.png" ]; then
+  cp -f "${SCRIPT_DIR}/icon.png" "${ICON_DIR}/agyconnect.png"
+fi
+
 # Create desktop entry so AgyConnect can be launched with one click from app menu
 DESKTOP_DIR="${HOME}/.local/share/applications"
 mkdir -p "$DESKTOP_DIR"
@@ -23,6 +37,7 @@ Type=Application
 Name=AgyConnect
 Comment=Selective MITM Proxy, Built-in VPN & Account Switcher
 Exec=${INSTALL_DIR}/agyconnect
+Icon=agyconnect
 Terminal=false
 Categories=Network;Utility;
 StartupNotify=false

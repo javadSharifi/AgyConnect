@@ -61,6 +61,8 @@ cat > "${APP_DIR}/Contents/Info.plist" << 'PLIST'
   <string>AgyConnect</string>
   <key>CFBundleDisplayName</key>
   <string>AgyConnect</string>
+  <key>CFBundleIconFile</key>
+  <string>AgyConnect</string>
   <key>CFBundleVersion</key>
   <string>2.0.0</string>
   <key>CFBundleShortVersionString</key>
@@ -70,16 +72,34 @@ cat > "${APP_DIR}/Contents/Info.plist" << 'PLIST'
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>LSUIElement</key>
-  <false/>
+  <true/>
 </dict>
 </plist>
 PLIST
 
 cat > "${APP_DIR}/Contents/MacOS/AgyConnect" << LAUNCHER
 #!/usr/bin/env bash
-exec "${INSTALL_DIR}/agyconnect"
+UI_URL="http://127.0.0.1:8990"
+
+if curl -sf --max-time 1 "\${UI_URL}/" >/dev/null 2>&1; then
+  open "\${UI_URL}"
+  exit 0
+fi
+
+nohup "${INSTALL_DIR}/agyconnect" </dev/null >/dev/null 2>&1 &
+for _ in {1..20}; do
+  if curl -sf --max-time 1 "\${UI_URL}/" >/dev/null 2>&1; then
+    exit 0
+  fi
+  sleep 0.25
+done
+open "\${UI_URL}"
 LAUNCHER
 chmod +x "${APP_DIR}/Contents/MacOS/AgyConnect"
+if [ -f "${SCRIPT_DIR}/icon.icns" ]; then
+  cp -f "${SCRIPT_DIR}/icon.icns" "${APP_DIR}/Contents/Resources/AgyConnect.icns"
+fi
+touch "$APP_DIR"
 xattr -cr "$APP_DIR" 2>/dev/null || true
 if command -v codesign >/dev/null 2>&1; then
   codesign --force --deep --sign - "$APP_DIR" 2>/dev/null || true

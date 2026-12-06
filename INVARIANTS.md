@@ -8,8 +8,8 @@ Every phase and package in `v2/` MUST obey these non-negotiable invariants:
 - **Standard Library First:** Minimize external dependencies; keep core packages `CGO_ENABLED=0` compatible.
 
 ## 2. Dual Mode (Desktop & Headless)
-- **Desktop Mode:** Opens the embedded Web UI bound to `127.0.0.1` protected by a session token.
-- **Headless Mode:** On headless Linux/VPS (`DISPLAY` and `WAYLAND_DISPLAY` empty, `SSH_CONNECTION`/`SSH_TTY` set, or `AGY_HEADLESS=1`), run full CLI (`up`, `down`, `status`, `scan`, `account`, `exec -- agy ...`) and NEVER attempt to open a browser unless `web --listen 0.0.0.0:... --password ...` is explicitly requested.
+- **Desktop Mode:** Opens the embedded Web UI bound to `127.0.0.1` protected by a session token, alongside the live terminal dashboard.
+- **Headless Mode:** On headless Linux/VPS (`DISPLAY` and `WAYLAND_DISPLAY` empty, `SSH_CONNECTION`/`SSH_TTY` set, or `AGY_HEADLESS=1`), open the interactive numbered menu (`agyconnect menu`) on an interactive TTY or print status/run full CLI (`up`, `down`, `status`, `scan`, `account`, `exec -- agy ...`) and NEVER attempt to open a browser unless `web --listen 0.0.0.0:... --password ...` is explicitly requested.
 
 ## 3. Proxy & MITM
 - **Strict MITM Allowlist:** Decrypt ONLY `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `autopush-cloudcode-pa.googleapis.com` on port `443`. All other hosts/ports MUST use raw TCP passthrough.
@@ -18,7 +18,7 @@ Every phase and package in `v2/` MUST obey these non-negotiable invariants:
 - **Control Endpoints:** Protect `POST /_agy_vpn_reload` and `GET /_agy_vpn_status` with both `Host` validation and `X-Agy-Token` matching `proxy.token` (persisted with mode `0600`).
 
 ## 4. Accounts & Credential Sync
-- **Zero Network Calls:** Decode JWT/OAuth tokens locally only.
+- **Zero Network Calls for Token Decoding:** Decode JWT/OAuth tokens locally only (explicit quota checks query CloudCode via `QuotaClient`).
 - **Encoding & Store Sync:** Support `go-keyring-base64:` and sync all 4 stores (Keyring + `.gemini` files + `app_storage.json` + SQLite `state.vscdb`), with graceful fallback when D-Bus/Keyring is absent on headless Linux.
 - **Encrypted Persistence & Locking:** Encrypt persisted tokens (DPAPI on Windows, `0600` on POSIX) including rollback files; delete `.rollback.json` after a successful switch. Use OS-level file locking for state mutations.
 
@@ -34,7 +34,7 @@ Every phase and package in `v2/` MUST obey these non-negotiable invariants:
 
 ## 7. Launcher & Services
 - **Process Management:** Enumerate Windows process trees via Win32 Toolhelp API (never spawn PowerShell in a loop).
-- **Markers & Lifecycle:** Respect `.disabled` markers. Stop and start BOTH proxy and watchdog services together on macOS/Linux.
+- **Single Instance & Markers:** Enforce system-wide single-instance takeover for primary daemons/UI (`AcquireSingleInstance`), respect `.disabled` markers, and stop/start BOTH proxy and watchdog services together on macOS/Linux.
 
 ## 8. Quality Gate
 - **Checks:** Every phase MUST pass `go vet ./...` and `go test -race ./...`.

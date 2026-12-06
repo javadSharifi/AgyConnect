@@ -3,6 +3,12 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
+	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
+	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
+	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 )
 
 func (s *Server) handleAccountsList(w http.ResponseWriter, r *http.Request) {
@@ -123,4 +129,64 @@ func (s *Server) handleAccountsAddCancel(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+func (s *Server) quotaClient() *accounts.QuotaClient {
+	var httpClient *http.Client
+	if raw := vpn.GetActiveProxyURL(s.opts.Paths); raw != "" {
+		if proxyCfg, err := netutil.ParseProxyURL(raw); err == nil && proxyCfg != nil {
+			httpClient = netutil.NewHTTPClient(proxyCfg, 15*time.Second, nil)
+		}
+	}
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	return accounts.NewQuotaClient(httpClient)
+}
+
+func (s *Server) handleAccountsQuota(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	var req struct {
+		Name    string `json:"name"`
+		IfStale bool   `json:"if_stale"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	_ = json.NewDecoder(r.Body).Decode(&req)
+
+	client := s.quotaClient()
+	name := strings.TrimSpace(req.Name)
+	if name != "" {
+		snap, err := s.accounts.RefreshAccountQuota(r.Context(), client, name)
+		if err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"name":  name,
+			"quota": snap,
+		})
+		return
+	}
+
+	var (
+		active accounts.ActiveStatus
+		list   []accounts.AccountSummary
+		err    error
+	)
+	if req.IfStale {
+		active, list, err = s.accounts.RefreshStaleQuotas(r.Context(), client, 60*time.Second)
+	} else {
+		active, list, err = s.accounts.RefreshAllQuotas(r.Context(), client)
+	}
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"active":   active,
+		"accounts": list,
+	})
 }

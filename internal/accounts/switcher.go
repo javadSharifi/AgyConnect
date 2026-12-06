@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
@@ -179,6 +180,7 @@ func (m *Manager) GetActiveStatus() (ActiveStatus, error) {
 	for _, p := range profiles {
 		if fp != "" && p.Fingerprint == fp {
 			status.ProfileName = p.Name
+			status.Quota = p.Quota
 			if status.Email == "" {
 				status.Email = p.Email
 			}
@@ -188,6 +190,7 @@ func (m *Manager) GetActiveStatus() (ActiveStatus, error) {
 	for _, p := range profiles {
 		if email != "" && NormalizeEmail(p.Email) == NormalizeEmail(email) {
 			status.ProfileName = p.Name
+			status.Quota = p.Quota
 			if fp != "" && fp != p.Fingerprint {
 				// Sync refreshed local token into saved profile.
 				p.Fingerprint = fp
@@ -220,6 +223,7 @@ func (m *Manager) ListAccounts() (ActiveStatus, []AccountSummary, error) {
 			SavedAt:        p.SavedAt,
 			LastSwitchedAt: p.LastSwitchedAt,
 			Active:         active.SignedIn && active.ProfileName == p.Name,
+			Quota:          p.Quota,
 		})
 	}
 	sort.Slice(summaries, func(i, j int) bool {
@@ -388,4 +392,111 @@ func (m *Manager) DeleteAccount(name string) error {
 		return fmt.Errorf("delete profile %q: %w", name, err)
 	}
 	return nil
+}
+
+// RefreshAccountQuota fetches live remaining quota for a saved profile (or the active session if name is empty).
+func (m *Manager) RefreshAccountQuota(ctx context.Context, client *QuotaClient, name string) (*QuotaSnapshot, error) {
+	if client == nil {
+		client = NewQuotaClient(nil)
+	}
+	if name == "" {
+		st := m.CaptureLiveState()
+		snap, _ := client.FetchQuotaForState(ctx, &st)
+		if active, err := m.GetActiveStatus(); err == nil && active.ProfileName != "" {
+			if prof, err := m.loadProfile(active.ProfileName); err == nil {
+				prof.Quota = snap
+				_ = m.saveProfile(prof)
+			}
+		}
+		return snap, nil
+	}
+	if err := ValidateProfileName(name); err != nil {
+		return nil, err
+	}
+	prof, err := m.loadProfile(name)
+	if err != nil {
+		return nil, fmt.Errorf("load profile %q: %w", name, err)
+	}
+	snap, updated := client.FetchQuotaForState(ctx, &prof.State)
+	prof.Quota = snap
+	if updated {
+		prof.Fingerprint = stateFingerprint(prof.State)
+	}
+	if err := m.saveProfile(prof); err != nil {
+		return snap, err
+	}
+	return snap, nil
+}
+
+// RefreshAllQuotas fetches live remaining quota for all saved profiles (and active session if unsaved).
+func (m *Manager) RefreshAllQuotas(ctx context.Context, client *QuotaClient) (ActiveStatus, []AccountSummary, error) {
+	return m.RefreshStaleQuotas(ctx, client, 0)
+}
+
+// RefreshStaleQuotas refreshes quota only for profiles whose cached quota is missing or older than maxAge.
+// If maxAge <= 0, all profiles are refreshed.
+func (m *Manager) RefreshStaleQuotas(ctx context.Context, client *QuotaClient, maxAge time.Duration) (ActiveStatus, []AccountSummary, error) {
+	if client == nil {
+		client = NewQuotaClient(nil)
+	}
+	profiles, err := m.loadAllProfiles()
+	if err != nil {
+		return ActiveStatus{}, nil, err
+	}
+
+	sem := make(chan struct{}, 3)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+
+	for _, prof := range profiles {
+		if maxAge > 0 && !isQuotaStale(prof.Quota, maxAge) {
+			continue
+		}
+		wg.Add(1)
+		go func(p *Profile) {
+			defer wg.Done()
+			select {
+			case sem <- struct{}{}:
+				defer func() { <-sem }()
+			case <-ctx.Done():
+				return
+			}
+			snap, updated := client.FetchQuotaForState(ctx, &p.State)
+			p.Quota = snap
+			if updated {
+				p.Fingerprint = stateFingerprint(p.State)
+			}
+			mu.Lock()
+			_ = m.saveProfile(p)
+			mu.Unlock()
+		}(prof)
+	}
+	wg.Wait()
+
+	active, summaries, err := m.ListAccounts()
+	if err != nil {
+		return active, summaries, err
+	}
+	if active.SignedIn && (active.Quota == nil || (maxAge > 0 && isQuotaStale(active.Quota, maxAge))) {
+		st := m.CaptureLiveState()
+		snap, _ := client.FetchQuotaForState(ctx, &st)
+		active.Quota = snap
+	}
+	return active, summaries, nil
+}
+
+func isQuotaStale(q *QuotaSnapshot, maxAge time.Duration) bool {
+	if q == nil || q.ObservedAt == "" {
+		return true
+	}
+	t, err := time.Parse(time.RFC3339, q.ObservedAt)
+	if err != nil {
+		return true
+	}
+	return time.Since(t) > maxAge
+}
+
+func stateFingerprint(st LiveState) string {
+	_, _, fp, _ := inspectLiveState(st)
+	return fp
 }

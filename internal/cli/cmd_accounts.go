@@ -1,11 +1,19 @@
 package cli
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
+	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
+	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 	"github.com/spf13/cobra"
 )
 
@@ -26,21 +34,39 @@ func newAccountCmd(opts *rootOpts) *cobra.Command {
 		Use:   "list",
 		Short: "List saved accounts and active session",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			paths, err := resolvePaths(opts)
+			if err != nil {
+				return err
+			}
 			mgr, err := makeMgr()
 			if err != nil {
 				return err
 			}
-			active, list, err := mgr.ListAccounts()
+			qCtx, cancel := context.WithTimeout(cmd.Context(), 8*time.Second)
+			active, list, err := mgr.RefreshStaleQuotas(qCtx, newQuotaClientForPaths(paths), 60*time.Second)
+			cancel()
 			if err != nil {
-				return err
+				active, list, err = mgr.ListAccounts()
+				if err != nil {
+					return err
+				}
 			}
-			fmt.Printf("Active: signed_in=%v email=%q profile=%q\n", active.SignedIn, active.Email, active.ProfileName)
+			fmt.Printf("Active: signed_in=%v email=%q profile=%q", active.SignedIn, active.Email, active.ProfileName)
+			if summary := formatCompactQuota(active.Quota); summary != "" {
+				fmt.Printf("  [%s]", summary)
+			}
+			fmt.Println()
 			for _, a := range list {
 				mark := " "
 				if a.Active {
 					mark = "*"
 				}
-				fmt.Printf(" %s %-20s %s\n", mark, a.Name, a.Email)
+				qStr := formatCompactQuota(a.Quota)
+				if qStr != "" {
+					fmt.Printf(" %s %-20s %-30s [%s]\n", mark, a.Name, a.Email, qStr)
+				} else {
+					fmt.Printf(" %s %-20s %s\n", mark, a.Name, a.Email)
+				}
 			}
 			return nil
 		},
@@ -129,5 +155,131 @@ func newAccountCmd(opts *rootOpts) *cobra.Command {
 		},
 	})
 
+	var quotaJSON bool
+	quotaCmd := &cobra.Command{
+		Use:   "quota [name]",
+		Short: "Fetch remaining credit/quota for saved accounts",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			paths, err := resolvePaths(opts)
+			if err != nil {
+				return err
+			}
+			exe, _ := os.Executable()
+			ctrl := &launcher.AppControllerAdapter{Paths: paths, PreferredPort: opts.port, ExePath: exe}
+			mgr, err := accounts.NewManager(paths, nil, nil, ctrl)
+			if err != nil {
+				return err
+			}
+			client := newQuotaClientForPaths(paths)
+
+			if len(args) == 1 {
+				snap, err := mgr.RefreshAccountQuota(cmd.Context(), client, args[0])
+				if err != nil {
+					return err
+				}
+				if quotaJSON {
+					b, _ := json.MarshalIndent(snap, "", "  ")
+					fmt.Println(string(b))
+					return nil
+				}
+				printQuotaSnapshot(args[0], snap)
+				return nil
+			}
+
+			active, summaries, err := mgr.RefreshAllQuotas(cmd.Context(), client)
+			if err != nil {
+				return err
+			}
+			if quotaJSON {
+				b, _ := json.MarshalIndent(map[string]any{"active": active, "accounts": summaries}, "", "  ")
+				fmt.Println(string(b))
+				return nil
+			}
+			if len(summaries) == 0 && active.SignedIn {
+				printQuotaSnapshot(active.Email, active.Quota)
+				return nil
+			}
+			for _, a := range summaries {
+				label := a.Name
+				if a.Active {
+					label = "* " + label
+				}
+				printQuotaSnapshot(label, a.Quota)
+			}
+			return nil
+		},
+	}
+	quotaCmd.Flags().BoolVar(&quotaJSON, "json", false, "Output quota as JSON")
+	acctCmd.AddCommand(quotaCmd)
+
 	return acctCmd
+}
+
+func newQuotaClientForPaths(paths *config.Paths) *accounts.QuotaClient {
+	var httpClient *http.Client
+	if raw := vpn.GetActiveProxyURL(paths); raw != "" {
+		if proxyCfg, err := netutil.ParseProxyURL(raw); err == nil && proxyCfg != nil {
+			httpClient = netutil.NewHTTPClient(proxyCfg, 15*time.Second, nil)
+		}
+	}
+	return accounts.NewQuotaClient(httpClient)
+}
+
+func formatCompactQuota(q *accounts.QuotaSnapshot) string {
+	if q == nil {
+		return ""
+	}
+	if q.ReauthReq {
+		return "re-login required"
+	}
+	if q.Error != "" && len(q.Groups) == 0 {
+		return "error"
+	}
+	var parts []string
+	if q.Tier != nil && q.Tier.Name != "" {
+		parts = append(parts, q.Tier.Name)
+	}
+	for _, g := range q.Groups {
+		label := g.Name
+		switch g.ID {
+		case "gemini":
+			label = "Gem"
+		case "third_party":
+			label = "C/G"
+		case "argon":
+			label = "Argon"
+		}
+		if len(g.Buckets) > 0 {
+			parts = append(parts, fmt.Sprintf("%s %d%%", label, g.Buckets[0].RemainingPercent))
+		}
+	}
+	if q.VerificationWarning {
+		parts = append(parts, "! verify account (no weekly limit)")
+	}
+	return strings.Join(parts, " · ")
+}
+
+func printQuotaSnapshot(label string, snap *accounts.QuotaSnapshot) {
+	if snap == nil {
+		fmt.Printf("%-20s no quota data\n", label)
+		return
+	}
+	tier := ""
+	if snap.Tier != nil && snap.Tier.Name != "" {
+		tier = " [" + snap.Tier.Name + "]"
+	}
+	if snap.Error != "" {
+		fmt.Printf("%-20s%s ERROR: %s\n", label, tier, snap.Error)
+		return
+	}
+	fmt.Printf("%-20s%s\n", label, tier)
+	for _, g := range snap.Groups {
+		for _, b := range g.Buckets {
+			fmt.Printf("  %-14s %-8s %3d%% remaining (reset: %s)\n", g.Name, b.Window, b.RemainingPercent, b.ResetAt)
+		}
+	}
+	if snap.VerificationWarning {
+		fmt.Printf("  ! Warning: no weekly limit detected — account likely requires verification\n")
+	}
 }

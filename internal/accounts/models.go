@@ -49,34 +49,72 @@ type LiveState struct {
 	AppStorage map[string]map[string]any `json:"app_storage,omitempty"`
 }
 
+// QuotaBucket represents a single rate-limit window (e.g. 5h or weekly) inside a model pool.
+type QuotaBucket struct {
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	Window            string  `json:"window"`
+	RemainingFraction float64 `json:"remaining_fraction"`
+	RemainingPercent  int     `json:"remaining_percent"`
+	ResetAt           string  `json:"reset_at,omitempty"`
+}
+
+// QuotaGroup represents a model pool's quota (e.g. gemini, third_party, argon).
+type QuotaGroup struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Buckets []QuotaBucket `json:"buckets"`
+}
+
+// QuotaTier describes the account's subscription tier.
+type QuotaTier struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Paid bool   `json:"paid"`
+}
+
+// QuotaSnapshot holds the observed remaining credits/quota for an account.
+type QuotaSnapshot struct {
+	ObservedAt          string       `json:"observed_at"`
+	Tier                *QuotaTier   `json:"tier,omitempty"`
+	Project             string       `json:"project,omitempty"`
+	Groups              []QuotaGroup `json:"groups,omitempty"`
+	Error               string       `json:"error,omitempty"`
+	ReauthReq           bool         `json:"reauth_required,omitempty"`
+	VerificationWarning bool         `json:"verification_warning,omitempty"`
+}
+
 // Profile is a persisted account snapshot stored under accounts/<name>.json.
 type Profile struct {
-	SchemaVersion  int       `json:"schema_version"`
-	Name           string    `json:"name"`
-	Email          string    `json:"email"`
-	Fingerprint    string    `json:"fingerprint"`
-	SavedAt        string    `json:"saved_at"`
-	LastSwitchedAt string    `json:"last_switched_at,omitempty"`
-	State          LiveState `json:"state"`
+	SchemaVersion  int            `json:"schema_version"`
+	Name           string         `json:"name"`
+	Email          string         `json:"email"`
+	Fingerprint    string         `json:"fingerprint"`
+	SavedAt        string         `json:"saved_at"`
+	LastSwitchedAt string         `json:"last_switched_at,omitempty"`
+	State          LiveState      `json:"state"`
+	Quota          *QuotaSnapshot `json:"quota,omitempty"`
 }
 
 // AccountSummary is the public metadata returned when listing saved accounts.
 type AccountSummary struct {
-	Name           string `json:"name"`
-	Email          string `json:"email"`
-	Fingerprint    string `json:"fingerprint"`
-	SavedAt        string `json:"saved_at"`
-	LastSwitchedAt string `json:"last_switched_at,omitempty"`
-	Active         bool   `json:"active"`
+	Name           string         `json:"name"`
+	Email          string         `json:"email"`
+	Fingerprint    string         `json:"fingerprint"`
+	SavedAt        string         `json:"saved_at"`
+	LastSwitchedAt string         `json:"last_switched_at,omitempty"`
+	Active         bool           `json:"active"`
+	Quota          *QuotaSnapshot `json:"quota,omitempty"`
 }
 
 // ActiveStatus describes the currently signed-in account.
 type ActiveStatus struct {
-	SignedIn    bool   `json:"signed_in"`
-	ProfileName string `json:"profile_name,omitempty"`
-	Email       string `json:"email,omitempty"`
-	Fingerprint string `json:"fingerprint,omitempty"`
-	Source      string `json:"source,omitempty"`
+	SignedIn    bool           `json:"signed_in"`
+	ProfileName string         `json:"profile_name,omitempty"`
+	Email       string         `json:"email,omitempty"`
+	Fingerprint string         `json:"fingerprint,omitempty"`
+	Source      string         `json:"source,omitempty"`
+	Quota       *QuotaSnapshot `json:"quota,omitempty"`
 }
 
 // SwitchResult reports the outcome of SwitchAccount.

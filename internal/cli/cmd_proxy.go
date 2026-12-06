@@ -31,6 +31,12 @@ func newProxyCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if !launcher.IsManagedChild() {
+				if err := launcher.AcquireSingleInstance(cmd.Context(), paths, opts.port); err != nil {
+					return err
+				}
+				defer launcher.ReleaseSingleInstance()
+			}
 			caMgr, err := ca.NewManager(paths)
 			if err != nil {
 				return err
@@ -89,6 +95,10 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := launcher.AcquireSingleInstance(cmd.Context(), paths, opts.port); err != nil {
+				return err
+			}
+			defer launcher.ReleaseSingleInstance()
 			exe, _ := os.Executable()
 			acctMgr, _ := accounts.NewManager(paths, nil, nil, nil)
 			return launcher.RunWatch(cmd.Context(), launcher.WatchOptions{
@@ -117,6 +127,10 @@ func newUpCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if err := launcher.AcquireSingleInstance(cmd.Context(), paths, opts.port); err != nil {
+				return err
+			}
+			defer launcher.ReleaseSingleInstance()
 			exe, _ := os.Executable()
 			port, err := launcher.StartProxyDaemon(cmd.Context(), paths, opts.port, exe)
 			if err != nil {

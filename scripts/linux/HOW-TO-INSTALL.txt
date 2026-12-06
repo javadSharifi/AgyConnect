@@ -1,0 +1,66 @@
+====================================================================
+  AgyConnect - Linux Installation Guide / راهنمای نصب در لینوکس
+====================================================================
+
+--------------------------------------------------------------------
+  فارسی (Persian)
+--------------------------------------------------------------------
+
+در بسیاری از توزیع‌های لینوکس دبل‌کلیک روی فایل .sh آن را در ادیتور
+متن باز می‌کند و اجرا نمی‌کند. برای نصب راحت، از ترمینال استفاده کنید:
+
+✅ روش ۱ (نصب از طریق ترمینال - کپی و پیست):
+1. ترمینال (Terminal) را باز کنید.
+2. اگر فایل را در Downloads اکسترکت کرده‌اید، دستور زیر را کپی و پیست کنید و Enter بزنید:
+
+   cd ~/Downloads/AgyConnect-Linux-* && chmod +x *.sh agyconnect && ./Install-Linux.sh
+
+   (اگر همین الان داخل پوشه اکسترکت‌شده هستید، فقط این دستور را بزنید:)
+
+   chmod +x *.sh agyconnect && ./Install-Linux.sh
+
+✅ روش ۲ (نصب آنلاین تک‌خطی - مناسب دسکتاپ و سرور VPS):
+   curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash && agyconnect
+
+✅ روش ۳ (اجرای مستقیم بدون نصب):
+   chmod +x agyconnect && ./agyconnect
+
+🖥️ برای سرورهای بدون رابط گرافیکی (VPS / SSH):
+   agyconnect up
+   agyconnect exec -- agy
+
+⚠️ اگر دستور agyconnect پیدا نشد (command not found):
+   ترمینال را ببندید و دوباره باز کنید، یا این دستور را بزنید:
+   export PATH="$HOME/.local/bin:$PATH"
+
+
+--------------------------------------------------------------------
+  English
+--------------------------------------------------------------------
+
+On many Linux file managers, double-clicking a .sh file opens it
+in a text editor instead of running it. Use Terminal to install easily:
+
+✅ Method 1 (Copy & Paste in Terminal):
+1. Open Terminal.
+2. If you extracted the archive in ~/Downloads, run:
+
+   cd ~/Downloads/AgyConnect-Linux-* && chmod +x *.sh agyconnect && ./Install-Linux.sh
+
+   (If your terminal is already inside the extracted folder, just run:)
+
+   chmod +x *.sh agyconnect && ./Install-Linux.sh
+
+✅ Method 2 (One-line Online Install - Desktop & VPS):
+   curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash && agyconnect
+
+✅ Method 3 (Run directly without installing):
+   chmod +x agyconnect && ./agyconnect
+
+🖥️ For Headless Servers / VPS / SSH:
+   agyconnect up
+   agyconnect exec -- agy
+
+⚠️ If you get "agyconnect: command not found":
+   Restart your terminal, or run:
+   export PATH="$HOME/.local/bin:$PATH"

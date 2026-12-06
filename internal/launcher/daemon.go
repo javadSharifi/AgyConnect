@@ -122,14 +122,16 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 	args := []string{"proxy", "--port", strconv.Itoa(preferredPort)}
 	cmd := exec.Command(exePath, args...)
 	configureDetachedDaemon(cmd)
+	envOverrides := map[string]string{ManagedChildEnvKey: "1"}
 	if paths != nil {
-		cmd.Env = mergeEnv(os.Environ(), map[string]string{"AGY_PROXY_DIR": paths.BaseDir})
+		envOverrides["AGY_PROXY_DIR"] = paths.BaseDir
 		if lf, err := os.OpenFile(paths.LogFile(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
 			cmd.Stdout = lf
 			cmd.Stderr = lf
 			defer lf.Close()
 		}
 	}
+	cmd.Env = mergeEnv(os.Environ(), envOverrides)
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start proxy daemon: %w", err)
 	}

@@ -39,6 +39,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"ca_ready":       caReady,
 		"xray_installed": xrayPath != "",
 		"xray_path":      xrayPath,
+		"xray_install":   s.getXrayInstallState(),
 		"service":        launcher.ServiceStatus(s.opts.Paths),
 		"app_pids":       launcher.ListAntigravityPIDs(),
 		"vpn_state":      vpnState,
@@ -168,6 +169,36 @@ func (s *Server) handleIPCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+type xrayInstallState struct {
+	Active          bool   `json:"active"`
+	Stage           string `json:"stage"`
+	DownloadedBytes int64  `json:"downloaded_bytes"`
+	TotalBytes      int64  `json:"total_bytes"`
+	Percent         int    `json:"percent"`
+	Path            string `json:"path,omitempty"`
+	Error           string `json:"error,omitempty"`
+}
+
+func (s *Server) getXrayInstallState() xrayInstallState {
+	s.xrayMu.Lock()
+	defer s.xrayMu.Unlock()
+	return s.xrayInstall
+}
+
+func (s *Server) setXrayInstallState(st xrayInstallState) {
+	s.xrayMu.Lock()
+	s.xrayInstall = st
+	s.xrayMu.Unlock()
+}
+
+func (s *Server) handleXrayStatus(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	writeJSON(w, http.StatusOK, s.getXrayInstallState())
+}
+
 func (s *Server) handleInstallXray(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
@@ -177,11 +208,43 @@ func (s *Server) handleInstallXray(w http.ResponseWriter, r *http.Request) {
 	if raw := vpn.GetActiveProxyURL(s.opts.Paths); raw != "" {
 		proxyCfg, _ = netutil.ParseProxyURL(raw)
 	}
-	p, err := checker.InstallXray(r.Context(), s.opts.Paths, proxyCfg, "")
+	s.setXrayInstallState(xrayInstallState{
+		Active: true,
+		Stage:  "downloading",
+	})
+	p, err := checker.InstallXrayWithProgress(r.Context(), s.opts.Paths, proxyCfg, "", func(stage string, downloaded, total int64) {
+		pct := 0
+		if total > 0 {
+			pct = int((downloaded * 100) / total)
+			if pct > 100 {
+				pct = 100
+			}
+		} else if stage == "verifying" || stage == "extracting" {
+			pct = 100
+		}
+		s.setXrayInstallState(xrayInstallState{
+			Active:          true,
+			Stage:           stage,
+			DownloadedBytes: downloaded,
+			TotalBytes:      total,
+			Percent:         pct,
+		})
+	})
 	if err != nil {
+		s.setXrayInstallState(xrayInstallState{
+			Active: false,
+			Stage:  "error",
+			Error:  err.Error(),
+		})
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.setXrayInstallState(xrayInstallState{
+		Active:  false,
+		Stage:   "done",
+		Percent: 100,
+		Path:    p,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": p})
 }
 

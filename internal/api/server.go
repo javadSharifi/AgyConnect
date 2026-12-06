@@ -37,8 +37,10 @@ type Server struct {
 	httpSrv    *http.Server
 	ln         net.Listener
 
-	scanJob   scanJobState
-	bgCtx     context.Context
+	scanJob     scanJobState
+	xrayMu      sync.Mutex
+	xrayInstall xrayInstallState
+	bgCtx       context.Context
 	bgCancel  context.CancelFunc
 	bgWG      sync.WaitGroup
 	closeOnce sync.Once
@@ -111,6 +113,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	apiMux.HandleFunc("/api/app/launch", s.handleAppLaunch)
 	apiMux.HandleFunc("/api/ip/check", s.handleIPCheck)
 	apiMux.HandleFunc("/api/xray/install", s.handleInstallXray)
+	apiMux.HandleFunc("/api/xray/status", s.handleXrayStatus)
 	apiMux.HandleFunc("/api/update/check", s.handleUpdateCheck)
 	apiMux.HandleFunc("/api/update/stage", s.handleUpdateStage)
 	apiMux.HandleFunc("/api/update/apply", s.handleUpdateApply)
@@ -128,6 +131,7 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	apiMux.HandleFunc("/api/vpn/scan/status", s.handleVPNScanStatus)
 
 	apiMux.HandleFunc("/api/accounts", s.handleAccountsList)
+	apiMux.HandleFunc("/api/accounts/quota", s.handleAccountsQuota)
 	apiMux.HandleFunc("/api/accounts/save", s.handleAccountsSave)
 	apiMux.HandleFunc("/api/accounts/switch", s.handleAccountsSwitch)
 	apiMux.HandleFunc("/api/accounts/delete", s.handleAccountsDelete)

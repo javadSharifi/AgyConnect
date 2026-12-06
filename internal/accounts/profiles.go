@@ -25,6 +25,7 @@ type profileWire struct {
 	DBs            map[string]map[string]string `json:"dbs,omitempty"`
 	AppStorage     map[string]map[string]any    `json:"app_storage,omitempty"`
 	State          *LiveState                   `json:"state,omitempty"`
+	Quota          *QuotaSnapshot               `json:"quota,omitempty"`
 }
 
 // MarshalJSON serializes Profile with v1-compatible top-level credential keys.
@@ -45,6 +46,7 @@ func (p Profile) MarshalJSON() ([]byte, error) {
 		Files:          p.State.Files,
 		DBs:            p.State.DBs,
 		AppStorage:     p.State.AppStorage,
+		Quota:          p.Quota,
 	}
 	return json.Marshal(w)
 }
@@ -61,6 +63,7 @@ func (p *Profile) UnmarshalJSON(data []byte) error {
 	p.Fingerprint = w.Fingerprint
 	p.SavedAt = parseFlexTimeStr(w.SavedAt)
 	p.LastSwitchedAt = parseFlexTimeStr(w.LastSwitchedAt)
+	p.Quota = w.Quota
 	if w.State != nil {
 		p.State = *w.State
 	} else {

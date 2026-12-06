@@ -1,0 +1,110 @@
+package cli
+
+import (
+	"bytes"
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+)
+
+func TestInteractiveMenuNavigation(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := config.ResolvePaths(dir)
+	if err != nil {
+		t.Fatalf("ResolvePaths: %v", err)
+	}
+	opts := &rootOpts{port: config.DefaultPort, dir: dir}
+
+	// 2 (VPN Servers, empty) -> 0 (Back)
+	// -> 3 (Accounts & Switch, empty) -> 0 (Back)
+	// -> 4 (Proxy & IP) -> 4 (Doctor) -> Enter -> 0 (Back)
+	// -> 9 (Invalid) -> Enter -> 0 (Exit)
+	input := strings.Join([]string{
+		"2", "0",
+		"3", "0",
+		"4", "4", "", "0",
+		"9", "", "0",
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	err = runInteractiveMenu(context.Background(), paths, opts, strings.NewReader(input), &out)
+	if err != nil {
+		t.Fatalf("runInteractiveMenu: %v", err)
+	}
+
+	got := out.String()
+	for _, want := range []string{
+		"Main Menu",
+		"Proxy    :",
+		"Exit IP  :",
+		"Health   :",
+		"Accounts :",
+		"VPN Servers",
+		"Pool is empty",
+		"Accounts & Switch",
+		"No saved accounts",
+		"Proxy & IP",
+		"Invalid choice: 9",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("expected output to contain %q, got:\n%s", want, got)
+		}
+	}
+}
+
+func TestAccountQuotaBadgeAndBestRanking(t *testing.T) {
+	low := &accounts.QuotaSnapshot{
+		Groups: []accounts.QuotaGroup{
+			{
+				ID:   "gemini",
+				Name: "Gemini",
+				Buckets: []accounts.QuotaBucket{
+					{Window: "5h", RemainingPercent: 20},
+					{Window: "weekly", RemainingPercent: 90},
+				},
+			},
+		},
+	}
+	high := &accounts.QuotaSnapshot{
+		Groups: []accounts.QuotaGroup{
+			{
+				ID:   "gemini",
+				Name: "Gemini",
+				Buckets: []accounts.QuotaBucket{
+					{Window: "5h", RemainingPercent: 85},
+					{Window: "weekly", RemainingPercent: 75},
+				},
+			},
+			{
+				ID:   "third_party",
+				Name: "Claude & GPT",
+				Buckets: []accounts.QuotaBucket{
+					{Window: "5h", RemainingPercent: 95},
+					{Window: "weekly", RemainingPercent: 80},
+				},
+			},
+		},
+	}
+
+	if got := formatAccountQuotaBadge(low); got != "[5h: 20% | Weekly: 90%]" {
+		t.Fatalf("low badge = %q, want [5h: 20%% | Weekly: 90%%]", got)
+	}
+	if got := formatAccountQuotaBadge(high); got != "[5h: 85% | Weekly: 75%]" {
+		t.Fatalf("high badge = %q, want [5h: 85%% | Weekly: 75%%]", got)
+	}
+	if got := formatAccountQuotaBadge(nil); got != "[5h: ? | Weekly: ?]" {
+		t.Fatalf("nil badge = %q, want [5h: ? | Weekly: ?]", got)
+	}
+
+	list := []accounts.AccountSummary{
+		{Name: "acct-low", Email: "low@example.com", Quota: low},
+		{Name: "acct-none", Email: "none@example.com", Quota: nil},
+		{Name: "acct-high", Email: "high@example.com", Quota: high},
+	}
+	if idx := bestCreditAccountIndex(list); idx != 2 {
+		t.Fatalf("bestCreditAccountIndex = %d, want 2 (acct-high)", idx)
+	}
+}

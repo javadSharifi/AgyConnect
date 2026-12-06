@@ -1,0 +1,815 @@
+package accounts
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"runtime"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	defaultCloudCodeAPI    = "https://daily-cloudcode-pa.googleapis.com/v1internal:"
+	defaultGCPCloudCodeAPI = "https://cloudcode-pa.googleapis.com/v1internal:"
+	defaultOAuthTokenURL   = "https://oauth2.googleapis.com/token"
+
+	wifOAuthClientID = "a2a6f0e3e-3ff0-462b-869a-47277df4c806"
+
+	cloudClientVersion = "2.35.2"
+	cloudClientCL      = "1030252320"
+
+	poolGemini     = "gemini"
+	poolArgon      = "argon"
+	poolThirdParty = "third_party"
+)
+
+func envOAuthClientID(authMethod string) string {
+	if strings.EqualFold(authMethod, "gcp") {
+		if v := strings.TrimSpace(os.Getenv("AGY_GCP_OAUTH_CLIENT_ID")); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv("AGY_OAUTH_CLIENT_ID"))
+}
+
+func envOAuthClientSecret(authMethod string) string {
+	if strings.EqualFold(authMethod, "gcp") {
+		if v := strings.TrimSpace(os.Getenv("AGY_GCP_OAUTH_CLIENT_SECRET")); v != "" {
+			return v
+		}
+	}
+	return strings.TrimSpace(os.Getenv("AGY_OAUTH_CLIENT_SECRET"))
+}
+
+var tierDisplayNames = map[string]string{
+	"free-tier":          "Free",
+	"g1-pro-tier":        "Google AI Pro",
+	"g1-ultra-tier":      "Google AI Ultra",
+	"g1-ultra-lite-tier": "Google AI Ultra Lite",
+}
+
+var (
+	quotaIDRe     = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,31}$`)
+	quotaWindowRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_]{0,15}$`)
+)
+
+// QuotaClient queries Google Cloud Code Assist for account tier and remaining quota buckets.
+type QuotaClient struct {
+	HTTP         *http.Client
+	OAuthURL     string
+	CloudCodeURL string
+	GCPCloudURL  string
+	Now          func() time.Time
+}
+
+// NewQuotaClient creates a QuotaClient with default Google endpoints.
+func NewQuotaClient(httpClient *http.Client) *QuotaClient {
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: 15 * time.Second}
+	}
+	return &QuotaClient{
+		HTTP:         httpClient,
+		OAuthURL:     defaultOAuthTokenURL,
+		CloudCodeURL: defaultCloudCodeAPI,
+		GCPCloudURL:  defaultGCPCloudCodeAPI,
+	}
+}
+
+func (c *QuotaClient) now() time.Time {
+	if c != nil && c.Now != nil {
+		return c.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+func (c *QuotaClient) cloudUserAgent() string {
+	return fmt.Sprintf("antigravity/hub/%s (aidev_client; os_type=%s; arch=%s; cl=%s)", cloudClientVersion, runtime.GOOS, runtime.GOARCH, cloudClientCL)
+}
+
+func (c *QuotaClient) cloudEndpoint(authMethod string) string {
+	if strings.EqualFold(strings.TrimSpace(authMethod), "gcp") && c.GCPCloudURL != "" {
+		return c.GCPCloudURL
+	}
+	if c.CloudCodeURL != "" {
+		return c.CloudCodeURL
+	}
+	return defaultCloudCodeAPI
+}
+
+// FetchQuotaForState fetches the current quota snapshot for the credentials in state.
+// If the OAuth access token was refreshed, it updates state in place and returns stateUpdated=true.
+func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) (*QuotaSnapshot, bool) {
+	now := c.now()
+	snap := &QuotaSnapshot{
+		ObservedAt: now.Format(time.RFC3339),
+	}
+	if state == nil {
+		snap.Error = "no credential state"
+		return snap, false
+	}
+
+	access, authMethod, updated, err := c.ensureAccessToken(ctx, state)
+	if err != nil {
+		snap.Error = err.Error()
+		var reauthErr *reauthRequiredError
+		if errors.As(err, &reauthErr) {
+			snap.ReauthReq = true
+		}
+		return snap, updated
+	}
+
+	project, tier, err := c.fetchProjectAndTier(ctx, access, authMethod)
+	if err != nil {
+		snap.Error = err.Error()
+		var httpErr *cloudHTTPError
+		if errors.As(err, &httpErr) && (httpErr.Status == http.StatusUnauthorized || httpErr.Status == http.StatusForbidden) {
+			snap.ReauthReq = true
+		}
+		return snap, updated
+	}
+	snap.Project = project
+	snap.Tier = tier
+
+	var (
+		summary    map[string]any
+		summaryErr error
+		models     map[string]any
+		modelsErr  error
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		summary, summaryErr = c.cloudPost(ctx, access, authMethod, "retrieveUserQuotaSummary", map[string]any{"project": project})
+	}()
+	go func() {
+		defer wg.Done()
+		models, modelsErr = c.cloudPost(ctx, access, authMethod, "fetchAvailableModels", map[string]any{"project": project})
+	}()
+	wg.Wait()
+
+	if summaryErr != nil && modelsErr != nil {
+		snap.Error = summaryErr.Error()
+		return snap, updated
+	}
+
+	groups := parseQuotaGroupsFromSummary(summary, now)
+	if modelsErr == nil && models != nil {
+		groups = mergeModelFallbacks(groups, models, now)
+	}
+	if len(groups) == 0 {
+		snap.Error = "no quota groups returned"
+		return snap, updated
+	}
+
+	snap.Groups = groups
+	snap.VerificationWarning = !hasWeeklyQuotaBucket(groups)
+	return snap, updated
+}
+
+func hasWeeklyQuotaBucket(groups []QuotaGroup) bool {
+	for _, g := range groups {
+		for _, b := range g.Buckets {
+			if strings.EqualFold(strings.TrimSpace(b.Window), "weekly") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type reauthRequiredError struct {
+	msg string
+}
+
+func (e *reauthRequiredError) Error() string { return e.msg }
+
+type cloudHTTPError struct {
+	Method string
+	Status int
+	Body   string
+}
+
+func (e *cloudHTTPError) Error() string {
+	if e.Body != "" {
+		return fmt.Sprintf("%s HTTP %d: %s", e.Method, e.Status, e.Body)
+	}
+	return fmt.Sprintf("%s HTTP %d", e.Method, e.Status)
+}
+
+type tokenSource struct {
+	kind    string // "keyring", "file", "db"
+	key     string // file key or dbPath
+	dbField string
+	raw     string
+}
+
+func extractTokenSource(state LiveState) (tokenSource, map[string]any, map[string]any) {
+	candidates := make([]tokenSource, 0, 6)
+	if strings.TrimSpace(state.Keyring) != "" {
+		candidates = append(candidates, tokenSource{kind: "keyring", raw: state.Keyring})
+	}
+	for _, k := range []string{"cliToken", "standaloneToken", "oauthCreds"} {
+		if v := strings.TrimSpace(state.Files[k]); v != "" {
+			candidates = append(candidates, tokenSource{kind: "file", key: k, raw: v})
+		}
+	}
+	var dbPaths []string
+	for p := range state.DBs {
+		dbPaths = append(dbPaths, p)
+	}
+	sort.Strings(dbPaths)
+	for _, p := range dbPaths {
+		kvs := state.DBs[p]
+		for _, field := range []string{"antigravityUnifiedStateSync.oauthToken", "google.google-antigravity"} {
+			if v := strings.TrimSpace(kvs[field]); v != "" {
+				candidates = append(candidates, tokenSource{kind: "db", key: p, dbField: field, raw: v})
+			}
+		}
+	}
+
+	for _, cand := range candidates {
+		decoded := DecodeTokenPayload(cand.raw)
+		if decoded == nil {
+			continue
+		}
+		inner := unwrapTokenObject(decoded)
+		if inner == nil {
+			continue
+		}
+		if strVal(inner, "refresh_token", "refreshToken") != "" || strVal(inner, "access_token", "accessToken") != "" {
+			return cand, decoded, inner
+		}
+	}
+	return tokenSource{}, nil, nil
+}
+
+func unwrapTokenObject(decoded map[string]any) map[string]any {
+	if decoded == nil {
+		return nil
+	}
+	if strVal(decoded, "refresh_token", "refreshToken", "access_token", "accessToken") != "" {
+		return decoded
+	}
+	for _, k := range []string{"token", "credentials", "oauth", "auth"} {
+		if sub, ok := decoded[k].(map[string]any); ok {
+			if found := unwrapTokenObject(sub); found != nil {
+				return found
+			}
+		}
+	}
+	return nil
+}
+
+func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState) (accessToken, authMethod string, updated bool, err error) {
+	src, decoded, inner := extractTokenSource(*state)
+	if inner == nil {
+		return "", "", false, fmt.Errorf("no OAuth token found in saved profile")
+	}
+	authMethod = detectAuthMethod(decoded, inner)
+
+	if access := strVal(inner, "access_token", "accessToken"); access != "" {
+		if exp, ok := parseTokenExpiry(inner); ok && exp.Sub(c.now()) > 60*time.Second {
+			return access, authMethod, false, nil
+		}
+	}
+
+	refresh := strVal(inner, "refresh_token", "refreshToken")
+	if refresh == "" {
+		return "", "", false, &reauthRequiredError{msg: "refresh token unavailable; re-login required"}
+	}
+
+	clientID := detectOAuthClientID(decoded, inner)
+	if clientID == "" {
+		return "", "", false, &reauthRequiredError{msg: "OAuth client_id unavailable; re-login required"}
+	}
+	form := url.Values{
+		"client_id":     {clientID},
+		"refresh_token": {refresh},
+		"grant_type":    {"refresh_token"},
+	}
+	if clientID != wifOAuthClientID {
+		if secret := detectOAuthClientSecret(decoded, inner); secret != "" {
+			form.Set("client_secret", secret)
+		}
+	}
+
+	oauthURL := c.OAuthURL
+	if oauthURL == "" {
+		oauthURL = defaultOAuthTokenURL
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, oauthURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", "", false, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return "", "", false, fmt.Errorf("OAuth refresh failed: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
+			return "", "", false, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d); re-login required", resp.StatusCode)}
+		}
+		return "", "", false, fmt.Errorf("OAuth refresh HTTP %d", resp.StatusCode)
+	}
+
+	var result map[string]any
+	if err := json.Unmarshal(body, &result); err != nil {
+		return "", "", false, fmt.Errorf("invalid OAuth refresh response")
+	}
+	access := strVal(result, "access_token")
+	if access == "" {
+		return "", "", false, fmt.Errorf("OAuth refresh returned empty access_token")
+	}
+
+	for _, k := range []string{"access_token", "refresh_token", "id_token", "scope", "token_type"} {
+		if v := strVal(result, k); v != "" {
+			inner[k] = v
+		}
+	}
+	if secs, ok := floatVal(result["expires_in"]); ok && secs > 0 && secs <= 365*24*3600 {
+		exp := c.now().Add(time.Duration(secs) * time.Second)
+		inner["expiry"] = exp.Format(time.RFC3339)
+		inner["expiry_date"] = exp.UnixMilli()
+	}
+
+	if encoded, err := json.Marshal(decoded); err == nil {
+		switch src.kind {
+		case "keyring":
+			state.Keyring = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
+			updated = true
+		case "file":
+			if state.Files != nil {
+				state.Files[src.key] = string(encoded)
+				updated = true
+			}
+		}
+	}
+	return access, authMethod, updated, nil
+}
+
+func (c *QuotaClient) fetchProjectAndTier(ctx context.Context, access, authMethod string) (string, *QuotaTier, error) {
+	info, err := c.cloudPost(ctx, access, authMethod, "loadCodeAssist", map[string]any{
+		"metadata": map[string]any{"ideType": "ANTIGRAVITY"},
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	project := extractProjectID(info["cloudaicompanionProject"])
+	if project == "" {
+		return "", nil, fmt.Errorf("no Code Assist project assigned to account")
+	}
+	tier := extractTier(info)
+	return project, tier, nil
+}
+
+func (c *QuotaClient) cloudPost(ctx context.Context, access, authMethod, method string, payload any) (map[string]any, error) {
+	rawBody, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	endpoint := c.cloudEndpoint(authMethod) + method
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+access)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", c.cloudUserAgent())
+
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s failed: %w", method, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg := strings.TrimSpace(string(data))
+		if len(msg) > 200 {
+			msg = msg[:200]
+		}
+		return nil, &cloudHTTPError{Method: method, Status: resp.StatusCode, Body: msg}
+	}
+	var out map[string]any
+	if err := json.Unmarshal(data, &out); err != nil {
+		return nil, fmt.Errorf("%s invalid JSON response: %w", method, err)
+	}
+	return out, nil
+}
+
+func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaGroup {
+	if summary == nil {
+		return nil
+	}
+	rawGroups, _ := summary["groups"].([]any)
+	byID := make(map[string]*QuotaGroup)
+	var order []string
+
+	for _, rg := range rawGroups {
+		gm, ok := rg.(map[string]any)
+		if !ok {
+			continue
+		}
+		rawBuckets, _ := gm["buckets"].([]any)
+		var groupID string
+		var buckets []QuotaBucket
+		var unusedFallbacks []QuotaBucket
+
+		for _, rb := range rawBuckets {
+			bm, ok := rb.(map[string]any)
+			if !ok {
+				continue
+			}
+			id := strings.TrimSpace(strVal(bm, "bucketId"))
+			window := strings.TrimSpace(strVal(bm, "window"))
+			if groupID == "" {
+				groupID = quotaPoolForBucket(id, window)
+			}
+			if !quotaWindowRe.MatchString(window) {
+				continue
+			}
+			if disabled, _ := bm["disabled"].(bool); disabled {
+				continue
+			}
+			frac, hasFrac := floatVal(bm["remainingFraction"])
+			resetAt := strings.TrimSpace(strVal(bm, "resetTime"))
+			displayName := strings.TrimSpace(strVal(bm, "displayName"))
+			if displayName == "" {
+				displayName = defaultWindowName(window)
+			}
+
+			if resetAt == "" {
+				if hasFrac && frac >= 0.99 {
+					unusedFallbacks = append(unusedFallbacks, makeQuotaBucket(id, displayName, window, frac, defaultResetForWindow(window, now)))
+				}
+				continue
+			}
+			if !hasFrac {
+				// Protobuf3 JSON omits 0.0 remainingFraction on exhausted buckets.
+				if _, exists := bm["remainingFraction"]; exists {
+					continue
+				}
+				frac = 0
+			}
+			buckets = append(buckets, makeQuotaBucket(id, displayName, window, frac, resetAt))
+		}
+
+		if len(buckets) == 0 && len(unusedFallbacks) > 0 {
+			buckets = append(buckets, unusedFallbacks...)
+		}
+		if groupID == "" || len(buckets) == 0 {
+			continue
+		}
+		if existing, exists := byID[groupID]; exists {
+			existing.Buckets = append(existing.Buckets, buckets...)
+		} else {
+			gName := strings.TrimSpace(strVal(gm, "displayName"))
+			if gName == "" {
+				gName = defaultGroupName(groupID)
+			}
+			byID[groupID] = &QuotaGroup{
+				ID:      groupID,
+				Name:    gName,
+				Buckets: buckets,
+			}
+			order = append(order, groupID)
+		}
+	}
+
+	out := make([]QuotaGroup, 0, len(order))
+	for _, id := range order {
+		out = append(out, *byID[id])
+	}
+	return out
+}
+
+func mergeModelFallbacks(groups []QuotaGroup, models map[string]any, now time.Time) []QuotaGroup {
+	hasGroup := func(id string) bool {
+		for _, g := range groups {
+			if g.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+
+	if !hasGroup(poolGemini) {
+		if g := geminiGroupFromModels(models, now); g != nil {
+			groups = append([]QuotaGroup{*g}, groups...)
+		}
+	}
+	if !hasGroup(poolThirdParty) {
+		if g := thirdPartyGroupFromModels(models, now); g != nil {
+			groups = append(groups, *g)
+		}
+	}
+	return groups
+}
+
+func geminiGroupFromModels(models map[string]any, now time.Time) *QuotaGroup {
+	modelMap, _ := models["models"].(map[string]any)
+	var (
+		found    bool
+		fraction float64
+		resetAt  time.Time
+		resetRaw string
+	)
+	for id, entry := range modelMap {
+		lowerID := strings.ToLower(strings.TrimSpace(id))
+		if !strings.HasPrefix(lowerID, "gemini-") || strings.Contains(lowerID, "-argon") || strings.HasSuffix(lowerID, "-disabled") {
+			continue
+		}
+		em, _ := entry.(map[string]any)
+		info, _ := em["quotaInfo"].(map[string]any)
+		if info == nil {
+			continue
+		}
+		rawReset := strVal(info, "resetTime")
+		at, err := time.Parse(time.RFC3339, rawReset)
+		if err != nil {
+			continue
+		}
+		val, ok := floatVal(info["remainingFraction"])
+		if !ok {
+			val = 0
+		}
+		val = clamp01(val)
+		if !found || val < fraction || (val == fraction && at.Before(resetAt)) {
+			found, fraction, resetAt, resetRaw = true, val, at, rawReset
+		}
+	}
+	if !found {
+		return nil
+	}
+	window, name := "weekly", "Weekly"
+	if resetAt.Sub(now) <= 5*time.Hour+10*time.Minute {
+		window, name = "5h", "5-Hour"
+	}
+	return &QuotaGroup{
+		ID:      poolGemini,
+		Name:    "Gemini",
+		Buckets: []QuotaBucket{makeQuotaBucket("gemini-"+window, name, window, fraction, resetRaw)},
+	}
+}
+
+func thirdPartyGroupFromModels(models map[string]any, now time.Time) *QuotaGroup {
+	modelMap, _ := models["models"].(map[string]any)
+	var (
+		foundDated  bool
+		fraction    float64
+		resetAt     time.Time
+		resetRaw    string
+		hasEntitled bool
+	)
+	for id, entry := range modelMap {
+		lowerID := strings.ToLower(strings.TrimSpace(id))
+		if strings.HasSuffix(lowerID, "-disabled") {
+			continue
+		}
+		if !strings.Contains(lowerID, "claude") && !strings.Contains(lowerID, "gpt") {
+			continue
+		}
+		hasEntitled = true
+		em, _ := entry.(map[string]any)
+		info, _ := em["quotaInfo"].(map[string]any)
+		if info == nil {
+			continue
+		}
+		rawReset := strVal(info, "resetTime")
+		if at, err := time.Parse(time.RFC3339, rawReset); err == nil {
+			val, ok := floatVal(info["remainingFraction"])
+			if !ok {
+				val = 0
+			}
+			val = clamp01(val)
+			if !foundDated || val < fraction || (val == fraction && at.Before(resetAt)) {
+				foundDated, fraction, resetAt, resetRaw = true, val, at, rawReset
+			}
+		}
+	}
+	if foundDated {
+		window, name := "weekly", "Weekly"
+		if resetAt.Sub(now) <= 5*time.Hour+10*time.Minute {
+			window, name = "5h", "5-Hour"
+		}
+		return &QuotaGroup{
+			ID:      poolThirdParty,
+			Name:    "Claude & GPT",
+			Buckets: []QuotaBucket{makeQuotaBucket("3p-"+window, name, window, fraction, resetRaw)},
+		}
+	}
+	if !hasEntitled {
+		return nil
+	}
+	return &QuotaGroup{
+		ID:      poolThirdParty,
+		Name:    "Claude & GPT",
+		Buckets: []QuotaBucket{makeQuotaBucket("3p-weekly", "Weekly", "weekly", 1.0, defaultResetForWindow("weekly", now))},
+	}
+}
+
+func makeQuotaBucket(id, name, window string, fraction float64, resetAt string) QuotaBucket {
+	f := clamp01(fraction)
+	return QuotaBucket{
+		ID:                id,
+		Name:              name,
+		Window:            window,
+		RemainingFraction: f,
+		RemainingPercent:  int(math.Round(f * 100)),
+		ResetAt:           resetAt,
+	}
+}
+
+func quotaPoolForBucket(id, window string) string {
+	switch {
+	case strings.HasPrefix(id, "gemini-argon-"):
+		return poolArgon
+	case strings.HasPrefix(id, "gemini-"):
+		return poolGemini
+	case strings.HasPrefix(id, "3p-"):
+		return poolThirdParty
+	}
+	name := strings.ToLower(strings.TrimSuffix(id, "-"+window))
+	name = strings.NewReplacer("-", "_", ".", "_").Replace(name)
+	if !quotaIDRe.MatchString(name) {
+		return ""
+	}
+	return name
+}
+
+func defaultWindowName(window string) string {
+	switch strings.ToLower(window) {
+	case "5h":
+		return "5-Hour"
+	case "weekly":
+		return "Weekly"
+	default:
+		return window
+	}
+}
+
+func defaultGroupName(id string) string {
+	switch id {
+	case poolGemini:
+		return "Gemini"
+	case poolThirdParty:
+		return "Claude & GPT"
+	case poolArgon:
+		return "Argon"
+	default:
+		return id
+	}
+}
+
+func defaultResetForWindow(window string, now time.Time) string {
+	switch strings.ToLower(strings.TrimSpace(window)) {
+	case "5h":
+		return now.Add(5 * time.Hour).Format(time.RFC3339)
+	case "weekly":
+		return now.Add(7 * 24 * time.Hour).Format(time.RFC3339)
+	default:
+		return now.Add(24 * time.Hour).Format(time.RFC3339)
+	}
+}
+
+func extractProjectID(raw any) string {
+	if s, ok := raw.(string); ok {
+		return strings.TrimSpace(s)
+	}
+	if m, ok := raw.(map[string]any); ok {
+		return strings.TrimSpace(strVal(m, "id"))
+	}
+	return ""
+}
+
+func extractTier(info map[string]any) *QuotaTier {
+	var rawTier map[string]any
+	var paid bool
+	if pt, ok := info["paidTier"].(map[string]any); ok && strVal(pt, "id") != "" {
+		rawTier = pt
+		paid = true
+	} else if ct, ok := info["currentTier"].(map[string]any); ok && strVal(ct, "id") != "" {
+		rawTier = ct
+		id := strings.ToLower(strVal(ct, "id"))
+		paid = id != "" && id != "free-tier" && id != "legacy-tier"
+	}
+	if rawTier == nil {
+		return nil
+	}
+	id := strings.TrimSpace(strVal(rawTier, "id"))
+	name := tierDisplayNames[id]
+	if name == "" {
+		name = strings.TrimSpace(strVal(rawTier, "name"))
+	}
+	if name == "" {
+		name = id
+	}
+	return &QuotaTier{
+		ID:   id,
+		Name: name,
+		Paid: paid,
+	}
+}
+
+func detectOAuthClientID(decoded, inner map[string]any) string {
+	for _, m := range []map[string]any{inner, decoded} {
+		if id := strVal(m, "client_id", "clientId", "oauth_client_id"); id != "" {
+			return id
+		}
+	}
+	return envOAuthClientID(detectAuthMethod(decoded, inner))
+}
+
+func detectOAuthClientSecret(decoded, inner map[string]any) string {
+	for _, m := range []map[string]any{inner, decoded} {
+		if s := strVal(m, "client_secret", "clientSecret", "oauth_client_secret"); s != "" {
+			return s
+		}
+	}
+	return envOAuthClientSecret(detectAuthMethod(decoded, inner))
+}
+
+func detectAuthMethod(decoded, inner map[string]any) string {
+	for _, m := range []map[string]any{inner, decoded} {
+		if v := strings.ToLower(strings.TrimSpace(strVal(m, "auth_method", "authMethod"))); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func parseTokenExpiry(inner map[string]any) (time.Time, bool) {
+	if exp := strVal(inner, "expiry"); exp != "" {
+		if t, err := time.Parse(time.RFC3339, exp); err == nil {
+			return t.UTC(), true
+		}
+	}
+	if millis, ok := floatVal(inner["expiry_date"]); ok && millis > 0 {
+		return time.UnixMilli(int64(millis)).UTC(), true
+	}
+	return time.Time{}, false
+}
+
+func strVal(m map[string]any, keys ...string) string {
+	if m == nil {
+		return ""
+	}
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
+}
+
+func floatVal(v any) (float64, bool) {
+	switch x := v.(type) {
+	case float64:
+		return x, true
+	case float32:
+		return float64(x), true
+	case int:
+		return float64(x), true
+	case int64:
+		return float64(x), true
+	case json.Number:
+		f, err := x.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func clamp01(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}

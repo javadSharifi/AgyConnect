@@ -21,7 +21,7 @@ Only the latest release of **AgyConnect v2** is actively supported with security
    - Non-loopback binds (`agyconnect web --listen 0.0.0.0:...`) are rejected unless an explicit `--password` is provided.
    - Internal proxy control endpoints (`POST /_agy_vpn_reload`, `GET /_agy_vpn_status`) enforce both `Host` validation and `X-Agy-Token` matching `proxy.token` (persisted with `0600` permissions).
 4. **Account & Credential Protection:**
-   - JWT/OAuth tokens are decoded locally with zero network calls.
+   - JWT/OAuth tokens are decoded locally with zero network calls (explicit `account quota` checks query Google CloudCode APIs using the account's OAuth credentials).
    - Account snapshots and rollback files are encrypted with **Windows DPAPI** on Windows or restricted with `0600` file permissions on macOS/Linux, mutated under OS-level file locks.
 5. **Binary & Xray-core Integrity:**
    - `agyconnect update --apply` and `scripts/install.sh` verify release SHA-256 checksums against `checksums.txt`.

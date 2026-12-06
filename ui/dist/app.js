@@ -2,6 +2,10 @@
   const params = new URLSearchParams(window.location.search);
   let apiToken = params.get("token") || "";
 
+  function t(key, vars) {
+    return window.AGY_I18N ? window.AGY_I18N.t(key, vars) : key;
+  }
+
   function esc(v) {
     return String(v ?? "")
       .replace(/&/g, "&amp;")
@@ -46,15 +50,110 @@
     setTimeout(() => el.classList.add("hidden"), 4500);
   }
 
+  // Theme switcher (dark default, light optional)
+  function applyTheme(theme) {
+    const isLight = theme === "light";
+    document.documentElement.classList.toggle("light", isLight);
+    document.documentElement.classList.toggle("dark", !isLight);
+    const sunIcon = document.getElementById("theme-icon-sun");
+    const moonIcon = document.getElementById("theme-icon-moon");
+    if (sunIcon) sunIcon.classList.toggle("hidden", !isLight);
+    if (moonIcon) moonIcon.classList.toggle("hidden", isLight);
+    try { localStorage.setItem("agy_theme", isLight ? "light" : "dark"); } catch {}
+  }
+  (function initTheme() {
+    let saved = "dark";
+    try { saved = localStorage.getItem("agy_theme") || "dark"; } catch {}
+    applyTheme(saved);
+    const toggleBtn = document.getElementById("btn-theme-toggle");
+    if (toggleBtn) {
+      toggleBtn.addEventListener("click", () => {
+        const next = document.documentElement.classList.contains("light") ? "dark" : "light";
+        applyTheme(next);
+      });
+    }
+  })();
+
+  function readSessionJSON(key) {
+    try {
+      const raw = sessionStorage.getItem(key);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeSessionJSON(key, val) {
+    try {
+      sessionStorage.setItem(key, JSON.stringify(val));
+    } catch {}
+  }
+
+  let quotaRefreshInFlight = false;
+  let lastAutoQuotaAt = (() => {
+    try { return Number(sessionStorage.getItem("agy_last_quota_at") || "0") || 0; } catch { return 0; }
+  })();
+
+  async function autoRefreshQuota(force = false) {
+    if (quotaRefreshInFlight) return;
+    const now = Date.now();
+    if (!force && now - lastAutoQuotaAt < 45000) return;
+    quotaRefreshInFlight = true;
+    lastAutoQuotaAt = now;
+    try { sessionStorage.setItem("agy_last_quota_at", String(now)); } catch {}
+    try {
+      const res = await api("/api/accounts/quota", {
+        method: "POST",
+        body: JSON.stringify({ if_stale: !force }),
+      });
+      if (res && (res.active || res.accounts)) {
+        const merged = {
+          ...(window.__lastAccounts || {}),
+          active: res.active || (window.__lastAccounts && window.__lastAccounts.active),
+          accounts: res.accounts || (window.__lastAccounts && window.__lastAccounts.accounts) || [],
+        };
+        window.__lastAccounts = merged;
+        writeSessionJSON("agy_cache_accounts", merged);
+        renderAccounts(merged);
+      }
+    } catch {
+      // Silent background refresh; user can still click Refresh Credits explicitly.
+    } finally {
+      quotaRefreshInFlight = false;
+    }
+  }
+
   // Tabs
+  function activateTab(tabName) {
+    const targetBtn = document.querySelector(`.tab[data-tab="${tabName}"]`);
+    const targetPanel = document.getElementById("tab-" + tabName);
+    if (!targetBtn || !targetPanel) return false;
+    document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
+    document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+    targetBtn.classList.add("active");
+    targetPanel.classList.add("active");
+    try { sessionStorage.setItem("agy_active_tab", tabName); } catch {}
+    return true;
+  }
+
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab").forEach((b) => b.classList.remove("active"));
-      document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
+      const tabName = btn.dataset.tab;
+      activateTab(tabName);
+      if (tabName === "dashboard" || tabName === "accounts") {
+        autoRefreshQuota(false);
+      }
     });
   });
+
+  setInterval(() => {
+    if (document.hidden) return;
+    const activeTab = document.querySelector(".tab.active");
+    const tabName = activeTab && activeTab.dataset ? activeTab.dataset.tab : "";
+    if (tabName === "dashboard" || tabName === "accounts") {
+      autoRefreshQuota(false);
+    }
+  }, 60000);
 
   async function refreshAll() {
     const refreshBtn = document.getElementById("btn-refresh");
@@ -70,11 +169,16 @@
       ]);
       window.__lastStatus = st;
       window.__lastPool = pool;
+      window.__lastAccounts = accts;
+      writeSessionJSON("agy_cache_status", st);
+      writeSessionJSON("agy_cache_pool", pool);
+      writeSessionJSON("agy_cache_accounts", accts);
       renderStatus(st);
       renderPool(pool);
       renderAccounts(accts);
+      autoRefreshQuota(false);
     } catch (e) {
-      toast("Refresh failed: " + e.message, true);
+      toast(t("toast.refreshFailed", { err: e.message }), true);
     } finally {
       if (refreshBtn) {
         refreshBtn.classList.remove("is-spinning");
@@ -86,6 +190,9 @@
   function renderStatus(st) {
     evaluateStatusAlerts(st);
     window.__xrayPath = st.xray_path || "";
+    if (st.xray_install) {
+      renderXrayInstall(st.xray_install);
+    }
     document.getElementById("version-badge").textContent = st.version || "v2";
 
     const proxyBadge = document.getElementById("dash-proxy-badge");
@@ -98,18 +205,31 @@
       proxyBadge.className = "dash-pill " + (st.proxy_healthy ? "is-primary" : "is-error");
     }
     if (proxyStatusText) {
-      proxyStatusText.textContent = st.proxy_healthy ? "Running" : "Stopped";
+      proxyStatusText.textContent = st.proxy_healthy ? t("dash.proxy.running") : t("dash.proxy.stopped");
+    }
+    const headerStatusPill = document.getElementById("header-status-pill");
+    const headerStatusText = document.getElementById("header-status-text");
+    if (headerStatusPill) {
+      headerStatusPill.classList.toggle("is-error", !st.proxy_healthy);
+    }
+    if (headerStatusText) {
+      headerStatusText.textContent = st.proxy_healthy ? t("dash.proxy.running") : t("dash.proxy.stopped");
+    }
+    const heroOrb = document.getElementById("dash-hero-orb");
+    if (heroOrb) {
+      heroOrb.classList.toggle("is-error", !st.proxy_healthy);
+      heroOrb.classList.toggle("is-ready", !!st.proxy_healthy);
     }
     if (proxyPortEl) {
       proxyPortEl.textContent = st.proxy_port ? String(st.proxy_port) : "-";
     }
     if (caCertEl) {
-      caCertEl.textContent = st.ca_ready ? "Ready" : "Missing";
+      caCertEl.textContent = st.ca_ready ? t("dash.proxy.ready") : t("dash.proxy.missing");
       caCertEl.className = "dash-metric-md " + (st.ca_ready ? "dash-text-primary" : "dash-text-error");
     }
     if (agyPidsEl) {
       const pidCount = (st.app_pids || []).length;
-      agyPidsEl.textContent = `${pidCount} ${pidCount === 1 ? "PID" : "PIDs"}`;
+      agyPidsEl.textContent = t(pidCount === 1 ? "dash.proxy.pidSingular" : "dash.proxy.pidPlural", { count: pidCount });
     }
 
     const rt = st.vpn_runtime || {};
@@ -129,24 +249,24 @@
     if (vpnBadge && vpnStatusText) {
       if (vpnRunning) {
         vpnBadge.className = "dash-pill is-primary";
-        vpnStatusText.textContent = "Connected";
+        vpnStatusText.textContent = t("dash.vpn.connected");
       } else if (vpnEnabled) {
         vpnBadge.className = "dash-pill is-secondary";
-        vpnStatusText.textContent = rt.status || "Connecting...";
+        vpnStatusText.textContent = rt.status || t("dash.vpn.connecting");
       } else if (rt.last_error) {
         vpnBadge.className = "dash-pill is-error";
-        vpnStatusText.textContent = "Error";
+        vpnStatusText.textContent = t("dash.vpn.error");
       } else {
         vpnBadge.className = "dash-pill is-muted";
-        vpnStatusText.textContent = "Disconnected";
+        vpnStatusText.textContent = t("dash.vpn.disconnected");
       }
     }
     if (vpnBtn) {
       if (vpnRunning || vpnEnabled) {
-        vpnBtn.textContent = "Disconnect VPN";
+        vpnBtn.textContent = t("dash.vpn.disconnectVpn");
         vpnBtn.classList.remove("hidden");
       } else if (hasServers) {
-        vpnBtn.textContent = "Connect Top Node";
+        vpnBtn.textContent = t("dash.vpn.connectTop");
         vpnBtn.classList.remove("hidden");
       } else {
         vpnBtn.classList.add("hidden");
@@ -154,17 +274,19 @@
     }
     if (wizardBtn) {
       wizardBtn.classList.toggle("hidden", vpnRunning || vpnEnabled);
-      wizardBtn.textContent = hasServers ? "Setup Wizard" : "Setup VPN Wizard";
+      wizardBtn.textContent = hasServers ? t("dash.vpn.wizard") : t("dash.vpn.wizardSetup");
     }
     if (activeNodeEl) {
       if (vpnRunning && rt.server_name) {
         const poolServers = window.__lastPool?.servers || vpnState.servers || [];
         const activeSrv = (rt.active_index >= 0 && rt.active_index < poolServers.length) ? poolServers[rt.active_index] : null;
         const meta = activeSrv ? [activeSrv.protocol, activeSrv.country_code, activeSrv.latency_ms ? `${activeSrv.latency_ms} ms` : ""].filter(Boolean).join(" · ") : "";
-        activeNodeEl.textContent = meta ? `Connected: ${rt.server_name} (${meta})` : `Connected: ${rt.server_name}`;
+        activeNodeEl.textContent = meta
+          ? t("dash.vpn.connectedNodeMeta", { name: rt.server_name, meta })
+          : t("dash.vpn.connectedNode", { name: rt.server_name });
         activeNodeEl.className = "dash-vpn-active-node";
       } else if (vpnEnabled && !vpnRunning) {
-        activeNodeEl.textContent = "Connecting to VPN node...";
+        activeNodeEl.textContent = t("dash.vpn.connectingNode");
         activeNodeEl.className = "dash-vpn-active-node is-warn";
       } else {
         activeNodeEl.textContent = "";
@@ -173,8 +295,8 @@
     }
     if (exitOrgEl && !window.__lastExitOrg) {
       exitOrgEl.textContent = vpnRunning && rt.server_name
-        ? `VPN Exit · Click Check IP to verify`
-        : (rt.last_error ? `Error: ${rt.last_error}` : "Disconnected · Click Setup Wizard or Connect Top Node");
+        ? t("dash.vpn.exitVerify")
+        : (rt.last_error ? `${t("dash.vpn.error")}: ${rt.last_error}` : t("dash.vpn.disconnectedHint"));
     }
     updateAlertBanner();
 
@@ -184,26 +306,26 @@
     const verStr = st.version || "v2";
     if (coreVer) coreVer.textContent = verStr;
     if (coreCA) {
-      coreCA.textContent = st.ca_ready ? "Trusted" : "Missing";
+      coreCA.textContent = st.ca_ready ? t("diag.trusted") : t("dash.proxy.missing");
       coreCA.className = "diag-metric-val " + (st.ca_ready ? "is-primary" : "is-bad");
     }
     if (coreChan) {
-      coreChan.textContent = verStr.toLowerCase().includes("dev") ? "dev" : "stable";
+      coreChan.textContent = verStr.toLowerCase().includes("dev") ? t("diag.channelDev") : t("diag.channelStable");
     }
 
     const diagLabels = {
-      proxy: "Local MITM Proxy",
-      ca: "Root CA Certificate",
-      antigravity_app: "Antigravity App",
-      unlockers: "Conflicting Unlockers",
-      xray: "Xray Core",
+      proxy: t("diag.items.proxy"),
+      ca: t("diag.items.ca"),
+      antigravity_app: t("diag.items.antigravity_app"),
+      unlockers: t("diag.items.unlockers"),
+      xray: t("diag.items.xray"),
     };
     const diags = st.diagnostics || [];
     const diagBody = document.getElementById("diag-body");
     if (diagBody) {
       diagBody.innerHTML = diags.map((d) => {
         const label = diagLabels[d.name] || d.name;
-        const summaryText = d.summary || (d.ok ? "OK" : (d.code || "FAIL"));
+        const summaryText = d.summary || (d.ok ? t("diag.items.ok") : (d.code || t("diag.items.fail")));
         return `<div class="diag-list-row">
           <div class="diag-list-left">
             <span class="diag-dot ${d.ok ? "is-ok" : "is-bad"}"></span>
@@ -223,8 +345,8 @@
     }
     if (diagFooter && !window.__diagProbeFooterSet) {
       diagFooter.textContent = allDiagOk
-        ? "All diagnostics passed · Local services healthy"
-        : "Some diagnostics need attention · Check items above";
+        ? t("diag.footerAllOk")
+        : t("diag.footerAttention");
     }
 
     const xrayBtn = document.getElementById("btn-install-xray");
@@ -243,7 +365,7 @@
       spBtn.classList.toggle("dash-btn-active", !!sp.active);
     }
     if (spText) {
-      spText.textContent = sp.active ? "System Proxy: On" : "System Proxy: Off";
+      spText.textContent = sp.active ? t("dash.proxy.sysProxyOn") : t("dash.proxy.sysProxyOff");
     }
   }
 
@@ -280,12 +402,32 @@
     });
   }
 
+  function renderNodeFlag(srv) {
+    const cc = String(srv.country_code || "").toUpperCase() || (String(srv.name || "").match(/^([A-Z]{2})\b/) || [])[1] || "";
+    if (cc === "US") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#B22234"/><path d="M0 2H20M0 5H20M0 8H20M0 11H20" stroke="#FFFFFF" stroke-width="1.2"/><rect width="9" height="7" fill="#3C3B6E"/></svg>`;
+    }
+    if (cc === "CA") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#FFFFFF"/><rect width="5" height="14" fill="#D80621"/><rect x="15" width="5" height="14" fill="#D80621"/><path d="M10 3L11.2 6H13L11.5 7.5L12 10L10 8.5L8 10L8.5 7.5L7 6H8.8L10 3Z" fill="#D80621"/></svg>`;
+    }
+    if (cc === "DE") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.7" fill="#111827"/><rect y="4.7" width="20" height="4.7" fill="#DC2626"/><rect y="9.4" width="20" height="4.6" fill="#FBBF24"/></svg>`;
+    }
+    if (cc === "NL") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.7" fill="#AE1C28"/><rect y="4.7" width="20" height="4.7" fill="#FFFFFF"/><rect y="9.4" width="20" height="4.6" fill="#21468B"/></svg>`;
+    }
+    if (cc === "GB" || cc === "UK") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#012169"/><path d="M0 0L20 14M20 0L0 14" stroke="#FFF" stroke-width="2.2"/><path d="M0 0L20 14M20 0L0 14" stroke="#C8102E" stroke-width="1"/><path d="M10 0V14M0 7H20" stroke="#FFF" stroke-width="3.6"/><path d="M10 0V14M0 7H20" stroke="#C8102E" stroke-width="2"/></svg>`;
+    }
+    return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" rx="2" fill="#1C263B"/><circle cx="10" cy="7" r="3.5" fill="none" stroke="#4EDEA3" stroke-width="1.2"/></svg>`;
+  }
+
   function renderPool(pool) {
     const isOn = !!(pool.running || pool.enabled);
     const stBadge = document.getElementById("vpn-pool-status");
     if (stBadge) {
-      stBadge.textContent = pool.running ? "Connected" : (pool.enabled ? (pool.status || "Connecting...") : "Disconnected");
-      stBadge.className = "badge " + (pool.running ? "ok" : (pool.enabled ? "muted" : "bad"));
+      stBadge.textContent = pool.running ? t("dash.vpn.connected") : (pool.enabled ? (pool.status || t("dash.vpn.connecting")) : t("dash.vpn.disconnected"));
+      stBadge.className = "vpn-status-pill " + (pool.running ? "ok" : (pool.enabled ? "is-running" : "bad"));
     }
     const conBtn = document.getElementById("btn-vpn-connect");
     const disBtn = document.getElementById("btn-vpn-disconnect");
@@ -298,14 +440,14 @@
     const running = !!pool.running;
 
     const allFilterBtn = document.querySelector('.vpn-filter-btn[data-proto-filter="all"]');
-    if (allFilterBtn) allFilterBtn.textContent = `All (${servers.length})`;
+    if (allFilterBtn) allFilterBtn.textContent = t("vpn.pool.filterAll", { count: servers.length });
 
     if (!servers.length) {
-      tbody.innerHTML = `<tr class="vpn-empty-row"><td colspan="8">No VPN nodes in pool. Run a scan above to populate nodes.</td></tr>`;
+      tbody.innerHTML = `<tr class="vpn-empty-row"><td colspan="8">${esc(t("vpn.pool.empty"))}</td></tr>`;
     } else {
       tbody.innerHTML = servers.map((s, i) => {
         const isActive = i === activeIdx && running;
-        const state = isActive ? "Active" : (s.status || "ok");
+        const state = isActive ? t("btn.active") : (s.status || "ok");
         const protoRaw = s.protocol || "-";
         const protoNorm = normalizeProto(protoRaw);
         const cc = s.country_code || "-";
@@ -313,20 +455,24 @@
         const pingText = pingMs ? `${pingMs} ms` : "-";
         const pingClass = !pingMs ? "vpn-cell-outline" : (pingMs < 1000 ? "vpn-cell-primary" : "vpn-cell-secondary");
         const speedText = formatSpeed(s.speed_kbps);
-        const speedClass = isActive && s.speed_kbps ? "vpn-cell-primary" : "";
-        const stateClass = isActive ? "vpn-cell-primary" : "";
+        const speedClass = isActive && s.speed_kbps ? "vpn-cell-primary" : "vpn-cell-on";
         return `<tr data-proto="${esc(protoNorm)}" class="${isActive ? "is-active-row" : ""}">
           <td class="vpn-num vpn-cell-outline">${i + 1}</td>
-          <td class="vpn-cell-name">${esc(s.name || s.link)}</td>
-          <td>${esc(protoRaw)}</td>
+          <td class="vpn-cell-name">
+            <div class="dash-node-cell">
+              ${renderNodeFlag(s)}
+              <span class="dash-node-name-text">${esc(s.name || s.link)}</span>
+            </div>
+          </td>
+          <td><span class="dash-proto-pill">${esc(protoRaw)}</span></td>
           <td class="${cc === "-" ? "vpn-cell-outline" : "vpn-cell-on"}">${esc(cc)}</td>
           <td class="vpn-num ${pingClass}">${esc(pingText)}</td>
           <td class="vpn-num ${speedClass}">${esc(speedText)}</td>
-          <td class="${stateClass}">${esc(state)}</td>
+          <td><span class="vpn-state-pill">${esc(state)}</span></td>
           <td class="vpn-td-right">
             <div class="vpn-row-actions">
-              <button type="button" class="vpn-btn-use ${isActive ? "is-active" : ""}" data-switch-idx="${i}">${isActive ? "Active" : "Use"}</button>
-              <button type="button" class="vpn-btn-copy-icon" data-copy-link="${esc(s.link)}" title="Copy config link" aria-label="Copy config link">
+              <button type="button" class="vpn-btn-use ${isActive ? "is-active" : ""}" data-switch-idx="${i}">${esc(isActive ? t("btn.active") : t("btn.use"))}</button>
+              <button type="button" class="vpn-btn-copy-icon" data-copy-link="${esc(s.link)}" title="${esc(t("vpn.pool.copyLinkTitle"))}" aria-label="${esc(t("vpn.pool.copyLinkTitle"))}">
                 <svg class="vpn-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
                   <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
@@ -344,13 +490,13 @@
     if (footerDot) footerDot.classList.toggle("is-active", !!(activeNode && running));
     if (footerStatus) {
       if (activeNode && running) {
-        const name = activeNode.name || activeNode.link || "Node";
+        const name = activeNode.name || activeNode.link || t("th.node");
         const proto = activeNode.protocol || "-";
         const cc = activeNode.country_code || "-";
         const ping = activeNode.latency_ms ? `${activeNode.latency_ms} ms` : "-";
-        footerStatus.textContent = `Active node: ${name} (${proto} · ${cc} · ${ping})`;
+        footerStatus.textContent = t("vpn.pool.activeNode", { name, proto, cc, ping });
       } else {
-        footerStatus.textContent = "No active VPN node — Disconnected";
+        footerStatus.textContent = t("vpn.pool.noActiveNode");
       }
     }
 
@@ -359,14 +505,14 @@
     tbody.querySelectorAll("[data-copy-link]").forEach((b) => {
       b.addEventListener("click", async () => {
         await copyText(b.dataset.copyLink);
-        toast("Copied config link");
+        toast(t("vpn.pool.copiedLink"));
       });
     });
     tbody.querySelectorAll("[data-switch-idx]").forEach((b) => {
       b.addEventListener("click", async () => {
         try {
           await api("/api/vpn/switch", { method: "POST", body: JSON.stringify({ index: Number(b.dataset.switchIdx) }) });
-          toast("Switched VPN server");
+          toast(t("vpn.pool.switched"));
           refreshAll();
         } catch (e) { toast(e.message, true); }
       });
@@ -375,12 +521,13 @@
     // Dashboard Minimal VPN Pool
     const dashCountEl = document.getElementById("dash-pool-count");
     if (dashCountEl && !dashCountEl.classList.contains("is-running")) {
-      dashCountEl.textContent = `${servers.length} ${servers.length === 1 ? "node" : "nodes"} ready`;
+      const countLabel = t(servers.length === 1 ? "dash.pool.nodesReadySingular" : "dash.pool.nodesReadyPlural", { count: servers.length });
+      dashCountEl.textContent = `• ${countLabel}`;
     }
     const dashTbody = document.getElementById("dash-vpn-pool-tbody");
     if (dashTbody) {
       if (!servers.length) {
-        dashTbody.innerHTML = `<tr class="dash-empty-row"><td colspan="4">No VPN nodes in pool. Click Scan to populate.</td></tr>`;
+        dashTbody.innerHTML = `<tr class="dash-empty-row"><td colspan="4">${esc(t("dash.pool.empty"))}</td></tr>`;
       } else {
         dashTbody.innerHTML = servers.map((s, i) => {
           const isActive = i === activeIdx && running;
@@ -388,13 +535,18 @@
           const protoNorm = normalizeProto(protoRaw);
           const pingMs = Number(s.latency_ms || 0);
           const pingText = pingMs ? `${pingMs} ms` : "-";
-          const pingColor = !pingMs ? "#86948A" : (pingMs < 1000 ? "#4EDEA3" : "#FFB95F");
+          const pingColor = !pingMs ? "#94A3B8" : (pingMs < 1000 ? "#4EDEA3" : "#F59E0B");
           return `<tr data-proto="${esc(protoNorm)}" class="${isActive ? "is-active-row" : ""}">
-            <td class="dash-node-name" title="${esc(s.name || s.link)}">${esc(s.name || s.link)}</td>
-            <td class="dash-node-proto">${esc(protoRaw)}</td>
+            <td class="dash-node-name" title="${esc(s.name || s.link)}">
+              <div class="dash-node-cell">
+                ${renderNodeFlag(s)}
+                <span class="dash-node-name-text">${esc(s.name || s.link)}</span>
+              </div>
+            </td>
+            <td class="dash-node-proto"><span class="dash-proto-pill">${esc(protoRaw)}</span></td>
             <td class="dash-node-ping" style="color:${pingColor}">${esc(pingText)}</td>
             <td class="dash-td-right">
-              <button type="button" class="dash-use-btn ${isActive ? "is-active" : ""}" data-dash-switch-idx="${i}">${isActive ? "Active" : "Use"}</button>
+              <button type="button" class="dash-use-btn ${isActive ? "is-active" : ""}" data-dash-switch-idx="${i}">${esc(isActive ? t("btn.active") : t("btn.use"))}</button>
             </td>
           </tr>`;
         }).join("");
@@ -403,7 +555,7 @@
           b.addEventListener("click", async () => {
             try {
               await api("/api/vpn/switch", { method: "POST", body: JSON.stringify({ index: Number(b.dataset.dashSwitchIdx) }) });
-              toast("Switched VPN server");
+              toast(t("vpn.pool.switched"));
               refreshAll();
             } catch (e) { toast(e.message, true); }
           });
@@ -417,7 +569,7 @@
     const banner = document.getElementById("account-conflict-banner");
     const doc = data.doctor || {};
     if (doc.conflicts && doc.conflicts.length > 0) {
-      banner.textContent = "Identity conflict: " + doc.conflicts.join("; ");
+      banner.textContent = t("acct.conflict", { conflicts: doc.conflicts.join("; ") });
       banner.classList.remove("hidden");
     } else {
       banner.classList.add("hidden");
@@ -434,64 +586,94 @@
     const nameEl = document.getElementById("active-name");
     const emailEl = document.getElementById("active-email");
     const pillEl = document.getElementById("active-status-pill");
+    const tierEl = document.getElementById("active-tier-pill");
+    const quotaStripEl = document.getElementById("active-quota-strip");
     const footerDot = document.getElementById("accounts-footer-dot");
     const footerStatus = document.getElementById("accounts-footer-status");
     const countEl = document.getElementById("accounts-count");
+
+    const activeQuota = active.quota || (activeAcct && activeAcct.quota) || null;
 
     if (avatarEl) {
       avatarEl.textContent = isSignedIn && displayName ? displayName.charAt(0).toUpperCase() : "-";
     }
     if (nameEl) {
-      nameEl.textContent = isSignedIn ? (displayName || displayEmail || "Active Session") : "No active account";
+      nameEl.textContent = isSignedIn ? (displayName || displayEmail || t("acct.activeSession")) : t("acct.none");
     }
     if (emailEl) {
       emailEl.textContent = isSignedIn
-        ? (displayEmail || "Active Antigravity session")
-        : "Sign in inside Antigravity or switch to a saved profile";
+        ? (displayEmail || t("acct.activeSessionDesc"))
+        : t("acct.inactiveDesc");
     }
     if (pillEl) {
-      pillEl.textContent = isSignedIn ? "Active" : "Inactive";
+      pillEl.textContent = isSignedIn ? t("acct.active") : t("acct.inactive");
       pillEl.classList.toggle("is-active", isSignedIn);
+    }
+    if (tierEl) {
+      if (isSignedIn && activeQuota && activeQuota.tier && activeQuota.tier.name) {
+        tierEl.textContent = activeQuota.tier.name;
+        tierEl.classList.toggle("is-paid", Boolean(activeQuota.tier.paid));
+        tierEl.classList.remove("hidden");
+      } else {
+        tierEl.classList.add("hidden");
+      }
+    }
+    if (quotaStripEl) {
+      if (isSignedIn && activeQuota && activeQuota.groups && activeQuota.groups.length > 0) {
+        quotaStripEl.innerHTML = renderQuotaBadges(activeQuota);
+        quotaStripEl.classList.remove("hidden");
+      } else {
+        quotaStripEl.innerHTML = "";
+        quotaStripEl.classList.add("hidden");
+      }
     }
     if (footerDot) {
       footerDot.classList.toggle("is-active", isSignedIn);
     }
     if (footerStatus) {
       footerStatus.textContent = isSignedIn
-        ? `Signed in as ${displayName || displayEmail} · Credentials stored locally`
-        : "No active account · Credentials stored locally";
+        ? t("acct.footerSignedIn", { name: displayName || displayEmail })
+        : t("acct.footerNone");
     }
     if (countEl) {
-      countEl.textContent = `${accounts.length} ${accounts.length === 1 ? "profile" : "profiles"}`;
+      countEl.textContent = t(accounts.length === 1 ? "acct.profilesCountSingular" : "acct.profilesCountPlural", { count: accounts.length });
     }
 
     const dashAcctList = document.getElementById("dash-accounts-list");
     const dashAcctStatus = document.getElementById("dash-account-status");
     if (dashAcctStatus) {
       dashAcctStatus.textContent = isSignedIn
-        ? `Signed in as ${displayName || displayEmail}`
-        : "No active account";
+        ? t("dash.accounts.signedInAs", { name: displayName || displayEmail })
+        : t("dash.accounts.none");
     }
     if (dashAcctList) {
       if (accounts.length === 0) {
-        dashAcctList.innerHTML = `<div class="dash-empty-acct">No saved accounts yet</div>`;
+        dashAcctList.innerHTML = `<div class="dash-empty-acct">${esc(t("dash.accounts.empty"))}</div>`;
       } else {
-        dashAcctList.innerHTML = accounts.map((a) => `<div class="dash-acct-row">
-          <div class="dash-acct-info">
-            <div class="dash-acct-name-row">
-              <span class="dash-acct-name">${esc(a.name)}</span>
-              ${a.active ? `<span class="dash-acct-active-tag">Active</span>` : ""}
+        dashAcctList.innerHTML = accounts.map((a) => {
+          const initial = (a.name || a.email || "?").charAt(0).toUpperCase();
+          const dashPills = renderDashQuotaPills(a.quota);
+          return `<div class="dash-acct-row">
+          <div class="dash-acct-left">
+            <div class="dash-acct-avatar ${a.active ? "is-active" : ""}">${esc(initial)}</div>
+            <div class="dash-acct-info">
+              <div class="dash-acct-name-row">
+                <span class="dash-acct-name">${esc(a.name)}</span>
+                ${a.active ? `<span class="dash-acct-active-tag"><span class="dash-acct-active-dot"></span>${esc(t("acct.active"))}</span>` : ""}
+              </div>
+              <span class="dash-acct-email">${esc(a.email || "-")}</span>
+              ${dashPills}
             </div>
-            <span class="dash-acct-email">${esc(a.email || "-")}</span>
           </div>
-          <button type="button" class="dash-use-btn ${a.active ? "is-active" : ""}" data-dash-acct-switch="${esc(a.name)}">${a.active ? "Active" : "Switch"}</button>
-        </div>`).join("");
+          <button type="button" class="dash-acct-btn ${a.active ? "is-active" : ""}" data-dash-acct-switch="${esc(a.name)}">${esc(a.active ? t("btn.active") : t("btn.switch"))}</button>
+        </div>`;
+        }).join("");
 
         dashAcctList.querySelectorAll("[data-dash-acct-switch]").forEach((b) => {
           b.addEventListener("click", async () => {
             try {
               await api("/api/accounts/switch", { method: "POST", body: JSON.stringify({ name: b.dataset.dashAcctSwitch, restart: true }) });
-              toast("Switched account to " + b.dataset.dashAcctSwitch);
+              toast(t("acct.switched", { name: b.dataset.dashAcctSwitch }));
               refreshAll();
             } catch (e) { toast(e.message, true); }
           });
@@ -501,30 +683,45 @@
 
     const tbody = document.getElementById("accounts-body");
     if (accounts.length === 0) {
-      tbody.innerHTML = `<tr class="acct-empty-row"><td colspan="5">No saved accounts yet</td></tr>`;
+      tbody.innerHTML = `<tr class="acct-empty-row"><td colspan="6">${esc(t("acct.empty"))}</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = accounts.map((a) => `<tr>
-      <td><span class="acct-cell-name">${esc(a.name)}</span></td>
+    tbody.innerHTML = accounts.map((a) => {
+      const initial = (a.name || a.email || "?").charAt(0).toUpperCase();
+      const tierBadge = (a.quota && a.quota.tier && a.quota.tier.name)
+        ? `<span class="acct-tier-mini ${a.quota.tier.paid ? "is-paid" : ""}">${esc(a.quota.tier.name)}</span>`
+        : "";
+      return `<tr class="${a.active ? "is-active-row" : ""}">
+      <td>
+        <div class="acct-name-cell">
+          <div class="acct-row-avatar ${a.active ? "is-active" : ""}">${esc(initial)}</div>
+          <div class="acct-name-meta">
+            <span class="acct-cell-name">${esc(a.name)}</span>
+            ${tierBadge}
+          </div>
+        </div>
+      </td>
       <td><span class="acct-cell-email">${esc(a.email || "-")}</span></td>
+      <td>${renderQuotaCell(a.quota)}</td>
       <td><span class="acct-cell-saved">${esc(a.saved_at || "-")}</span></td>
       <td>
-        <span class="acct-status-pill ${a.active ? "is-active" : ""}">${a.active ? "Active" : "Saved"}</span>
+        <span class="acct-status-pill ${a.active ? "is-active" : ""}">${esc(a.active ? t("acct.active") : t("acct.saved"))}</span>
       </td>
       <td class="acct-td-right">
         <div class="acct-row-actions">
-          <button type="button" class="acct-btn-switch ${a.active ? "is-active" : ""}" data-acct-switch="${esc(a.name)}">${a.active ? "Active" : "Switch"}</button>
-          <button type="button" class="acct-btn-delete" data-acct-del="${esc(a.name)}">Delete</button>
+          <button type="button" class="acct-btn-switch ${a.active ? "is-active" : ""}" data-acct-switch="${esc(a.name)}">${esc(a.active ? t("btn.active") : t("btn.switch"))}</button>
+          <button type="button" class="acct-btn-delete" data-acct-del="${esc(a.name)}">${esc(t("btn.delete"))}</button>
         </div>
       </td>
-    </tr>`).join("");
+    </tr>`;
+    }).join("");
 
     tbody.querySelectorAll("[data-acct-switch]").forEach((b) => {
       b.addEventListener("click", async () => {
         try {
           await api("/api/accounts/switch", { method: "POST", body: JSON.stringify({ name: b.dataset.acctSwitch, restart: true }) });
-          toast("Switched account to " + b.dataset.acctSwitch);
+          toast(t("acct.switched", { name: b.dataset.acctSwitch }));
           refreshAll();
         } catch (e) { toast(e.message, true); }
       });
@@ -533,7 +730,7 @@
       b.addEventListener("click", async () => {
         try {
           await api("/api/accounts/delete", { method: "POST", body: JSON.stringify({ name: b.dataset.acctDel }) });
-          toast("Deleted " + b.dataset.acctDel);
+          toast(t("acct.deleted", { name: b.dataset.acctDel }));
           refreshAll();
         } catch (e) { toast(e.message, true); }
       });
@@ -545,14 +742,14 @@
   document.getElementById("btn-shutdown").addEventListener("click", async () => {
     monitorState.userInitiatedShutdown = true;
     await api("/api/shutdown", { method: "POST" });
-    toast("Shutting down...");
+    toast(t("toast.shuttingDown"));
   });
   document.getElementById("btn-proxy-enable").addEventListener("click", async () => {
-    try { await api("/api/proxy/enable", { method: "POST", body: JSON.stringify({ launch: false }) }); toast("Proxy enabled"); refreshAll(); } catch (e) { toast(e.message, true); }
+    try { await api("/api/proxy/enable", { method: "POST", body: JSON.stringify({ launch: false }) }); toast(t("toast.proxyEnabled")); refreshAll(); } catch (e) { toast(e.message, true); }
   });
   document.getElementById("btn-proxy-disable").addEventListener("click", async () => {
     monitorState.userInitiatedProxyStop = true;
-    try { await api("/api/proxy/disable", { method: "POST" }); toast("Proxy disabled"); refreshAll(); } catch (e) { monitorState.userInitiatedProxyStop = false; toast(e.message, true); }
+    try { await api("/api/proxy/disable", { method: "POST" }); toast(t("toast.proxyDisabled")); refreshAll(); } catch (e) { monitorState.userInitiatedProxyStop = false; toast(e.message, true); }
   });
   const sysProxyBtn = document.getElementById("btn-sysproxy-toggle");
   if (sysProxyBtn) {
@@ -561,10 +758,10 @@
       try {
         if (window.__sysProxyActive) {
           await api("/api/system-proxy/disable", { method: "POST" });
-          toast("System Proxy disabled");
+          toast(t("toast.sysProxyDisabled"));
         } else {
           await api("/api/system-proxy/enable", { method: "POST" });
-          toast("System Proxy enabled — browser & system traffic routed via AgyConnect");
+          toast(t("toast.sysProxyEnabled"));
         }
         await refreshAll();
       } catch (e) {
@@ -575,7 +772,7 @@
     });
   }
   document.getElementById("btn-app-launch").addEventListener("click", async () => {
-    try { await api("/api/app/launch", { method: "POST" }); toast("Launched Antigravity"); refreshAll(); } catch (e) { toast(e.message, true); }
+    try { await api("/api/app/launch", { method: "POST" }); toast(t("toast.launchedAgy")); refreshAll(); } catch (e) { toast(e.message, true); }
   });
   function renderIPReport(res) {
     const el = document.getElementById("ip-report");
@@ -592,16 +789,19 @@
     const wizardBtn = document.getElementById("btn-start-wizard");
 
     window.__lastIPReport = res;
+    if (res && !res.error) {
+      writeSessionJSON("agy_cache_ip", res);
+    }
     evaluateIPAlerts(res);
     if (!res || res.error) {
-      const errMsg = (res && res.error) || "Probe failed";
-      if (el) el.innerHTML = `<span class="badge bad">Error</span> ${esc(errMsg)}`;
+      const errMsg = (res && res.error) || t("probe.failed");
+      if (el) el.innerHTML = `<span class="badge bad">${esc(t("probe.errorBadge"))}</span> ${esc(errMsg)}`;
       if (diagBadge) diagBadge.className = "diag-status-pill is-bad";
-      if (diagBadgeText) diagBadgeText.textContent = "Error";
+      if (diagBadgeText) diagBadgeText.textContent = t("probe.errorBadge");
       if (diagGeo) diagGeo.textContent = errMsg;
       if (diagPills) diagPills.innerHTML = "";
       if (dashHealthDot) dashHealthDot.className = "dash-health-dot is-err";
-      if (dashHealthText) dashHealthText.textContent = `Endpoint probe failed: ${errMsg}`;
+      if (dashHealthText) dashHealthText.textContent = t("dash.health.failed", { err: errMsg });
       if (wizardBtn) wizardBtn.classList.remove("hidden");
       updateAlertBanner();
       return;
@@ -609,15 +809,15 @@
     const st = res.status || "error";
     if (wizardBtn) wizardBtn.classList.toggle("hidden", st === "ok");
     let badgeCls = "bad";
-    let summary = "Connection failed — check your internet or enable Built-in VPN.";
+    let summary = t("probe.connFailed");
     if (st === "ok") {
       badgeCls = "ok";
-      summary = "Connected — Google & Antigravity endpoints are reachable.";
+      summary = t("probe.okSummary");
     } else if (st === "blocked") {
-      summary = "Blocked (403 or restricted region) — enable Built-in VPN or switch server.";
+      summary = t("probe.blockedSummary");
     } else if (st === "reachable") {
       badgeCls = "muted";
-      summary = "Partially reachable — Google responded, but Antigravity probes did not match.";
+      summary = t("probe.reachableSummary");
     }
     if (res.err) summary += ` (${res.err})`;
 
@@ -628,12 +828,12 @@
       if (exitEl) exitEl.textContent = window.__lastExitIP;
     }
     const tags = [];
-    if (geo.is_datacenter) tags.push("Datacenter");
-    if (geo.is_ipv6) tags.push("IPv6");
-    if (geo.is_restricted) tags.push("Restricted");
+    if (geo.is_datacenter) tags.push(t("probe.tagDatacenter"));
+    if (geo.is_ipv6) tags.push(t("probe.tagIpv6"));
+    if (geo.is_restricted) tags.push(t("probe.tagRestricted"));
     const geoLine = geo.ip
-      ? `${esc(geo.ip)} — ${esc(geo.country || geo.country_code || "Unknown")} (${esc(geo.country_code || "-")})${geo.org ? " · " + esc(geo.org) : ""}${tags.length ? " [" + esc(tags.join(", ")) + "]" : ""}`
-      : "Unknown";
+      ? `${esc(geo.ip)} — ${esc(geo.country || geo.country_code || t("probe.unknown"))} (${esc(geo.country_code || "-")})${geo.org ? " · " + esc(geo.org) : ""}${tags.length ? " [" + esc(tags.join(", ")) + "]" : ""}`
+      : t("probe.unknown");
 
     const probes = res.probe_results || {};
     const expected = { "cloudcode-pa": 401, "daily-cloudcode-pa": 401, "daily-sandbox": 401, "ag-updater": 200 };
@@ -649,21 +849,21 @@
     if (el) {
       el.innerHTML =
         `<div><span class="badge ${badgeCls}">${esc(st.toUpperCase())}</span> <b>${esc(summary)}</b></div>` +
-        `<div>Exit IP: <b>${geoLine}</b> · Latency: <b>${esc(res.latency_ms || 0)} ms</b></div>` +
+        `<div>${esc(t("probe.exitIpLabel"))}: <b>${geoLine}</b> · ${esc(t("probe.latencyLabel"))}: <b>${esc(res.latency_ms || 0)} ms</b></div>` +
         (probeLine ? `<div style="margin-top:6px">${probeLine}</div>` : "");
     }
 
     if (dashExitIp) {
-      dashExitIp.textContent = geo.ip ? `${geo.ip} (${geo.country_code || "-"})` : "Unknown";
+      dashExitIp.textContent = geo.ip ? `${geo.ip} (${geo.country_code || "-"})` : t("probe.unknown");
     }
     if (dashExitLat) {
       const lat = Number(res.latency_ms || 0);
       dashExitLat.textContent = lat ? `${lat} ms` : "-";
-      dashExitLat.className = "dash-metric-md " + (lat && lat < 800 ? "dash-text-primary" : "dash-text-secondary");
+      dashExitLat.className = "dash-ping-badge" + (lat && lat < 800 ? " is-good" : "");
     }
     if (dashExitOrg) {
-      const modeLabel = window.__dashVpnRunning ? "VPN Exit" : "Direct Exit";
-      const orgPart = geo.org || geo.country || "Unknown ISP";
+      const modeLabel = window.__dashVpnRunning ? t("dash.vpn.vpnExit") : t("dash.vpn.directExit");
+      const orgPart = geo.org || geo.country || t("dash.vpn.unknownIsp");
       window.__lastExitOrg = `${orgPart} · ${modeLabel}`;
       dashExitOrg.textContent = window.__lastExitOrg;
     }
@@ -672,7 +872,7 @@
     }
     if (dashHealthText) {
       dashHealthText.textContent = probeKeys.length
-        ? `Google & Antigravity endpoints ${st === "ok" ? "reachable" : st} (${okCount}/${probeKeys.length} OK)`
+        ? t("dash.health.summary", { state: st === "ok" ? t("dash.health.reachable") : st, ok: okCount, total: probeKeys.length })
         : summary;
     }
 
@@ -681,11 +881,11 @@
       diagBadge.className = "diag-status-pill " + (allProbesOk ? "is-ok" : "is-bad");
     }
     if (diagBadgeText) {
-      diagBadgeText.textContent = probeKeys.length ? `${okCount}/${probeKeys.length} OK` : st.toUpperCase();
+      diagBadgeText.textContent = probeKeys.length ? t("diag.probeOkCount", { ok: okCount, total: probeKeys.length }) : st.toUpperCase();
     }
     if (diagGeo) {
       diagGeo.textContent = geo.ip
-        ? `${geo.ip} — ${geo.country || geo.country_code || "Unknown"} (${geo.country_code || "-"})${geo.org ? " · " + geo.org : ""} · ${res.latency_ms || 0} ms`
+        ? `${geo.ip} — ${geo.country || geo.country_code || t("probe.unknown")} (${geo.country_code || "-"})${geo.org ? " · " + geo.org : ""} · ${res.latency_ms || 0} ms`
         : summary;
     }
     if (diagPills) {
@@ -697,7 +897,7 @@
     }
     if (diagFooter && probeKeys.length) {
       window.__diagProbeFooterSet = true;
-      diagFooter.textContent = `Probe completed · ${okCount}/${probeKeys.length} endpoints reachable (${res.latency_ms || 0} ms)`;
+      diagFooter.textContent = t("diag.probeCompleted", { ok: okCount, total: probeKeys.length, ms: res.latency_ms || 0 });
     }
     updateAlertBanner();
   }
@@ -706,9 +906,9 @@
     const out = document.getElementById("ip-report");
     const diagBadgeText = document.getElementById("diag-probe-badge-text");
     const diagGeo = document.getElementById("diag-probe-geo");
-    if (out) out.textContent = "Probing...";
-    if (diagBadgeText) diagBadgeText.textContent = "Probing...";
-    if (diagGeo) diagGeo.textContent = "Probing Exit IP and Antigravity endpoints...";
+    if (out) out.textContent = t("diag.probeProbing");
+    if (diagBadgeText) diagBadgeText.textContent = t("diag.probeProbing");
+    if (diagGeo) diagGeo.textContent = t("diag.probeProbingDesc");
     try {
       const res = await api("/api/ip/check", { method: "POST" });
       renderIPReport(res);
@@ -728,15 +928,15 @@
     dashVpnBtn.addEventListener("click", async () => {
       dashVpnBtn.disabled = true;
       const wasRunning = !!window.__dashVpnRunning;
-      dashVpnBtn.textContent = wasRunning ? "Disconnecting..." : "Connecting...";
+      dashVpnBtn.textContent = wasRunning ? t("dash.vpn.disconnecting") : t("dash.vpn.connecting");
       try {
         if (wasRunning) {
           monitorState.userInitiatedVpnDisconnect = true;
           await api("/api/vpn/disconnect", { method: "POST" });
-          toast("VPN disconnected");
+          toast(t("vpn.pool.disconnected"));
         } else {
           await api("/api/vpn/connect", { method: "POST" });
-          toast("VPN connecting to top node");
+          toast(t("vpn.pool.connectingTop"));
         }
         window.__lastExitOrg = "";
         await refreshAll();
@@ -809,7 +1009,7 @@
         if (mode === "paste") {
           const val = (dashScanInput?.value || tabScanInput?.value || "").trim();
           if (!val) {
-            toast("Paste a subscription URL or config links first", true);
+            toast(t("toast.pasteScanFirst"), true);
             dashScanInput?.focus();
             return;
           }
@@ -833,11 +1033,18 @@
     const dashScanText = document.getElementById("dash-scan-btn-text");
     const isRunning = state === "running";
     const isError = state === "error";
-    const label = state ? (state.charAt(0).toUpperCase() + state.slice(1)) : "Idle";
+    const stateKeyMap = {
+      idle: "vpn.scanner.idle",
+      running: "vpn.scanner.running",
+      done: "vpn.scanner.done",
+      stopped: "vpn.scanner.stopped",
+      error: "vpn.scanner.error",
+    };
+    const label = state ? t(stateKeyMap[state] || "vpn.scanner.idle") : t("vpn.scanner.idle");
     if (progressEl) {
       progressEl.textContent = isError && errMsg
-        ? `Error: ${errMsg}`
-        : (total ? `${label} · ${done}/${total} (${okCount || 0} ok)` : label);
+        ? t("vpn.scanner.errorMsg", { err: errMsg })
+        : (total ? t("vpn.scanner.progress", { state: label, done, total, ok: okCount || 0 }) : label);
       progressEl.classList.toggle("is-running", isRunning);
       progressEl.classList.toggle("is-error", isError);
     }
@@ -845,13 +1052,13 @@
       dashCountEl.classList.toggle("is-running", isRunning);
       dashCountEl.classList.toggle("is-error", isError);
       if (isRunning) {
-        dashCountEl.textContent = total ? `Scanning · ${done}/${total} (${okCount || 0} ok)` : "Scanning...";
+        dashCountEl.textContent = total ? t("dash.pool.scanningProgress", { done, total, ok: okCount || 0 }) : t("dash.pool.scanning");
       } else if (isError && errMsg) {
-        dashCountEl.textContent = `Scan failed: ${errMsg}`;
+        dashCountEl.textContent = t("dash.pool.scanFailed", { err: errMsg });
       }
     }
     if (dashScanText) {
-      dashScanText.textContent = isRunning ? "Stop" : "Scan";
+      dashScanText.textContent = isRunning ? t("dash.pool.stop") : t("dash.pool.scan");
     }
     if (barEl) {
       const pct = total > 0 ? Math.min(100, Math.max(0, Math.round((done / total) * 100))) : 0;
@@ -868,7 +1075,7 @@
       const antiDpi = document.getElementById("scan-antidpi").checked;
       const connect = document.getElementById("scan-connect").checked;
       await api("/api/vpn/scan", { method: "POST", body: JSON.stringify({ mode, source, input, anti_dpi: antiDpi, connect }) });
-      toast("Scan started");
+      toast(t("toast.scanStarted"));
       document.getElementById("btn-scan-start").classList.add("hidden");
       document.getElementById("btn-scan-stop").classList.remove("hidden");
       updateScanProgress("running", 0, 0, 0);
@@ -882,16 +1089,16 @@
             document.getElementById("btn-scan-stop").classList.add("hidden");
             document.getElementById("btn-scan-start").classList.remove("hidden");
             if (st.state === "error") {
-              toast(st.error || "Scan failed", true);
+              toast(st.error || t("toast.scanFailed"), true);
             } else if (st.state === "done") {
-              toast(`Scan finished · ${st.ok_count || 0} healthy node(s) found`);
+              toast(t("toast.scanFinished", { ok: st.ok_count || 0 }));
             }
             await refreshAll();
             if (st.state === "error" && st.error) {
               const dashCountEl = document.getElementById("dash-pool-count");
               if (dashCountEl) {
                 dashCountEl.classList.add("is-error");
-                dashCountEl.textContent = `Scan failed: ${st.error}`;
+                dashCountEl.textContent = t("dash.pool.scanFailed", { err: st.error });
               }
             }
           }
@@ -899,7 +1106,7 @@
           clearInterval(scanTimer);
           document.getElementById("btn-scan-stop").classList.add("hidden");
           document.getElementById("btn-scan-start").classList.remove("hidden");
-          toast("Scan status error: " + pollErr.message, true);
+          toast(t("toast.scanStatusError", { err: pollErr.message }), true);
         }
       }, 1000);
     } catch (e) { toast(e.message, true); }
@@ -912,10 +1119,10 @@
       document.getElementById("btn-scan-start").classList.remove("hidden");
       const progressEl = document.getElementById("scan-progress");
       if (progressEl) {
-        progressEl.textContent = "Stopped";
+        progressEl.textContent = t("vpn.scanner.stopped");
         progressEl.classList.remove("is-running");
       }
-      toast("Scan stopped");
+      toast(t("toast.scanStopped"));
       refreshAll();
     } catch (e) { toast(e.message, true); }
   });
@@ -942,22 +1149,22 @@
     copyExclusionBtn.addEventListener("click", async () => {
       const target = window.__xrayPath || "xray";
       await copyText(target);
-      toast(`Copied exclusion path: ${target}`);
+      toast(t("vpn.pool.copiedExclusion", { path: target }));
     });
   }
   document.getElementById("btn-vpn-connect").addEventListener("click", async () => {
-    try { await api("/api/vpn/connect", { method: "POST" }); toast("VPN connecting"); refreshAll(); } catch (e) { toast(e.message, true); }
+    try { await api("/api/vpn/connect", { method: "POST" }); toast(t("vpn.pool.connecting")); refreshAll(); } catch (e) { toast(e.message, true); }
   });
   document.getElementById("btn-vpn-disconnect").addEventListener("click", async () => {
     const disBtn = document.getElementById("btn-vpn-disconnect");
     if (disBtn) {
       disBtn.disabled = true;
-      disBtn.textContent = "Disconnecting...";
+      disBtn.textContent = t("dash.vpn.disconnecting");
     }
     monitorState.userInitiatedVpnDisconnect = true;
     try {
       await api("/api/vpn/disconnect", { method: "POST" });
-      toast("VPN disconnected");
+      toast(t("vpn.pool.disconnected"));
       window.__lastExitOrg = "";
       await refreshAll();
     } catch (e) {
@@ -966,19 +1173,19 @@
     } finally {
       if (disBtn) {
         disBtn.disabled = false;
-        disBtn.textContent = "Disconnect";
+        disBtn.textContent = t("vpn.btn.disconnect");
       }
     }
   });
   document.getElementById("btn-vpn-clear").addEventListener("click", async () => {
-    try { await api("/api/vpn/clear", { method: "POST" }); toast("VPN pool cleared"); refreshAll(); } catch (e) { toast(e.message, true); }
+    try { await api("/api/vpn/clear", { method: "POST" }); toast(t("vpn.pool.cleared")); refreshAll(); } catch (e) { toast(e.message, true); }
   });
 
   document.getElementById("btn-account-save").addEventListener("click", async () => {
     try {
       const name = document.getElementById("save-account-name").value;
       await api("/api/accounts/save", { method: "POST", body: JSON.stringify({ name }) });
-      toast("Saved current account");
+      toast(t("acct.savedToast"));
       refreshAll();
     } catch (e) { toast(e.message, true); }
   });
@@ -993,7 +1200,7 @@
       const name = document.getElementById("add-account-name").value;
       await api("/api/accounts/add/finish", { method: "POST", body: JSON.stringify({ name }) });
       document.getElementById("add-account-modal").classList.add("hidden");
-      toast("Added new account");
+      toast(t("acct.addedToast"));
       refreshAll();
     } catch (e) { toast(e.message, true); }
   });
@@ -1001,13 +1208,223 @@
     try {
       await api("/api/accounts/add/cancel", { method: "POST" });
       document.getElementById("add-account-modal").classList.add("hidden");
-      toast("Restored previous account");
+      toast(t("acct.restoredToast"));
       refreshAll();
     } catch (e) { toast(e.message, true); }
   });
+  const refreshQuotaBtn = document.getElementById("btn-refresh-quota");
+  if (refreshQuotaBtn) {
+    refreshQuotaBtn.addEventListener("click", async () => {
+      refreshQuotaBtn.disabled = true;
+      refreshQuotaBtn.textContent = t("acct.refreshingQuota");
+      try {
+        await api("/api/accounts/quota", { method: "POST", body: JSON.stringify({}) });
+        toast(t("acct.quotaRefreshed"));
+        await refreshAll();
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        refreshQuotaBtn.disabled = false;
+        refreshQuotaBtn.textContent = t("acct.refreshQuota");
+      }
+    });
+  }
+
+  function formatResetCountdown(isoStr) {
+    if (!isoStr) return "";
+    const target = Date.parse(isoStr);
+    if (Number.isNaN(target)) return "";
+    const diffMs = target - Date.now();
+    if (diffMs <= 0) return "now";
+    const totalMin = Math.floor(diffMs / 60000);
+    const days = Math.floor(totalMin / 1440);
+    const hours = Math.floor((totalMin % 1440) / 60);
+    const mins = totalMin % 60;
+    if (days > 0) return `${days}d ${hours}h`;
+    if (hours > 0) return `${hours}h ${mins}m`;
+    return `${mins}m`;
+  }
+
+  function quotaLevelClass(pct) {
+    if (pct >= 50) return "is-high";
+    if (pct >= 20) return "is-mid";
+    return "is-low";
+  }
+
+  function shortGroupLabel(group) {
+    if (group.id === "gemini") return "Gemini";
+    if (group.id === "third_party") return "Claude/GPT";
+    if (group.id === "argon") return "Argon";
+    return group.name || group.id;
+  }
+
+  function needsVerificationWarning(quota) {
+    if (!quota || quota.reauth_required || !quota.groups || quota.groups.length === 0) return false;
+    if (quota.verification_warning) return true;
+    for (const g of quota.groups) {
+      for (const b of (g.buckets || [])) {
+        if ((b.window || "").toLowerCase() === "weekly") return false;
+      }
+    }
+    return true;
+  }
+
+  function renderQuotaBadges(quota) {
+    if (!quota || !quota.groups) return "";
+    const chips = [];
+    for (const g of quota.groups) {
+      const label = shortGroupLabel(g);
+      for (const b of (g.buckets || [])) {
+        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        const cd = formatResetCountdown(b.reset_at);
+        chips.push(`<div class="acct-quota-chip ${quotaLevelClass(pct)}">
+          <span class="acct-quota-chip-label">${esc(label)} ${esc(b.window || "")}</span>
+          <span class="acct-quota-chip-pct">${pct}%</span>
+          ${cd ? `<span class="acct-quota-chip-reset">${esc(t("acct.resetIn", { time: cd }))}</span>` : ""}
+        </div>`);
+      }
+    }
+    if (needsVerificationWarning(quota)) {
+      chips.push(`<div class="acct-quota-chip is-warn">
+        <span class="acct-quota-chip-warn">⚠ ${esc(t("acct.verifyWarning"))}</span>
+      </div>`);
+    }
+    return chips.join("");
+  }
+
+  function renderDashQuotaPills(quota) {
+    if (!quota) return "";
+    if (quota.reauth_required) {
+      return `<div class="dash-quota-pills"><span class="dash-quota-pill is-low">${esc(t("acct.reauthRequired"))}</span></div>`;
+    }
+    if (!quota.groups || quota.groups.length === 0) return "";
+    const pills = [];
+    for (const g of quota.groups) {
+      const shortName = g.id === "gemini" ? "Gem" : (g.id === "third_party" ? "C/G" : (g.name || g.id));
+      const b = (g.buckets || [])[0];
+      if (!b) continue;
+      const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+      pills.push(`<span class="dash-quota-pill ${quotaLevelClass(pct)}">${esc(shortName)} ${pct}%</span>`);
+    }
+    if (needsVerificationWarning(quota)) {
+      pills.push(`<span class="dash-quota-pill is-warn" title="${esc(t("acct.verifyWarning"))}">⚠ ${esc(t("acct.verifyWarningShort"))}</span>`);
+    }
+    if (pills.length === 0) return "";
+    return `<div class="dash-quota-pills">${pills.join("")}</div>`;
+  }
+
+  function renderQuotaCell(quota) {
+    if (!quota) {
+      return `<span class="acct-quota-muted">${esc(t("acct.noQuota"))}</span>`;
+    }
+    if (quota.reauth_required) {
+      return `<span class="acct-quota-err">${esc(t("acct.reauthRequired"))}</span>`;
+    }
+    if (quota.error && (!quota.groups || quota.groups.length === 0)) {
+      return `<span class="acct-quota-err" title="${esc(quota.error)}">${esc(quota.error)}</span>`;
+    }
+    const rows = [];
+    for (const g of (quota.groups || [])) {
+      const label = shortGroupLabel(g);
+      for (const b of (g.buckets || [])) {
+        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        const cls = quotaLevelClass(pct);
+        const cd = formatResetCountdown(b.reset_at);
+        rows.push(`<div class="acct-quota-row">
+          <div class="acct-quota-row-top">
+            <span class="acct-quota-label">${esc(label)} · ${esc(b.window || b.name || "")}</span>
+            <span class="acct-quota-pct ${cls}">${pct}%${cd ? ` <span class="acct-quota-reset">(${esc(cd)})</span>` : ""}</span>
+          </div>
+          <div class="acct-quota-bar"><div class="acct-quota-fill ${cls}" style="width:${pct}%"></div></div>
+        </div>`);
+      }
+    }
+    if (rows.length === 0) {
+      return `<span class="acct-quota-muted">${esc(t("acct.noQuota"))}</span>`;
+    }
+    if (needsVerificationWarning(quota)) {
+      rows.push(`<div class="acct-quota-warn">⚠ ${esc(t("acct.verifyWarning"))}</div>`);
+    }
+    return `<div class="acct-quota-list">${rows.join("")}</div>`;
+  }
+
+  function formatMB(bytes) {
+    if (!bytes) return "0 MB";
+    return (bytes / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  let xrayPollTimer = null;
+  function renderXrayInstall(st) {
+    const banner = document.getElementById("xray-download-banner");
+    const titleEl = document.getElementById("xray-progress-title");
+    const metaEl = document.getElementById("xray-progress-meta");
+    const fillEl = document.getElementById("xray-progress-fill");
+    const xrayBtn = document.getElementById("btn-install-xray");
+    if (!banner || !st) return;
+
+    const active = !!st.active;
+    banner.classList.toggle("hidden", !active);
+    if (xrayBtn) {
+      xrayBtn.disabled = active;
+    }
+    if (!active) {
+      if (xrayPollTimer) {
+        clearInterval(xrayPollTimer);
+        xrayPollTimer = null;
+      }
+      return;
+    }
+
+    const stageLabels = {
+      downloading: "Downloading Xray-core...",
+      verifying: "Verifying SHA-256 checksum...",
+      extracting: "Extracting Xray binary...",
+    };
+    if (titleEl) {
+      titleEl.textContent = stageLabels[st.stage] || "Installing Xray-core...";
+    }
+    if (metaEl) {
+      if (st.stage === "downloading" && st.total_bytes > 0) {
+        metaEl.textContent = `${formatMB(st.downloaded_bytes)} / ${formatMB(st.total_bytes)} (${st.percent || 0}%)`;
+      } else if (st.stage === "downloading" && st.downloaded_bytes > 0) {
+        metaEl.textContent = `${formatMB(st.downloaded_bytes)}`;
+      } else if (st.stage === "verifying" || st.stage === "extracting") {
+        metaEl.textContent = "100%";
+      } else {
+        metaEl.textContent = "...";
+      }
+    }
+    if (fillEl) {
+      const indeterminate = st.stage === "downloading" && !st.total_bytes;
+      fillEl.classList.toggle("is-indeterminate", indeterminate);
+      if (!indeterminate) {
+        fillEl.style.width = `${st.percent || 0}%`;
+      }
+    }
+  }
+
+  function startXrayProgressPolling() {
+    if (xrayPollTimer) return;
+    renderXrayInstall({ active: true, stage: "downloading", downloaded_bytes: 0, total_bytes: 0, percent: 0 });
+    xrayPollTimer = setInterval(async () => {
+      try {
+        const st = await api("/api/xray/status");
+        renderXrayInstall(st);
+      } catch {}
+    }, 350);
+  }
 
   document.getElementById("btn-install-xray").addEventListener("click", async () => {
-    try { const r = await api("/api/xray/install", { method: "POST" }); toast("Installed Xray: " + r.path); refreshAll(); } catch (e) { toast(e.message, true); }
+    startXrayProgressPolling();
+    try {
+      const r = await api("/api/xray/install", { method: "POST" });
+      renderXrayInstall({ active: false });
+      toast(t("diag.xrayInstalled", { path: r.path }));
+      refreshAll();
+    } catch (e) {
+      renderXrayInstall({ active: false });
+      toast(e.message, true);
+    }
   });
   let latestUpdate = null;
 
@@ -1022,22 +1439,22 @@
     const applyBtn = document.getElementById("btn-apply-update");
     if (applyBtn) {
       applyBtn.classList.toggle("hidden", !res.update_available);
-      applyBtn.textContent = res.staged ? "Install Update (Ready)" : "Apply Update";
+      applyBtn.textContent = res.staged ? t("diag.installUpdateReady") : t("diag.applyUpdate");
     }
     const latestVer = res.latest || res.latest_version || "new";
     const currentVer = res.current || res.current_version || document.getElementById("diag-core-version")?.textContent || "latest";
     const badgeEl = document.getElementById("update-badge");
     if (badgeEl) {
       badgeEl.textContent = res.update_available
-        ? (res.staged ? `Update ready (${latestVer})` : `Update available (${latestVer})`)
-        : `Up to date (${currentVer})`;
+        ? (res.staged ? t("diag.updateReady", { ver: latestVer }) : t("diag.updateAvailable", { ver: latestVer }))
+        : t("diag.upToDateVer", { ver: currentVer });
       badgeEl.classList.toggle("is-warn", !!res.update_available);
     }
     const diagFooter = document.getElementById("diag-footer-status");
     if (diagFooter) {
       diagFooter.textContent = res.update_available
-        ? (res.staged ? `Update ${latestVer} downloaded — ready to install` : `Update available: ${latestVer}`)
-        : "No updates available · Running latest version";
+        ? (res.staged ? t("diag.updateDownloadedFooter", { ver: latestVer }) : t("diag.updateAvailableFooter", { ver: latestVer }))
+        : t("diag.noUpdatesFooter");
     }
   }
 
@@ -1051,7 +1468,7 @@
       await api("/api/update/stage", { method: "POST", body: JSON.stringify(res) });
       res.staged = true;
       renderUpdateResult(res, false);
-      toast(`Update ${res.latest || res.latest_version || "new"} downloaded in background — click Install Update!`);
+      toast(t("diag.updateStagedToast", { ver: res.latest || res.latest_version || "new" }));
     } catch (_) {
       // Non-fatal: user can still click Apply Update to retry download & install.
     } finally {
@@ -1065,9 +1482,9 @@
       renderUpdateResult(res, false);
       if (res && res.update_available) {
         if (res.staged) {
-          toast(`Update ${res.latest || res.latest_version || "new"} is ready to install!`);
+          toast(t("diag.updateReadyToast", { ver: res.latest || res.latest_version || "new" }));
         } else {
-          toast(`Update available: ${res.latest || res.latest_version || "new release"} (downloading...)`);
+          toast(t("diag.updateAvailToast", { ver: res.latest || res.latest_version || "new" }));
           stageUpdateInBackground(res);
         }
       }
@@ -1089,14 +1506,14 @@
   if (diagCopyBtn) {
     diagCopyBtn.addEventListener("click", async () => {
       if (!window.__xrayPath) {
-        toast("Xray binary path is not available yet (install Xray first)", true);
+        toast(t("diag.noXrayPath"), true);
         return;
       }
       await copyText(window.__xrayPath);
-      toast("Copied VPN exclusion path: " + window.__xrayPath);
+      toast(t("diag.copiedExclusion", { path: window.__xrayPath }));
       const diagFooter = document.getElementById("diag-footer-status");
       if (diagFooter) {
-        diagFooter.textContent = "Copied Xray executable path for external VPN split-tunneling";
+        diagFooter.textContent = t("diag.copiedExclusionFooter");
       }
     });
   }
@@ -1104,7 +1521,7 @@
     if (!latestUpdate) return;
     try {
       const res = await api("/api/update/apply", { method: "POST", body: JSON.stringify(latestUpdate) });
-      toast(res?.installed_path ? `Update installed at ${res.installed_path}; restart AgyConnect.` : "Update applied; restart AgyConnect.");
+      toast(res?.installed_path ? t("diag.updateAppliedPath", { path: res.installed_path }) : t("diag.updateApplied"));
     } catch (e) { toast(e.message, true); }
   });
 
@@ -1112,20 +1529,20 @@
     try {
       const res = await api("/api/logs");
       document.getElementById("logs-path").textContent = res.path ? `(${res.path})` : "";
-      document.getElementById("logs-output").textContent = (res.lines && res.lines.length) ? res.lines.join("\n") : "No log entries yet.";
+      document.getElementById("logs-output").textContent = (res.lines && res.lines.length) ? res.lines.join("\n") : t("diag.noLogs");
     } catch (e) {
-      document.getElementById("logs-output").textContent = "Failed to load logs: " + e.message;
+      document.getElementById("logs-output").textContent = t("diag.logsLoadError", { err: e.message });
     }
   }
   document.getElementById("btn-refresh-logs").addEventListener("click", async () => {
     await refreshLogs();
-    toast("Logs refreshed");
+    toast(t("diag.logsRefreshed"));
   });
   document.getElementById("btn-clear-logs").addEventListener("click", async () => {
     try {
       await api("/api/logs", { method: "DELETE" });
-      document.getElementById("logs-output").textContent = "No log entries yet.";
-      toast("Logs cleared");
+      document.getElementById("logs-output").textContent = t("diag.noLogs");
+      toast(t("diag.logsCleared"));
     } catch (e) { toast(e.message, true); }
   });
 
@@ -1144,7 +1561,7 @@
     }
     const alreadyBtn = document.getElementById("btn-star-already");
     if (alreadyBtn) {
-      alreadyBtn.textContent = "I Already Starred ⭐";
+      alreadyBtn.textContent = t("star.already");
     }
     modal.classList.remove("hidden");
   }
@@ -1168,20 +1585,20 @@
       starAlreadyConfirming = true;
       const reaction = document.getElementById("star-reaction");
       if (reaction) {
-        reaction.textContent = "🧐 Are you suuure???? Be honest — did you really hit that ⭐ Star button?";
+        reaction.textContent = t("star.alreadyReaction");
         reaction.classList.remove("hidden");
       }
       const btn = document.getElementById("btn-star-already");
-      if (btn) btn.textContent = "Yes, I really starred! 😇";
+      if (btn) btn.textContent = t("star.alreadyConfirm");
       return;
     }
     await completeStarPrompt("already_starred");
-    toast("Alright, I trust you... mostly 😉❤️");
+    toast(t("star.alreadyToast"));
   });
   document.getElementById("btn-star-go")?.addEventListener("click", async () => {
     window.open(starGithubUrl, "_blank", "noopener,noreferrer");
     await completeStarPrompt("starred");
-    toast("Thank you so much for the ⭐ Star! You're awesome ❤️");
+    toast(t("star.goToast"));
   });
 
   // VPN Connection Wizard
@@ -1232,32 +1649,32 @@
     const total = st.total || 0;
 
     if (phase === "scanning") {
-      setWizardStageState(stageScan, "is-active", `${okCount}/${targetOK} OK`);
-      setWizardStageState(stageBench, "", "Pending");
-      setWizardStageState(stageConnect, "", "Pending");
+      setWizardStageState(stageScan, "is-active", t("wizard.okMeta", { ok: okCount, target: targetOK }));
+      setWizardStageState(stageBench, "", t("wizard.pending"));
+      setWizardStageState(stageConnect, "", t("wizard.pending"));
       const pct = Math.min(60, Math.round((okCount / targetOK) * 60));
       if (bar) bar.style.width = `${pct}%`;
       if (statusText) statusText.textContent = total
-        ? `Scanning configs (${done}/${total} checked, ${okCount}/${targetOK} healthy)...`
-        : "Fetching & scanning configs...";
+        ? t("wizard.scanningProgress", { done, total, ok: okCount, target: targetOK })
+        : t("wizard.scanningFetch");
     } else if (phase === "benchmarking") {
-      setWizardStageState(stageScan, "is-done", `${okCount} OK`);
-      setWizardStageState(stageBench, "is-active", "Testing top 3");
-      setWizardStageState(stageConnect, "", "Pending");
+      setWizardStageState(stageScan, "is-done", t("wizard.okCount", { ok: okCount }));
+      setWizardStageState(stageBench, "is-active", t("wizard.testingTop3"));
+      setWizardStageState(stageConnect, "", t("wizard.pending"));
       if (bar) bar.style.width = "80%";
-      if (statusText) statusText.textContent = "Speed-testing the top 3 lowest-ping nodes...";
+      if (statusText) statusText.textContent = t("wizard.benchDesc");
     } else if (phase === "connecting") {
-      setWizardStageState(stageScan, "is-done", `${okCount} OK`);
-      setWizardStageState(stageBench, "is-done", "Ranked");
-      setWizardStageState(stageConnect, "is-active", "Connecting...");
+      setWizardStageState(stageScan, "is-done", t("wizard.okCount", { ok: okCount }));
+      setWizardStageState(stageBench, "is-done", t("wizard.ranked"));
+      setWizardStageState(stageConnect, "is-active", t("wizard.connecting"));
       if (bar) bar.style.width = "92%";
-      if (statusText) statusText.textContent = "Connecting to the fastest node...";
+      if (statusText) statusText.textContent = t("wizard.connectDesc");
     } else if (st.state === "done") {
-      setWizardStageState(stageScan, "is-done", `${okCount} OK`);
-      setWizardStageState(stageBench, "is-done", "Done");
-      setWizardStageState(stageConnect, "is-done", "Connected");
+      setWizardStageState(stageScan, "is-done", t("wizard.okCount", { ok: okCount }));
+      setWizardStageState(stageBench, "is-done", t("wizard.done"));
+      setWizardStageState(stageConnect, "is-done", t("wizard.connected"));
       if (bar) bar.style.width = "100%";
-      if (statusText) statusText.textContent = "Wizard completed!";
+      if (statusText) statusText.textContent = t("wizard.completed");
     }
   }
 
@@ -1299,8 +1716,8 @@
                 const speedStr = node && node.speed_kbps ? `${Math.round(node.speed_kbps)} Kbps` : "N/A";
                 const pingStr = node && node.latency_ms ? `${node.latency_ms} ms` : "N/A";
                 resBox.innerHTML = node
-                  ? `Connected to <b>${esc(node.name || node.protocol || "Best Node")}</b> · Ping: <b>${esc(pingStr)}</b> · Speed: <b>${esc(speedStr)}</b>`
-                  : "Connected to the fastest healthy node.";
+                  ? t("wizard.resultConnected", { name: esc(node.name || node.protocol || "Best Node"), ping: esc(pingStr), speed: esc(speedStr) })
+                  : t("wizard.resultFallback");
                 resBox.classList.remove("hidden");
               }
               await refreshAll();
@@ -1310,7 +1727,7 @@
               document.getElementById("btn-wizard-done")?.classList.remove("hidden");
               const errBox = document.getElementById("wizard-error-box");
               if (errBox) {
-                errBox.textContent = st.error || (st.state === "stopped" ? "Wizard stopped by user." : "Wizard failed.");
+                errBox.textContent = st.error || (st.state === "stopped" ? t("wizard.stoppedByUser") : t("wizard.failed"));
                 errBox.classList.remove("hidden");
               }
             }
@@ -1370,7 +1787,7 @@
     const useFile = Boolean(wizardUseConfigsFile?.checked);
     const input = (wizardCustomInput?.value || "").trim();
     if (!useFile && !input) {
-      toast("Paste your VPN links / subscription URL or select configs.txt", true);
+      toast(t("wizard.pasteRequired"), true);
       return;
     }
     const antiDpi = Boolean(document.getElementById("wizard-antidpi")?.checked);
@@ -1420,11 +1837,11 @@
     btn.classList.toggle("is-notif-on", perm === "granted");
     btn.classList.toggle("is-notif-off", perm === "denied");
     if (perm === "granted") {
-      btn.title = "Disconnect & IP Alerts: Enabled (click to test)";
+      btn.title = t("notif.btnEnabled");
     } else if (perm === "denied") {
-      btn.title = "Disconnect & IP Alerts: Blocked in browser settings";
+      btn.title = t("notif.btnBlocked");
     } else {
-      btn.title = "Enable Disconnect & IP Alerts";
+      btn.title = t("notif.btnDefault");
     }
   }
 
@@ -1474,19 +1891,19 @@
       closeNotifModal(true);
       updateNotifButton();
       if (perm === "granted") {
-        toast("Notifications enabled — you'll be alerted on disconnects or dirty IP");
+        toast(t("notif.enabledToast"));
         try {
-          new Notification("AgyConnect Alerts Enabled", {
-            body: "You will be notified immediately if the app disconnects, your IP gets blocked/dirty, or your internet drops.",
+          new Notification(t("notif.enabledTitle"), {
+            body: t("notif.enabledBody"),
             tag: "agy-notif-enabled",
           });
         } catch (_) {}
       } else if (perm === "denied") {
-        toast("Notifications blocked. Enable them in your browser site settings if needed.", true);
+        toast(t("notif.deniedToast"), true);
       }
     } catch (e) {
       closeNotifModal(true);
-      toast("Could not request notification permission: " + e.message, true);
+      toast(t("notif.errorToast", { err: e.message }), true);
     }
   }
 
@@ -1497,16 +1914,16 @@
     if (!notifSupported()) return;
     const perm = Notification.permission;
     if (perm === "granted") {
-      toast("Disconnect & IP alerts are active");
+      toast(t("notif.activeToast"));
       try {
-        new Notification("AgyConnect Alerts Active", {
-          body: "Monitoring app connection, Exit IP health, and internet status.",
+        new Notification(t("notif.activeTitle"), {
+          body: t("notif.activeBody"),
           tag: "agy-notif-test",
           renotify: true,
         });
       } catch (_) {}
     } else if (perm === "denied") {
-      toast("Notifications are blocked in your browser. Allow them in site settings to get disconnect alerts.", true);
+      toast(t("notif.blockedToast"), true);
     } else {
       requestNotifPermission();
     }
@@ -1535,23 +1952,23 @@
 
     if (st.proxy_healthy === false) {
       kind = "is-error";
-      title = "Local MITM Proxy is Stopped";
-      desc = "Antigravity cannot route traffic through AgyConnect until the local proxy is running.";
-      actions.push({ label: "Enable Proxy", cls: "dash-btn-primary", onClick: () => document.getElementById("btn-proxy-enable")?.click() });
+      title = t("dash.alert.proxyStoppedTitle");
+      desc = t("dash.alert.proxyStoppedDesc");
+      actions.push({ label: t("dash.proxy.enable"), cls: "dash-btn-primary", onClick: () => document.getElementById("btn-proxy-enable")?.click() });
     } else if (ipRes && (ipRes.status === "blocked" || ipRes.geo?.is_restricted)) {
       kind = "is-error";
-      const ipInfo = ipRes.geo?.ip ? `${ipRes.geo.ip} (${ipRes.geo.country_code || "-"})` : "Your current IP";
-      title = "403 Blocked / Dirty IP Detected";
-      desc = `${ipInfo} is blocked by Google / Antigravity (HTTP 403 or restricted region). Switch to another VPN node or scan for clean IPs.`;
+      const ipInfo = ipRes.geo?.ip ? `${ipRes.geo.ip} (${ipRes.geo.country_code || "-"})` : t("dash.alert.currentIp");
+      title = t("dash.alert.dirtyIpTitle");
+      desc = t("dash.alert.dirtyIpDesc", { ip: ipInfo });
       if (servers.length > 1) {
         const nextIdx = ((rt.active_index ?? 0) + 1) % servers.length;
         actions.push({
-          label: "Switch Next Node",
+          label: t("dash.alert.switchNext"),
           cls: "dash-btn-primary",
           onClick: async () => {
             try {
               await api("/api/vpn/switch", { method: "POST", body: JSON.stringify({ index: nextIdx }) });
-              toast("Switched to next VPN node");
+              toast(t("vpn.pool.switchedNext"));
               window.__lastExitOrg = "";
               await refreshAll();
               runEndpointProbe();
@@ -1559,28 +1976,28 @@
           },
         });
       }
-      actions.push({ label: "Setup Wizard", cls: "dash-btn-secondary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
+      actions.push({ label: t("dash.vpn.wizard"), cls: "dash-btn-secondary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
     } else if (rt.last_error && !vpnRunning) {
       kind = "is-error";
-      title = "VPN Connection Error";
+      title = t("dash.alert.vpnErrTitle");
       desc = rt.last_error;
       if (servers.length > 0) {
-        actions.push({ label: "Reconnect", cls: "dash-btn-primary", onClick: () => document.getElementById("btn-dash-vpn-connect")?.click() });
+        actions.push({ label: t("dash.alert.reconnect"), cls: "dash-btn-primary", onClick: () => document.getElementById("btn-dash-vpn-connect")?.click() });
       }
-      actions.push({ label: "Setup Wizard", cls: "dash-btn-secondary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
+      actions.push({ label: t("dash.vpn.wizard"), cls: "dash-btn-secondary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
     } else if (!vpnRunning && !vpnEnabled && ipRes && (ipRes.status === "error" || ipRes.error)) {
       kind = "is-error";
-      title = "Not Connected to Antigravity";
-      desc = "Your direct connection cannot reach Google / Antigravity endpoints. Connect a VPN node or run the Setup Wizard.";
+      title = t("dash.alert.notConnectedTitle");
+      desc = t("dash.alert.notConnectedDesc");
       if (servers.length > 0) {
-        actions.push({ label: "Connect Top Node", cls: "dash-btn-primary", onClick: () => document.getElementById("btn-dash-vpn-connect")?.click() });
+        actions.push({ label: t("dash.vpn.connectTop"), cls: "dash-btn-primary", onClick: () => document.getElementById("btn-dash-vpn-connect")?.click() });
       }
-      actions.push({ label: "Setup Wizard", cls: servers.length > 0 ? "dash-btn-secondary" : "dash-btn-primary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
+      actions.push({ label: t("dash.vpn.wizard"), cls: servers.length > 0 ? "dash-btn-secondary" : "dash-btn-primary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
     } else if (!vpnRunning && !vpnEnabled && servers.length === 0) {
       kind = "is-warn";
-      title = "VPN Disconnected · No Nodes in Pool";
-      desc = "Click Setup Wizard to scan free VPN nodes or paste your subscription URL / config links.";
-      actions.push({ label: "Setup VPN Wizard", cls: "dash-btn-primary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
+      title = t("dash.alert.noNodesTitle");
+      desc = t("dash.alert.noNodesDesc");
+      actions.push({ label: t("dash.vpn.wizardSetup"), cls: "dash-btn-primary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
     }
 
     if (!title) {
@@ -1611,8 +2028,8 @@
       if (!monitorState.userInitiatedProxyStop && !monitorState.userInitiatedShutdown) {
         sendAlertNotification(
           "agy-proxy-down",
-          "AgyConnect Proxy Disconnected",
-          "The local MITM proxy stopped running."
+          t("notif.proxyDownTitle"),
+          t("notif.proxyDownBody")
         );
       }
       monitorState.userInitiatedProxyStop = false;
@@ -1628,8 +2045,8 @@
         const reason = rt.last_error ? `: ${rt.last_error}` : ".";
         sendAlertNotification(
           "agy-vpn-down",
-          "VPN Disconnected",
-          `Built-in VPN connection dropped${reason}`
+          t("notif.vpnDownTitle"),
+          t("notif.vpnDownBody", { reason })
         );
       }
       monitorState.userInitiatedVpnDisconnect = false;
@@ -1645,8 +2062,8 @@
         monitorState.ipAlerted = true;
         sendAlertNotification(
           "agy-ip-error",
-          "Connection Lost",
-          (res && res.error) ? `Endpoint probe failed: ${res.error}` : "Cannot reach Google or Antigravity endpoints."
+          t("notif.connLostTitle"),
+          (res && res.error) ? t("notif.connLostBodyErr", { err: res.error }) : t("notif.connLostBodyGeneric")
         );
       }
       monitorState.ipStatus = "error";
@@ -1660,11 +2077,11 @@
     if (isDirty) {
       if (!monitorState.ipAlerted || monitorState.ipStatus !== "blocked") {
         monitorState.ipAlerted = true;
-        const ipPart = geo.ip ? `${geo.ip} (${geo.country_code || "-"})` : "Current Exit IP";
+        const ipPart = geo.ip ? `${geo.ip} (${geo.country_code || "-"})` : t("dash.alert.currentIp");
         sendAlertNotification(
           "agy-ip-dirty",
-          "Dirty / Blocked IP Detected",
-          `${ipPart} is blocked (403) or restricted. Switch VPN server or reconnect.`
+          t("notif.dirtyIpTitle"),
+          t("notif.dirtyIpBody", { ip: ipPart })
         );
       }
       monitorState.ipStatus = "blocked";
@@ -1676,8 +2093,8 @@
         monitorState.ipAlerted = true;
         sendAlertNotification(
           "agy-ip-error",
-          "Connection Failed",
-          "Exit IP probe failed — check your internet or VPN node."
+          t("notif.connFailedTitle"),
+          t("notif.connFailedBody")
         );
       }
       monitorState.ipStatus = "error";
@@ -1702,8 +2119,8 @@
         monitorState.apiReachable = false;
         sendAlertNotification(
           "agy-app-down",
-          "AgyConnect Disconnected",
-          "The AgyConnect local service stopped or became unreachable."
+          t("notif.appDownTitle"),
+          t("notif.appDownBody")
         );
       }
     } finally {
@@ -1728,14 +2145,14 @@
     monitorState.online = false;
     sendAlertNotification(
       "agy-net-offline",
-      "Internet Disconnected",
-      "Your internet connection dropped."
+      t("notif.netOfflineTitle"),
+      t("notif.netOfflineBody")
     );
   });
 
   window.addEventListener("online", () => {
     monitorState.online = true;
-    toast("Internet connection restored");
+    toast(t("notif.netOnlineToast"));
     pollHealthStatus();
     pollIPHealth();
   });
@@ -1746,41 +2163,107 @@
     setInterval(pollIPHealth, 30000);
   }
 
+  function applyStarPromptLinks(st) {
+    if (!st || !st.star_prompt) return;
+    if (st.star_prompt.github_url) {
+      starGithubUrl = st.star_prompt.github_url;
+      const ghLink = document.getElementById("link-top-gh");
+      if (ghLink) ghLink.href = st.star_prompt.github_url;
+    }
+    if (st.star_prompt.telegram_url) {
+      const tgLink = document.getElementById("link-top-tg");
+      if (tgLink) tgLink.href = st.star_prompt.telegram_url;
+    }
+  }
+
+  function hydrateFromCache() {
+    const cachedStatus = readSessionJSON("agy_cache_status");
+    const cachedPool = readSessionJSON("agy_cache_pool");
+    const cachedAccounts = readSessionJSON("agy_cache_accounts");
+    const cachedIP = readSessionJSON("agy_cache_ip");
+    if (cachedStatus) {
+      window.__lastStatus = cachedStatus;
+      renderStatus(cachedStatus);
+      applyStarPromptLinks(cachedStatus);
+    }
+    if (cachedPool) {
+      window.__lastPool = cachedPool;
+      renderPool(cachedPool);
+    }
+    if (cachedAccounts) {
+      window.__lastAccounts = cachedAccounts;
+      renderAccounts(cachedAccounts);
+    }
+    if (cachedIP) {
+      window.__lastIPReport = cachedIP;
+      renderIPReport(cachedIP);
+    }
+  }
+
+  function shouldCheckUpdatesNow() {
+    try {
+      const last = Number(sessionStorage.getItem("agy_update_checked_at") || "0") || 0;
+      if (Date.now() - last < 30 * 60 * 1000) return false;
+      sessionStorage.setItem("agy_update_checked_at", String(Date.now()));
+      return true;
+    } catch {
+      return true;
+    }
+  }
+
   async function runStartupChecks() {
     const overlay = document.getElementById("startup-overlay");
     const stepEl = document.getElementById("startup-step");
-    let initialStatus = null;
+    const alreadyBooted = (() => {
+      try { return sessionStorage.getItem("agy_session_booted") === "1"; } catch { return false; }
+    })();
+
     try {
-      stepEl.textContent = "Checking proxy, VPN, and accounts...";
-      const st = await api("/api/status");
-      initialStatus = st;
-      renderStatus(st);
-      if (st.star_prompt) {
-        if (st.star_prompt.github_url) {
-          starGithubUrl = st.star_prompt.github_url;
-          const ghLink = document.getElementById("link-top-gh");
-          if (ghLink) ghLink.href = st.star_prompt.github_url;
+      const savedTab = sessionStorage.getItem("agy_active_tab");
+      if (savedTab) activateTab(savedTab);
+    } catch {}
+
+    hydrateFromCache();
+
+    let initialStatus = window.__lastStatus || null;
+    try {
+      if (alreadyBooted) {
+        if (overlay) overlay.classList.add("hidden");
+        await refreshAll();
+        initialStatus = window.__lastStatus || initialStatus;
+        applyStarPromptLinks(initialStatus);
+      } else {
+        if (stepEl) stepEl.textContent = t("boot.checkingServices");
+        const [st, pool, accts] = await Promise.all([
+          api("/api/status"),
+          api("/api/vpn/pool"),
+          api("/api/accounts"),
+        ]);
+        initialStatus = st;
+        applyStarPromptLinks(st);
+        if (!st.proxy_healthy) {
+          if (stepEl) stepEl.textContent = t("boot.startingProxy");
+          await api("/api/proxy/enable", { method: "POST", body: JSON.stringify({ launch: false }) });
+          await refreshAll();
+        } else {
+          window.__lastStatus = st;
+          window.__lastPool = pool;
+          window.__lastAccounts = accts;
+          writeSessionJSON("agy_cache_status", st);
+          writeSessionJSON("agy_cache_pool", pool);
+          writeSessionJSON("agy_cache_accounts", accts);
+          renderStatus(st);
+          renderPool(pool);
+          renderAccounts(accts);
+          autoRefreshQuota(false);
         }
-        if (st.star_prompt.telegram_url) {
-          const tgLink = document.getElementById("link-top-tg");
-          if (tgLink) tgLink.href = st.star_prompt.telegram_url;
-        }
+        try {
+          sessionStorage.setItem("agy_session_booted", "1");
+          document.documentElement.classList.add("agy-booted");
+        } catch {}
       }
-      if (!st.proxy_healthy) {
-        stepEl.textContent = "Starting local MITM proxy...";
-        await api("/api/proxy/enable", { method: "POST", body: JSON.stringify({ launch: false }) });
-      }
-      stepEl.textContent = "Probing Exit IP & Antigravity endpoints...";
-      try {
-        const ipRes = await api("/api/ip/check", { method: "POST" });
-        renderIPReport(ipRes);
-      } catch (ipErr) {
-        renderIPReport({ error: ipErr.message });
-      }
-      await refreshAll();
-      await refreshLogs();
     } catch (e) {
-      toast("Startup check error: " + e.message, true);
+      toast(t("toast.startupError", { err: e.message }), true);
     } finally {
       if (overlay) overlay.classList.add("hidden");
       if (!starPromptChecked && initialStatus?.star_prompt?.show) {
@@ -1790,9 +2273,23 @@
         maybePromptNotifications();
       }
       startHealthMonitoring();
-      checkForUpdatesOnStartup();
+      pollIPHealth();
+      refreshLogs();
+      if (shouldCheckUpdatesNow()) {
+        checkForUpdatesOnStartup();
+      }
     }
   }
+
+  window.addEventListener("agy:lang-change", () => {
+    window.__lastExitOrg = "";
+    if (window.__lastStatus) renderStatus(window.__lastStatus);
+    if (window.__lastPool) renderPool(window.__lastPool);
+    if (window.__lastAccounts) renderAccounts(window.__lastAccounts);
+    if (window.__lastIPReport) renderIPReport(window.__lastIPReport);
+    if (latestUpdate) renderUpdateResult(latestUpdate, false);
+    updateNotifButton();
+  });
 
   runStartupChecks();
 })();

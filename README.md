@@ -1,51 +1,98 @@
 <div align="center">
 
-<img src="assets/logo.jpg" alt="AgyConnect v2 Logo" width="140" />
+<img src="assets/logo.jpg" alt="AgyConnect v2 — Google Antigravity Proxy, Anti-DPI VPN & Account Switcher" width="132" />
 
 # AgyConnect v2
 
-**Language:** [English](README.md) • [فارسی](README.fa.md)
+**Fix `UNSUPPORTED_LOCATION` & Region Blocks for Google Antigravity (`agy` CLI & Desktop)**  
+*Selective MITM Proxy • Built-in Xray/V2Ray VPN with Anti-DPI • Atomic Multi-Account Switcher*
 
-**Fix `UNSUPPORTED_LOCATION` & Region Blocks for Google Antigravity (`agy` CLI & Desktop) — Selective MITM Proxy, Built-in Xray/V2Ray VPN with Anti-DPI, and Multi-Account Switcher in a Single Go Binary**
+[![Latest Release](https://img.shields.io/github/v/release/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Release&color=2EA44F)](https://github.com/javadSharifi/AgyConnect/releases/latest)
+[![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
+[![Build: Static CGO=0](https://img.shields.io/badge/Build-Single%20Static%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
+[![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#-windows)
+[![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-macos)
+[![Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM64%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#-linux--vps)
+[![Telegram](https://img.shields.io/badge/Telegram-Support%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
+[![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Stars)](https://github.com/javadSharifi/AgyConnect)
 
-[![Go Version](https://img.shields.io/badge/Go-1.23%2B%20(CI%201.25)-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
-[![Build: Static CGO=0](https://img.shields.io/badge/Build-Static%20Single%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
-[![Platform: Windows](https://img.shields.io/badge/Windows-PC%20%7C%20Snapdragon-0078D6?style=flat-square&logo=windows&logoColor=white)](#-download--1-click-setup)
-[![Platform: macOS](https://img.shields.io/badge/macOS-M--Series%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-download--1-click-setup)
-[![Platform: Linux](https://img.shields.io/badge/Linux-PC%20%7C%20ARM%20%7C%20VPS-FCC624?style=flat-square&logo=linux&logoColor=black)](#-download--1-click-setup)
-[![Telegram Group](https://img.shields.io/badge/Telegram-Join%20Group-26A5E4?style=flat-square&logo=telegram&logoColor=white)](https://t.me/+oaiLS5lL1bk3OTk0)
-[![GitHub Stars](https://img.shields.io/github/stars/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Star%20on%20GitHub)](https://github.com/javadSharifi/AgyConnect)
-
-*Rewritten from scratch in pure Go (`CGO_ENABLED=0`) — zero Python or OpenSSL dependencies, automatic port fallback, embedded Web Control Center, and full headless Linux/VPS support.*
-
-[What Problems It Solves](#-what-problems-does-agyconnect-v2-solve) • [How It Works](#-how-it-works-architecture) • [Download & Setup](#-download--1-click-setup) • [Web Dashboard](#-web-control-center) • [CLI Reference](#-complete-cli-reference) • [FAQ](#-frequently-asked-questions-faq)
+**Language:** [English](README.md) • [فارسی](README.fa.md) • [Русский](README.ru.md)
 
 </div>
 
 ---
 
-## Overview
+## Quick Download & Install
 
-**AgyConnect v2** is an all-in-one, cross-platform companion tool for **Google Antigravity** (Desktop App and `agy` CLI). Distributed as a single static Go binary with an embedded Web UI, it solves the three biggest barriers to using Google Antigravity in restricted or multi-account environments:
+Choose your operating system below to download and start **AgyConnect v2** in seconds — **zero Python or OpenSSL dependencies required**.
 
-1. **Region & Eligibility Errors (`UNSUPPORTED_LOCATION` / `ineligibleTiers`)** — resolved via a strict, allowlisted local selective MITM proxy (`127.0.0.1:8899`).
-2. **Blocked, Unreliable, or Throttled Networks (DPI / TLS Interference)** — resolved via a built-in **Xray-core** scanner, **Anti-DPI TLS fragmentation** (`chrome` uTLS + ALPN), **Cloudflare Clean-IP** chaining, **DNS-over-HTTPS (DoH)**, and an auto-failover VPN supervisor.
-3. **Switching Multiple Google Accounts Safely** — resolved via an atomic, encrypted 4-store **Account Switcher** (OS Keyring, Windows DPAPI, `.gemini`, `app_storage.json`, and SQLite `state.vscdb`) with automatic rollback if verification fails.
+| OS & Architecture | Direct Download | Target Devices |
+| :--- | :--- | :--- |
+| **Windows (64-bit)** | [**Download `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | Windows 10 / 11 PCs & laptops (`amd64` — Intel / AMD) |
+| **Windows (ARM64)** | [**Download `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X & Snapdragon Copilot+ PCs (`arm64`) |
+| **macOS (Apple Silicon)** | [**Download `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | Apple Silicon Macs (`arm64` — M1, M2, M3, M4, M5+) |
+| **macOS (Intel)** | [**Download `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | Intel-based Macs (`amd64`) |
+| **Linux (64-bit)** | [**Download `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | Standard 64-bit Linux desktops & VPS (`amd64`) |
+| **Linux (ARM64)** | [**Download `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | Raspberry Pi & ARM64 Linux servers (`arm64`) |
+
+> All release binaries are available on the [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) page.
+
+### Windows
+1. Download [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (or [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) for ARM64).
+2. **Double-click** the `.exe` — no terminal required. It starts the background proxy daemon and opens the **Web Control Center** in your browser.
+
+### macOS
+**Option A — 1-Line Terminal Install (Recommended — handles Gatekeeper automatically):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+agyconnect
+```
+
+**Option B — ZIP Download:**
+1. Download and extract [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) (or [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip)).
+2. Double-click **`Install-Mac.command`** *(first time: right-click → **Open** if macOS prompts)*.
+3. The installer clears quarantine attributes, ad-hoc signs the binary, installs `agyconnect`, creates `~/Applications/AgyConnect.app`, and opens the Web Control Center.
+
+### Linux & VPS
+**Option A — 1-Line Install (Desktop & Headless VPS):**
+```bash
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+agyconnect
+```
+
+**Option B — Archive Download:**
+1. Download and extract [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) (or [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz)).
+2. Run **`Install-Linux.sh`** (or `Start-Linux.sh`) to install the binary and create a desktop app shortcut.
 
 ---
 
-## What Problems Does AgyConnect v2 Solve?
+## Table of Contents
+
+- [Quick Download & Install](#quick-download--install)
+- [Why AgyConnect v2?](#why-agyconnect-v2)
+- [How It Works (Architecture)](#how-it-works-architecture)
+- [Web Control Center & Terminal Dashboard](#web-control-center--terminal-dashboard)
+- [Complete CLI Reference](#complete-cli-reference)
+- [Configuration & Paths](#configuration--paths)
+- [Frequently Asked Questions (FAQ)](#frequently-asked-questions-faq)
+- [Build from Source](#build-from-source)
+- [Contributing, Security & Community](#contributing-security--community)
+
+---
+
+## Why AgyConnect v2?
+
+**AgyConnect v2** is rewritten from scratch in pure Go (`CGO_ENABLED=0`) as a single static binary with an embedded Web UI. It solves the three biggest barriers to using **Google Antigravity** (Desktop App and `agy` CLI) in restricted or multi-account environments:
 
 | Problem / Error | Why It Happens | How AgyConnect v2 Solves It |
 | :--- | :--- | :--- |
-| **`UNSUPPORTED_LOCATION` / Free-Tier Ineligibility** | Google Antigravity checks region/tier eligibility via CloudCode `loadCodeAssist` responses (`ineligibleTiers` / `ineligible_tiers`). | Runs a local selective MITM proxy (`127.0.0.1:8899`, fallback `8899..8909`) with a locally generated Root CA that strips `ineligibleTiers` and `ineligible_tiers` on `/v1internal:loadCodeAssist` responses (supporting `gzip`, `deflate`, raw `deflate`, and `identity`). |
-| **Privacy Concerns with Full-Traffic MITM Proxies** | Generic MITM proxies decrypt all HTTPS traffic on your machine. | **Strict 3-Host Allowlist:** AgyConnect v2 decrypts *only* `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `autopush-cloudcode-pa.googleapis.com` on port `443`. Every other host and port passes through as raw TCP without decryption. |
+| **`UNSUPPORTED_LOCATION` / Free-Tier Ineligibility** | Google Antigravity checks region/tier eligibility via CloudCode `loadCodeAssist` responses (`ineligibleTiers` / `ineligible_tiers`). | Runs a local selective MITM proxy (`127.0.0.1:8899`, fallback `8899..8909`) with a locally generated Root CA that strips `ineligibleTiers` and `ineligible_tiers` on `/v1internal:loadCodeAssist` responses (`gzip`, `deflate`, raw `deflate`, `identity`). |
+| **Privacy Concerns with Full-Traffic MITM Proxies** | Generic MITM proxies decrypt all HTTPS traffic on your machine. | **Strict 3-Host Allowlist:** Decrypts *only* `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `autopush-cloudcode-pa.googleapis.com` on port `443`. Every other host and port passes through as raw TCP without decryption. |
 | **Broken or Geo-Blocked VPN / Proxy Configs** | Many public V2Ray/proxy nodes fail against Google endpoints or get blocked mid-session. | Built-in **Xray-core** batch scanner tests `vless://`, `vmess://`, `trojan://`, `ss://`, `socks5://`, `socks4://`, `http://`, `https://`, Base64 subscriptions, and free presets (`top100`, `verified`, `fast`, `secure`, etc.) directly against **Antigravity**, **Gemini API**, and **Google AI Studio**, plus exit Geo-IP and Cloudflare speed tests. |
-| **No Separate VPN Client Needed + Automatic Failover** | Running external VPN clients alongside local proxies often causes port conflicts or dead tunnels. | Built-in **VPN Supervisor** ranks healthy servers, connects to the fastest node, monitors tunnel health, detects conflicting TUN interfaces (`172.19.0.*`, `198.18.*`, `198.19.*`), and automatically fails over to the next healthy node on drops. |
+| **No Separate VPN Client Needed + Auto-Failover** | Running external VPN clients alongside local proxies causes port conflicts or dead tunnels. | Built-in **VPN Supervisor** ranks healthy servers, connects to the fastest node, monitors tunnel health, detects conflicting TUN interfaces (`172.19.0.*`, `198.18.*`, `198.19.*`), and automatically fails over on drops. |
 | **DPI / TLS Throttling & Clean-IP Routing** | Restrictive networks throttle TLS handshakes or block server IPs. | Built-in **Anti-DPI** profile (`chrome` uTLS fingerprint, `h2`/`http/1.1` ALPN, TLS fragmentation via `FragProxy`) and `--base` **Clean-IP / Chained Mode** support. |
-| **Corrupted Sessions When Switching Google Accounts** | Antigravity stores auth state across multiple OS locations; manual copying breaks tokens or causes identity conflicts. | **4-Store Atomic Switcher** snapshots and syncs OS Keyring (`go-keyring-base64:`), `.gemini` files, `app_storage.json`, and SQLite `state.vscdb` under OS file locks, encrypting tokens with Windows DPAPI or `0600` POSIX permissions, with automatic `.rollback.json` recovery. |
+| **Corrupted Sessions When Switching Accounts** | Antigravity stores auth state across multiple OS locations; manual copying breaks tokens. | **4-Store Atomic Switcher** snapshots and syncs OS Keyring (`go-keyring-base64:`), `.gemini` files, `app_storage.json`, and SQLite `state.vscdb` under OS file locks, encrypting tokens with Windows DPAPI or `0600` POSIX permissions, with automatic `.rollback.json` recovery. |
 | **Headless Linux / SSH / VPS Usage** | GUI-only tools cannot run on remote servers or SSH sessions. | Automatically detects headless environments (`DISPLAY`/`WAYLAND_DISPLAY` empty, `SSH_CONNECTION`/`SSH_TTY` set, or `AGY_HEADLESS=1`) and provides full CLI control (`up`, `scan --connect`, `exec -- agy`, `account`, `web`). |
-| **Complex Python / OpenSSL Setup** | Legacy setups required Python 3.8+, pip packages, or `openssl` CLI. | **Single Static Go Binary (`CGO_ENABLED=0`)** — zero runtime dependencies, embedded Web UI, and SHA-256 verified self-updates (`agyconnect update --apply`). |
 
 ---
 
@@ -64,56 +111,16 @@ flowchart LR
 
 ---
 
-## Download & 1-Click Setup
+## Web Control Center & Terminal Dashboard
 
-Download the binary for your OS and CPU architecture from [**Latest Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest):
+Running `agyconnect` (without subcommands on a desktop OS) starts the proxy daemon, opens the embedded Web UI at `http://127.0.0.1:8990/?token=<session-token>` (falling back to an ephemeral port if `8990` is busy), and displays a **live Terminal Dashboard** with quick hotkeys (`[O]` open browser, `[C]` copy Web UI URL, `[P]` copy proxy address, `[R]` refresh, `[Q]` quit).
 
-| OS | Release File | Target Devices |
-| :--- | :--- | :--- |
-| **Windows (64-bit)** | `AgyConnect-Windows-PC.exe` | Standard Windows 10/11 PCs & laptops (`amd64` — Intel / AMD) |
-| **Windows (ARM64)** | `AgyConnect-Windows-Snapdragon.exe` | Surface Pro X & Snapdragon Copilot+ PCs (`arm64`) |
-| **macOS (Apple Silicon)** | `AgyConnect-macOS-M-Series.zip` | Apple Silicon Macs (`arm64` — M1, M2, M3, M4, M5+) |
-| **macOS (Intel)** | `AgyConnect-macOS-Intel.zip` | Intel-based Macs (`amd64`) |
-| **Linux (64-bit)** | `AgyConnect-Linux-PC.tar.gz` | Standard 64-bit Linux desktops & VPS (`amd64`) |
-| **Linux (ARM64)** | `AgyConnect-Linux-ARM.tar.gz` | Raspberry Pi & ARM64 Linux servers (`arm64`) |
+The Web UI supports **English**, **فارسی (Persian)**, and **Русский (Russian)** and includes 4 tabs:
 
-### Windows
-1. Download `AgyConnect-Windows-PC.exe` (or `AgyConnect-Windows-Snapdragon.exe`).
-2. **Double-click** the `.exe` — no terminal required. It starts the background proxy daemon and opens the **Web Control Center** in your default browser.
-
-### macOS
-**Option A — 1-Line Terminal Install (Recommended — handles Gatekeeper automatically):**
-```bash
-curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
-agyconnect
-```
-
-**Option B — ZIP Download:**
-1. Download and extract `AgyConnect-macOS-M-Series.zip` (or `AgyConnect-macOS-Intel.zip`).
-2. Double-click **`Install-Mac.command`** *(first time: right-click → **Open** if macOS prompts)*.
-3. The installer clears quarantine attributes, ad-hoc signs the binary, installs `agyconnect`, creates `~/Applications/AgyConnect.app`, and opens the Web Control Center.
-
-### Linux (Desktop & Headless VPS)
-**Option A — 1-Line Install:**
-```bash
-curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
-agyconnect
-```
-
-**Option B — Archive Download:**
-1. Extract `AgyConnect-Linux-PC.tar.gz` (or `AgyConnect-Linux-ARM.tar.gz`).
-2. Run **`Install-Linux.sh`** (or `Start-Linux.sh`) to install the binary and create a desktop app shortcut.
-
----
-
-## Web Control Center
-
-Running `agyconnect` (without subcommands on a desktop OS) starts the proxy daemon and opens the embedded Web UI at `http://127.0.0.1:8990/?token=<session-token>` (falling back to an ephemeral port if `8990` is busy):
-
-1. **Dashboard:** Live status cards for **Local MITM Proxy** (port, CA status, attached Antigravity process), **Built-in VPN & Exit IP**, **Active Account**, **VPN Server Pool**, and **Antigravity / Gemini Endpoint Health**.
+1. **Dashboard:** Live status cards for **Local MITM Proxy** (port, CA status, attached Antigravity process), **Built-in VPN & Exit IP**, **Active Account** (with tier & remaining quota), **VPN Server Pool**, and **Antigravity / Gemini Endpoint Health**.
 2. **VPN & Scanner:** Scan free preset sources, paste subscription URLs or manual `vless://` / `vmess://` / `trojan://` / `ss://` / `socks5://` / `http://` links, enable **Anti-DPI**, benchmark top servers, and switch active nodes with one click.
-3. **Accounts:** Snapshot active sessions, detect identity conflicts across credential stores, and switch or delete saved Google accounts with automatic rollback on failure.
-4. **Diagnostics & Updates:** Run system diagnostics (`doctor`), install/update **Xray-core** (SHA-256 verified), inspect live logs, and stage/apply self-updates.
+3. **Accounts:** Snapshot active sessions, check **tier & remaining quota** across saved Google accounts, detect identity conflicts across credential stores, and switch or delete accounts with automatic rollback on failure.
+4. **Diagnostics & Updates:** Run system diagnostics (`doctor`), install/update **Xray-core** (SHA-256 verified with live download progress), inspect live logs, and stage/apply self-updates.
 
 ### Remote / VPS Web UI Access
 - **Via SSH Tunnel (Recommended on VPS):**
@@ -139,7 +146,8 @@ Running `agyconnect` (without subcommands on a desktop OS) starts the proxy daem
 ### Core & Proxy Commands
 | Command | Description | Key Flags & Examples |
 | :--- | :--- | :--- |
-| `agyconnect` | Start proxy + Web UI (desktop) or print status summary (headless) | `agyconnect` |
+| `agyconnect` | Start proxy + Web UI + live terminal dashboard (desktop), interactive menu (headless TTY), or status summary (non-TTY) | `agyconnect` |
+| `agyconnect menu` | Open interactive numbered CLI menu | `agyconnect menu` |
 | `agyconnect up` | Start background proxy daemon | `--launch` (launch Antigravity), `--service` (enable OS auto-start) |
 | `agyconnect down` | Stop proxy daemon, watcher, and managed VPN tunnels | `agyconnect down` |
 | `agyconnect status` | Show proxy, VPN, OS service, and active account status | `agyconnect status` |
@@ -173,12 +181,13 @@ agyconnect vpn off                 # Disable built-in VPN
 agyconnect vpn clear               # Disable VPN and clear saved pool
 ```
 
-Supported `--source` presets: `default`, `top100`, `verified`, `fast`, `secure`, `all`, `heavy`, `vless`, `vmess`, `trojan`, `ss`.
+Supported `--source` presets: `default`, `top100`, `verified`, `fast`, `secure`, `all`, `heavy`, `vless`, `vmess`, `trojan`, `ss`.  
 Supported `--format` exports: `links`, `base64`, `json`, `xray`.
 
 ### Multi-Account Commands
 ```bash
-agyconnect account list                    # List saved profiles and active session
+agyconnect account list                    # List saved profiles, active session & remaining quota
+agyconnect account quota [name]            # Fetch remaining credit/quota (--json for JSON output)
 agyconnect account save [name]             # Snapshot the active Antigravity session
 agyconnect account switch <name>           # Switch profile & relaunch Antigravity
 agyconnect account switch <name> --no-restart
@@ -188,7 +197,7 @@ agyconnect account doctor                  # Check all 4 credential stores for c
 
 ---
 
-## Configuration, Environment Variables & Paths
+## Configuration & Paths
 
 | Variable | Purpose | Default |
 | :--- | :--- | :--- |

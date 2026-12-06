@@ -67,6 +67,7 @@ func Execute() int {
 		newAccountCmd(opts),
 		newWebCmd(opts),
 		newExecCmd(opts),
+		newMenuCmd(opts),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -103,12 +104,18 @@ func runDefault(ctx context.Context, opts *rootOpts) error {
 	}
 
 	if config.IsHeadless() {
+		if isInteractiveTTY() {
+			return runInteractiveMenu(ctx, paths, opts, os.Stdin, os.Stdout)
+		}
 		printHeadlessSummary(paths, opts.port)
 		return nil
 	}
 
 	exe, _ := os.Executable()
-	_ = launcher.StopProxyDaemon(paths, opts.port)
+	if err := launcher.AcquireSingleInstance(ctx, paths, opts.port); err != nil {
+		return err
+	}
+	defer launcher.ReleaseSingleInstance()
 	if _, err := launcher.StartProxyDaemon(ctx, paths, opts.port, exe); err != nil {
 		return err
 	}
@@ -146,13 +153,7 @@ func runDefault(ctx context.Context, opts *rootOpts) error {
 		_ = srv.Close(shCtx)
 	}()
 
-	fmt.Printf("AgyConnect Web UI: %s\n", uiURL)
-	_ = api.OpenBrowser(uiURL)
-
-	select {
-	case <-ctx.Done():
-	case <-shutdownCh:
-	}
+	runTerminalDashboard(ctx, paths, opts.port, uiURL, shutdownCh)
 	return nil
 }
 
@@ -164,6 +165,7 @@ func printHeadlessSummary(paths *config.Paths, preferredPort int) {
 	fmt.Printf("  Proxy     : running=%v port=%d\n", port > 0, port)
 	fmt.Printf("  VPN       : %s (%s)\n", rt.Status, rt.ServerName)
 	fmt.Println("\nQuick Commands:")
+	fmt.Println("  agyconnect menu                 Open interactive numbered menu")
 	fmt.Println("  agyconnect up                   Start proxy daemon")
 	fmt.Println("  agyconnect exec -- agy ...      Run Antigravity/CLI attached to proxy")
 	fmt.Println("  agyconnect scan --connect       Scan free configs and enable VPN")
