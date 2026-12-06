@@ -349,3 +349,55 @@ func TestV1FlatProfileCompatibility(t *testing.T) {
 		t.Fatalf("expected v1 flat JSON output, got: %s", out)
 	}
 }
+
+func TestBeginAddAutoSavesPreviousAndChecksAccess(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "prev@example.com", "rt-prev-1")
+
+	if access := mgr.CheckStoreAccess(); !access.Accessible {
+		t.Fatalf("expected CheckStoreAccess accessible, got %+v", access)
+	}
+
+	if err := mgr.BeginAddAccount(ctx, false); err != nil {
+		t.Fatalf("BeginAddAccount error: %v", err)
+	}
+
+	// Previous unsaved account must now be persisted in saved accounts.
+	_, list, err := mgr.ListAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Email != "prev@example.com" {
+		t.Fatalf("expected prev@example.com auto-saved before clear, got %+v", list)
+	}
+
+	// Simulate failed add (user did not sign in before clicking Finish).
+	if _, err := mgr.FinishAddAccount(ctx, "failed-new"); err == nil {
+		t.Fatal("expected FinishAddAccount to fail with no signed-in session")
+	}
+
+	// Previous account must still remain in saved accounts.
+	_, listAfterFail, err := mgr.ListAccounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listAfterFail) != 1 || listAfterFail[0].Email != "prev@example.com" {
+		t.Fatalf("expected prev@example.com preserved after failed add, got %+v", listAfterFail)
+	}
+
+	// Read-only Antigravity state.vscdb must be reported by CheckStoreAccess.
+	if os.Geteuid() != 0 {
+		if err := os.Chmod(dbPath, 0o444); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(dbPath, 0o600) })
+
+		access := mgr.CheckStoreAccess()
+		if access.Accessible || len(access.Issues) == 0 {
+			t.Fatalf("expected CheckStoreAccess to report read-only dbPath, got %+v", access)
+		}
+	}
+}

@@ -1,19 +1,34 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
+
+func seedDummyXray(t *testing.T, paths *config.Paths) {
+	t.Helper()
+	name := "xray"
+	if runtime.GOOS == "windows" {
+		name = "xray.exe"
+	}
+	if err := config.AtomicWriteFile(filepath.Join(paths.XrayBinDir(), name), []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestLoopbackAuthTokenAndCookie(t *testing.T) {
 	paths, _ := config.ResolvePaths(t.TempDir())
@@ -136,6 +151,7 @@ func TestRemoteListenPasswordEnforcement(t *testing.T) {
 
 func TestOverlappingScanConflict(t *testing.T) {
 	paths, _ := config.ResolvePaths(t.TempDir())
+	seedDummyXray(t, paths)
 	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
@@ -167,6 +183,7 @@ func TestOverlappingScanConflict(t *testing.T) {
 
 func TestWizardScanDefaults(t *testing.T) {
 	paths, _ := config.ResolvePaths(t.TempDir())
+	seedDummyXray(t, paths)
 	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
 	if err != nil {
 		t.Fatal(err)
@@ -210,5 +227,113 @@ func TestWizardScanDefaults(t *testing.T) {
 	}
 	if int(statusBody["benchmark_top_n"].(float64)) != 3 {
 		t.Fatalf("benchmark_top_n = %v, want 3", statusBody["benchmark_top_n"])
+	}
+}
+
+func TestServiceEndpointsAndStatus(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+
+	base := strings.Split(rawURL, "/?")[0]
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	reqStatus, _ := http.NewRequest(http.MethodGet, base+"/api/status", nil)
+	reqStatus.Header.Set("X-Agy-Token", srv.Token())
+	resp, err := client.Do(reqStatus)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/status = %d, want 200", resp.StatusCode)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["service"].(map[string]any); !ok {
+		t.Fatalf("expected service object in /api/status, got %T", body["service"])
+	}
+
+	for _, ep := range []string{"/api/service/enable", "/api/service/disable"} {
+		req, _ := http.NewRequest(http.MethodGet, base+ep, nil)
+		req.Header.Set("X-Agy-Token", srv.Token())
+		r, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode != http.StatusMethodNotAllowed {
+			t.Fatalf("GET %s = %d, want 405", ep, r.StatusCode)
+		}
+	}
+}
+
+func TestVPNRequiresXrayAndUpload(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+
+	base := strings.Split(rawURL, "/?")[0]
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	// Without xray installed, /api/vpn/scan and /api/vpn/connect must return 412.
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/vpn/scan", `{"mode":"paste","input":"socks5://127.0.0.1:1080"}`},
+		{"/api/vpn/connect", `{}`},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, base+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("X-Agy-Token", srv.Token())
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusPreconditionFailed {
+			t.Fatalf("%s without xray = %d, want 412", tc.path, resp.StatusCode)
+		}
+	}
+
+	// Upload a raw xray binary via /api/xray/upload.
+	var body bytes.Buffer
+	mw := multipart.NewWriter(&body)
+	fw, err := mw.CreateFormFile("file", "xray")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fw.Write([]byte("#!/bin/sh\nexit 0\n"))
+	_ = mw.Close()
+
+	upReq, _ := http.NewRequest(http.MethodPost, base+"/api/xray/upload", &body)
+	upReq.Header.Set("X-Agy-Token", srv.Token())
+	upReq.Header.Set("Content-Type", mw.FormDataContentType())
+	upResp, err := client.Do(upReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upResp.Body.Close()
+	if upResp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/xray/upload status = %d, want 200", upResp.StatusCode)
 	}
 }

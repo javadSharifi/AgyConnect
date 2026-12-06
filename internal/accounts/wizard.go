@@ -11,7 +11,7 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
 
-// BeginAddAccount snapshots the current session to .pending_add_rollback.json and clears stores.
+// BeginAddAccount snapshots the current session to a saved profile + .pending_add_rollback.json and clears stores.
 func (m *Manager) BeginAddAccount(ctx context.Context, attachProxy bool) error {
 	unlock, err := AcquireSwitchLock(ctx, m.Paths.AccountsDir())
 	if err != nil {
@@ -19,12 +19,25 @@ func (m *Manager) BeginAddAccount(ctx context.Context, attachProxy bool) error {
 	}
 	defer unlock()
 
+	if access := m.CheckStoreAccess(); !access.Accessible {
+		first := access.Issues[0]
+		return fmt.Errorf("cannot access Antigravity profile files (%s): %s", first.Path, first.Error)
+	}
+
 	prev := m.CaptureLiveState()
+	if _, email, fp, _ := inspectLiveState(prev); fp != "" || email != "" {
+		if _, err := m.saveStateAsProfileLocked(prev, "", true); err != nil {
+			return fmt.Errorf("auto-save current account before add: %w", err)
+		}
+	}
+
 	rbPath := filepath.Join(m.Paths.AccountsDir(), pendingAddRollbackFileName)
 	if err := m.writeEncryptedState(rbPath, prev); err != nil {
 		return fmt.Errorf("save pending-add rollback: %w", err)
 	}
 	if err := m.ClearActiveSession(); err != nil {
+		_ = m.ApplyLiveState(prev, true)
+		_ = os.Remove(rbPath)
 		return fmt.Errorf("clear session for add account: %w", err)
 	}
 	if m.App != nil {

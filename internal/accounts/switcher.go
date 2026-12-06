@@ -245,9 +245,29 @@ func (m *Manager) SaveCurrentAccount(ctx context.Context, name string) (*Profile
 
 func (m *Manager) saveCurrentLocked(name string) (*Profile, error) {
 	st := m.CaptureLiveState()
+	return m.saveStateAsProfileLocked(st, name, false)
+}
+
+func (m *Manager) saveStateAsProfileLocked(st LiveState, name string, updateExisting bool) (*Profile, error) {
 	_, email, fp, _ := inspectLiveState(st)
 	if fp == "" && email == "" {
 		return nil, fmt.Errorf("no active signed-in session found")
+	}
+
+	if updateExisting && name == "" {
+		profiles, _ := m.loadAllProfiles()
+		for _, p := range profiles {
+			if (fp != "" && p.Fingerprint == fp) || (email != "" && NormalizeEmail(p.Email) == NormalizeEmail(email)) {
+				p.Email = email
+				p.Fingerprint = fp
+				p.SavedAt = time.Now().UTC().Format(time.RFC3339)
+				p.State = st
+				if err := m.saveProfile(p); err != nil {
+					return nil, err
+				}
+				return p, nil
+			}
+		}
 	}
 
 	if name == "" {
@@ -309,7 +329,7 @@ func (m *Manager) AutoSaveActiveAccount(ctx context.Context) (string, string, er
 		}
 	}
 
-	prof, err := m.saveCurrentLocked("")
+	prof, err := m.saveStateAsProfileLocked(st, "", false)
 	if err != nil {
 		return "", "", err
 	}

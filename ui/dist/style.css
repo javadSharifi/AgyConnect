@@ -3540,3 +3540,131 @@ html.light .acct-quota-warn {
 html.light .dash-quota-pill.is-warn {
   color: #b45309;
 }
+
+/* === Xray Required Gate & Diagnostic Fix === */
+.vpn-xray-gate {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px;
+}
+.vpn-xray-gate-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+}
+.vpn-xray-gate-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.vpn-xray-gate-icon svg {
+  width: 24px;
+  height: 24px;
+}
+.vpn-xray-gate-desc {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.vpn-xray-gate-error {
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.35);
+  color: #fca5a5;
+  font-size: 13px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.vpn-xray-gate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.vpn-xray-manual-box {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--surface, rgba(255, 255, 255, 0.03));
+  border: 1px solid var(--border);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.vpn-xray-manual-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+.vpn-xray-manual-steps {
+  margin: 0;
+  padding-inline-start: 20px;
+  color: var(--muted);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vpn-xray-link {
+  color: var(--primary, #38bdf8);
+  text-decoration: underline;
+  word-break: break-all;
+}
+.vpn-xray-paths {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+.vpn-xray-path-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.vpn-xray-code {
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  word-break: break-all;
+}
+.diag-list-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.vpn-xray-perms {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.vpn-xray-perms summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+  font-size: 13px;
+}
+.vpn-xray-perms-body {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.vpn-xray-perm-os {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}

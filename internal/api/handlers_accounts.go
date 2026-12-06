@@ -22,10 +22,12 @@ func (s *Server) handleAccountsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	doc, _ := s.accounts.DoctorAccounts()
+	access := s.accounts.CheckStoreAccess()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"active":   active,
 		"accounts": list,
 		"doctor":   doc,
+		"access":   access,
 	})
 }
 

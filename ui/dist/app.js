@@ -187,11 +187,36 @@
     }
   }
 
+  function isDirectIPClean() {
+    const ipRes = window.__lastIPReport;
+    return !!(ipRes && ipRes.status === "ok" && !ipRes.geo?.is_restricted);
+  }
+
   function renderStatus(st) {
     evaluateStatusAlerts(st);
     window.__xrayPath = st.xray_path || "";
+    window.__xrayInstalled = !!st.xray_installed;
     if (st.xray_install) {
       renderXrayInstall(st.xray_install);
+    }
+    const xrayGate = document.getElementById("vpn-xray-gate");
+    const vpnWorkspace = document.getElementById("vpn-workspace");
+    if (xrayGate) xrayGate.classList.toggle("hidden", !!st.xray_installed);
+    if (vpnWorkspace) vpnWorkspace.classList.toggle("hidden", !st.xray_installed);
+    const gateLink = document.getElementById("gate-xray-asset-link");
+    if (gateLink && st.xray_download_url) {
+      gateLink.href = st.xray_download_url;
+      gateLink.textContent = st.xray_asset || "Xray-core";
+    }
+    const gateBinDir = document.getElementById("gate-xray-bin-dir");
+    if (gateBinDir && st.xray_bin_dir) gateBinDir.textContent = st.xray_bin_dir;
+    const gateExeRow = document.getElementById("gate-xray-exe-row");
+    const gateExeDir = document.getElementById("gate-xray-exe-dir");
+    if (gateExeDir && st.xray_exe_bin_dir) {
+      gateExeDir.textContent = st.xray_exe_bin_dir;
+      if (gateExeRow) gateExeRow.classList.remove("hidden");
+    } else if (gateExeRow) {
+      gateExeRow.classList.add("hidden");
     }
     document.getElementById("version-badge").textContent = st.version || "v2";
 
@@ -243,6 +268,7 @@
 
     const vpnRunning = !!rt.running;
     const vpnEnabled = !!vpnState.enabled;
+    const ipClean = isDirectIPClean();
     const hasServers = Array.isArray(vpnState.servers) ? vpnState.servers.length > 0 : ((window.__lastPool?.servers || []).length > 0);
     window.__dashVpnRunning = vpnRunning || vpnEnabled;
 
@@ -256,6 +282,9 @@
       } else if (rt.last_error) {
         vpnBadge.className = "dash-pill is-error";
         vpnStatusText.textContent = t("dash.vpn.error");
+      } else if (ipClean) {
+        vpnBadge.className = "dash-pill is-primary";
+        vpnStatusText.textContent = t("dash.vpn.directClean");
       } else {
         vpnBadge.className = "dash-pill is-muted";
         vpnStatusText.textContent = t("dash.vpn.disconnected");
@@ -265,7 +294,7 @@
       if (vpnRunning || vpnEnabled) {
         vpnBtn.textContent = t("dash.vpn.disconnectVpn");
         vpnBtn.classList.remove("hidden");
-      } else if (hasServers) {
+      } else if (hasServers && !ipClean) {
         vpnBtn.textContent = t("dash.vpn.connectTop");
         vpnBtn.classList.remove("hidden");
       } else {
@@ -273,7 +302,7 @@
       }
     }
     if (wizardBtn) {
-      wizardBtn.classList.toggle("hidden", vpnRunning || vpnEnabled);
+      wizardBtn.classList.toggle("hidden", vpnRunning || vpnEnabled || ipClean);
       wizardBtn.textContent = hasServers ? t("dash.vpn.wizard") : t("dash.vpn.wizardSetup");
     }
     if (activeNodeEl) {
@@ -296,7 +325,7 @@
     if (exitOrgEl && !window.__lastExitOrg) {
       exitOrgEl.textContent = vpnRunning && rt.server_name
         ? t("dash.vpn.exitVerify")
-        : (rt.last_error ? `${t("dash.vpn.error")}: ${rt.last_error}` : t("dash.vpn.disconnectedHint"));
+        : (rt.last_error ? `${t("dash.vpn.error")}: ${rt.last_error}` : (ipClean ? t("dash.vpn.cleanHint") : t("dash.vpn.disconnectedHint")));
     }
     updateAlertBanner();
 
@@ -326,14 +355,34 @@
       diagBody.innerHTML = diags.map((d) => {
         const label = diagLabels[d.name] || d.name;
         const summaryText = d.summary || (d.ok ? t("diag.items.ok") : (d.code || t("diag.items.fail")));
+        const fixBtn = (d.name === "unlockers" && !d.ok)
+          ? `<button type="button" class="dash-btn-sm dash-btn-primary js-fix-unlockers">${esc(t("dash.alert.cleanUnlockers"))}</button>`
+          : "";
         return `<div class="diag-list-row">
           <div class="diag-list-left">
             <span class="diag-dot ${d.ok ? "is-ok" : "is-bad"}"></span>
             <span class="diag-list-name">${esc(label)}</span>
           </div>
-          <span class="diag-list-summary">${esc(summaryText)}</span>
+          <div class="diag-list-right">
+            <span class="diag-list-summary">${esc(summaryText)}</span>
+            ${fixBtn}
+          </div>
         </div>`;
       }).join("");
+      diagBody.querySelectorAll(".js-fix-unlockers").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          btn.disabled = true;
+          try {
+            await api("/api/diagnostics/resolve-unlockers", { method: "POST" });
+            toast(t("diag.unlockersCleaned"));
+            await refreshAll();
+          } catch (e) {
+            toast(e.message, true);
+          } finally {
+            btn.disabled = false;
+          }
+        });
+      });
     }
 
     const allDiagOk = diags.length > 0 && diags.every((d) => d.ok);
@@ -366,6 +415,17 @@
     }
     if (spText) {
       spText.textContent = sp.active ? t("dash.proxy.sysProxyOn") : t("dash.proxy.sysProxyOff");
+    }
+
+    const svc = st.service || {};
+    const svcBtn = document.getElementById("btn-service-toggle");
+    const svcText = document.getElementById("btn-service-text");
+    window.__serviceEnabled = !!svc.enabled;
+    if (svcBtn) {
+      svcBtn.classList.toggle("dash-btn-active", !!svc.enabled);
+    }
+    if (svcText) {
+      svcText.textContent = svc.enabled ? t("dash.proxy.serviceOn") : t("dash.proxy.serviceOff");
     }
   }
 
@@ -575,6 +635,23 @@
       banner.classList.add("hidden");
     }
 
+    const accessBanner = document.getElementById("accounts-access-banner");
+    const access = data.access;
+    if (accessBanner) {
+      if (access && access.accessible === false && Array.isArray(access.issues) && access.issues.length > 0) {
+        const listHtml = access.issues
+          .map((it) => `<div><code>${esc(it.path)}</code> — ${esc(it.error)}</div>`)
+          .join("");
+        accessBanner.innerHTML =
+          `<div><strong>${esc(t("acct.accessTitle"))}</strong></div>` +
+          `<div style="margin-top:6px">${listHtml}</div>` +
+          `<div style="margin-top:8px;opacity:0.95">${esc(t("acct.accessGuide"))}</div>`;
+        accessBanner.classList.remove("hidden");
+      } else {
+        accessBanner.classList.add("hidden");
+      }
+    }
+
     const accounts = data.accounts || [];
     const active = data.active || {};
     const activeAcct = accounts.find((a) => a.active);
@@ -771,6 +848,26 @@
       }
     });
   }
+  const serviceBtn = document.getElementById("btn-service-toggle");
+  if (serviceBtn) {
+    serviceBtn.addEventListener("click", async () => {
+      serviceBtn.disabled = true;
+      try {
+        if (window.__serviceEnabled) {
+          await api("/api/service/disable", { method: "POST" });
+          toast(t("toast.serviceDisabled"));
+        } else {
+          await api("/api/service/enable", { method: "POST" });
+          toast(t("toast.serviceEnabled"));
+        }
+        await refreshAll();
+      } catch (e) {
+        toast(e.message, true);
+      } finally {
+        serviceBtn.disabled = false;
+      }
+    });
+  }
   document.getElementById("btn-app-launch").addEventListener("click", async () => {
     try { await api("/api/app/launch", { method: "POST" }); toast(t("toast.launchedAgy")); refreshAll(); } catch (e) { toast(e.message, true); }
   });
@@ -899,7 +996,11 @@
       window.__diagProbeFooterSet = true;
       diagFooter.textContent = t("diag.probeCompleted", { ok: okCount, total: probeKeys.length, ms: res.latency_ms || 0 });
     }
-    updateAlertBanner();
+    if (window.__lastStatus) {
+      renderStatus(window.__lastStatus);
+    } else {
+      updateAlertBanner();
+    }
   }
 
   async function runEndpointProbe() {
@@ -1414,17 +1515,87 @@
     }, 350);
   }
 
-  document.getElementById("btn-install-xray").addEventListener("click", async () => {
+  async function triggerXrayAutoInstall() {
+    const errBox = document.getElementById("gate-xray-error");
+    if (errBox) errBox.classList.add("hidden");
+    const gateBtn = document.getElementById("btn-gate-install-xray");
+    if (gateBtn) gateBtn.disabled = true;
     startXrayProgressPolling();
     try {
       const r = await api("/api/xray/install", { method: "POST" });
       renderXrayInstall({ active: false });
       toast(t("diag.xrayInstalled", { path: r.path }));
-      refreshAll();
+      await refreshAll();
     } catch (e) {
       renderXrayInstall({ active: false });
+      if (errBox) {
+        errBox.textContent = t("vpn.xrayGate.downloadFailed", { err: e.message });
+        errBox.classList.remove("hidden");
+      }
       toast(e.message, true);
+    } finally {
+      if (gateBtn) gateBtn.disabled = false;
     }
+  }
+
+  document.getElementById("btn-install-xray")?.addEventListener("click", triggerXrayAutoInstall);
+  document.getElementById("btn-gate-install-xray")?.addEventListener("click", triggerXrayAutoInstall);
+
+  document.getElementById("btn-gate-recheck-xray")?.addEventListener("click", async () => {
+    await refreshAll();
+    if (window.__xrayInstalled) {
+      toast(t("diag.xrayInstalled", { path: window.__xrayPath || "xray" }));
+    } else {
+      toast(t("vpn.xrayGate.requiredToast"), true);
+    }
+  });
+
+  document.getElementById("btn-gate-upload-xray")?.addEventListener("click", () => {
+    document.getElementById("input-gate-xray-file")?.click();
+  });
+
+  document.getElementById("input-gate-xray-file")?.addEventListener("change", async (ev) => {
+    const file = ev.target.files?.[0];
+    if (!file) return;
+    const errBox = document.getElementById("gate-xray-error");
+    if (errBox) errBox.classList.add("hidden");
+    const uploadBtn = document.getElementById("btn-gate-upload-xray");
+    if (uploadBtn) uploadBtn.disabled = true;
+    try {
+      const form = new FormData();
+      form.append("file", file);
+      const resp = await fetch("/api/xray/upload", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + TOKEN },
+        body: form,
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || `HTTP ${resp.status}`);
+      toast(t("diag.xrayInstalled", { path: data.path }));
+      await refreshAll();
+    } catch (e) {
+      if (errBox) {
+        errBox.textContent = e.message;
+        errBox.classList.remove("hidden");
+      }
+      toast(e.message, true);
+    } finally {
+      ev.target.value = "";
+      if (uploadBtn) uploadBtn.disabled = false;
+    }
+  });
+
+  document.getElementById("btn-copy-xray-dir")?.addEventListener("click", async () => {
+    const dir = document.getElementById("gate-xray-bin-dir")?.textContent || "";
+    if (!dir) return;
+    await copyText(dir);
+    toast(t("vpn.xrayGate.copiedDir", { path: dir }));
+  });
+  document.getElementById("btn-copy-xray-exe-dir")?.addEventListener("click", async () => {
+    const dir = document.getElementById("gate-xray-exe-dir")?.textContent || "";
+    if (!dir) return;
+    await copyText(dir);
+    toast(t("vpn.xrayGate.copiedDir", { path: dir }));
   });
   let latestUpdate = null;
 
@@ -1751,6 +1922,11 @@
   }
 
   document.getElementById("btn-start-wizard")?.addEventListener("click", () => {
+    if (!window.__xrayInstalled) {
+      toast(t("vpn.xrayGate.requiredToast"), true);
+      activateTab("vpn");
+      return;
+    }
     resetWizardUI();
     wizardModal?.classList.remove("hidden");
   });
@@ -1950,11 +2126,28 @@
     let desc = "";
     const actions = [];
 
+    const unlockerDiag = (st.diagnostics || []).find((d) => d.name === "unlockers" && !d.ok);
+
     if (st.proxy_healthy === false) {
       kind = "is-error";
       title = t("dash.alert.proxyStoppedTitle");
       desc = t("dash.alert.proxyStoppedDesc");
       actions.push({ label: t("dash.proxy.enable"), cls: "dash-btn-primary", onClick: () => document.getElementById("btn-proxy-enable")?.click() });
+    } else if (unlockerDiag) {
+      kind = "is-error";
+      title = t("dash.alert.unlockersTitle");
+      desc = t("dash.alert.unlockersDesc", { detail: unlockerDiag.summary || "agunlocker" });
+      actions.push({
+        label: t("dash.alert.cleanUnlockers"),
+        cls: "dash-btn-primary",
+        onClick: async () => {
+          try {
+            await api("/api/diagnostics/resolve-unlockers", { method: "POST" });
+            toast(t("diag.unlockersCleaned"));
+            await refreshAll();
+          } catch (e) { toast(e.message, true); }
+        },
+      });
     } else if (ipRes && (ipRes.status === "blocked" || ipRes.geo?.is_restricted)) {
       kind = "is-error";
       const ipInfo = ipRes.geo?.ip ? `${ipRes.geo.ip} (${ipRes.geo.country_code || "-"})` : t("dash.alert.currentIp");
@@ -1993,7 +2186,7 @@
         actions.push({ label: t("dash.vpn.connectTop"), cls: "dash-btn-primary", onClick: () => document.getElementById("btn-dash-vpn-connect")?.click() });
       }
       actions.push({ label: t("dash.vpn.wizard"), cls: servers.length > 0 ? "dash-btn-secondary" : "dash-btn-primary", onClick: () => document.getElementById("btn-start-wizard")?.click() });
-    } else if (!vpnRunning && !vpnEnabled && servers.length === 0) {
+    } else if (!vpnRunning && !vpnEnabled && servers.length === 0 && ipRes && !isDirectIPClean()) {
       kind = "is-warn";
       title = t("dash.alert.noNodesTitle");
       desc = t("dash.alert.noNodesDesc");

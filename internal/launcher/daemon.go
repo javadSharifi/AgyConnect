@@ -105,6 +105,10 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 	if preferredPort <= 0 {
 		preferredPort = config.DefaultPort
 	}
+	if conflicts := DetectConflictingUnlockers(preferredPort, paths); len(conflicts) > 0 {
+		config.LogInfo("launcher", "auto-resolving conflicting unlockers: %s", strings.Join(conflicts, ", "))
+		_ = ResolveConflictingUnlockers()
+	}
 	if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
 		return p, nil
 	}
@@ -222,6 +226,11 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 	})
 
 	conflicts := DetectConflictingUnlockers(preferredPort, paths)
+	if len(conflicts) > 0 {
+		config.LogInfo("launcher", "auto-resolving conflicting unlockers: %s", strings.Join(conflicts, ", "))
+		_ = ResolveConflictingUnlockers()
+		conflicts = DetectConflictingUnlockers(preferredPort, paths)
+	}
 	checks = append(checks, DiagnosticCheck{
 		Name:    "unlockers",
 		OK:      len(conflicts) == 0,

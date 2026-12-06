@@ -26,20 +26,34 @@ import (
 
 const defaultXrayBaseURL = "https://github.com/XTLS/Xray-core/releases/latest/download"
 
-// FindXrayBinary searches AGY_XRAY_PATH, paths.XrayBinDir(), PATH, and common OS locations.
+// FindXrayBinary searches AGY_XRAY_PATH, paths.XrayBinDir(), executable-relative bin/xray dirs, PATH, and common OS locations.
 func FindXrayBinary(paths *config.Paths) string {
 	if env := strings.TrimSpace(os.Getenv("AGY_XRAY_PATH")); env != "" {
-		if info, err := os.Stat(env); err == nil && !info.IsDir() {
+		if isUsableXrayFile(env) {
 			return env
 		}
 	}
-	binName := "xray"
-	if runtime.GOOS == "windows" {
-		binName = "xray.exe"
-	}
+	binName := xrayTargetBinName()
+	var localCandidates []string
 	if paths != nil {
-		cand := filepath.Join(paths.XrayBinDir(), binName)
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
+		localCandidates = append(localCandidates, filepath.Join(paths.XrayBinDir(), binName))
+	}
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		exeDir := filepath.Dir(exe)
+		localCandidates = append(localCandidates,
+			filepath.Join(exeDir, "bin", binName),
+			filepath.Join(exeDir, "xray", binName),
+			filepath.Join(exeDir, binName),
+		)
+	}
+	if cwd, err := os.Getwd(); err == nil && cwd != "" {
+		localCandidates = append(localCandidates,
+			filepath.Join(cwd, "bin", binName),
+			filepath.Join(cwd, "xray", binName),
+		)
+	}
+	for _, cand := range localCandidates {
+		if isUsableXrayFile(cand) {
 			return cand
 		}
 	}
@@ -49,11 +63,29 @@ func FindXrayBinary(paths *config.Paths) string {
 		}
 	}
 	for _, p := range osXrayFallbackPaths() {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
+		if isUsableXrayFile(p) {
 			return p
 		}
 	}
 	return ""
+}
+
+func xrayTargetBinName() string {
+	if runtime.GOOS == "windows" {
+		return "xray.exe"
+	}
+	return "xray"
+}
+
+func isUsableXrayFile(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil || info.IsDir() || info.Size() == 0 {
+		return false
+	}
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		_ = os.Chmod(path, 0o755)
+	}
+	return true
 }
 
 func osXrayFallbackPaths() []string {
@@ -105,8 +137,11 @@ func InstallXrayWithProgress(ctx context.Context, paths *config.Paths, proxy *ne
 	if paths == nil {
 		return "", fmt.Errorf("InstallXray requires non-nil paths")
 	}
-	if err := config.EnsureDir(paths.XrayBinDir(), 0o755); err != nil {
+	if err := ensureXrayDirWritable(paths.XrayBinDir()); err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(baseURL) == "" {
+		baseURL = strings.TrimSpace(os.Getenv("AGY_XRAY_BASE_URL"))
 	}
 	if strings.TrimSpace(baseURL) == "" {
 		baseURL = defaultXrayBaseURL
@@ -163,39 +198,83 @@ func InstallXrayWithProgress(ctx context.Context, paths *config.Paths, proxy *ne
 	if onProgress != nil {
 		onProgress("extracting", int64(len(zipBytes)), int64(len(zipBytes)))
 	}
-	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	binData, err := extractXrayFromZip(zipBytes, asset)
 	if err != nil {
-		return "", fmt.Errorf("open xray zip: %w", err)
+		return "", err
 	}
-	targetName := "xray"
-	if runtime.GOOS == "windows" {
-		targetName = "xray.exe"
-	}
-
-	var binData []byte
-	for _, f := range zr.File {
-		if strings.EqualFold(filepath.Base(f.Name), targetName) && !f.FileInfo().IsDir() {
-			rc, err := f.Open()
-			if err != nil {
-				return "", err
-			}
-			binData, err = io.ReadAll(io.LimitReader(rc, 100*1024*1024))
-			_ = rc.Close()
-			if err != nil {
-				return "", err
-			}
-			break
-		}
-	}
-	if len(binData) == 0 {
-		return "", fmt.Errorf("%s not found in %s", targetName, asset)
-	}
-
-	dest := filepath.Join(paths.XrayBinDir(), targetName)
+	dest := filepath.Join(paths.XrayBinDir(), xrayTargetBinName())
 	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
 		return "", err
 	}
 	return dest, nil
+}
+
+// InstallXrayFromBytes installs xray from an uploaded/local .zip archive or raw xray binary.
+func InstallXrayFromBytes(paths *config.Paths, filename string, data []byte) (string, error) {
+	if paths == nil {
+		return "", fmt.Errorf("InstallXrayFromBytes requires non-nil paths")
+	}
+	if len(data) == 0 {
+		return "", fmt.Errorf("uploaded xray file is empty")
+	}
+	if err := ensureXrayDirWritable(paths.XrayBinDir()); err != nil {
+		return "", err
+	}
+	var binData []byte
+	isZip := (len(data) >= 4 && data[0] == 'P' && data[1] == 'K') || strings.HasSuffix(strings.ToLower(filename), ".zip")
+	if isZip {
+		var err error
+		binData, err = extractXrayFromZip(data, filename)
+		if err != nil {
+			return "", err
+		}
+	} else {
+		binData = data
+	}
+	dest := filepath.Join(paths.XrayBinDir(), xrayTargetBinName())
+	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+func ensureXrayDirWritable(dir string) error {
+	if err := config.EnsureDir(dir, 0o755); err != nil {
+		return fmt.Errorf("cannot create xray directory %s: %w", dir, err)
+	}
+	probe, err := os.CreateTemp(dir, ".write-check-*")
+	if err != nil {
+		return fmt.Errorf("xray directory %s is not writable: %w", dir, err)
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+func extractXrayFromZip(zipBytes []byte, label string) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	if err != nil {
+		return nil, fmt.Errorf("open xray zip: %w", err)
+	}
+	targetName := xrayTargetBinName()
+	for _, f := range zr.File {
+		if strings.EqualFold(filepath.Base(f.Name), targetName) && !f.FileInfo().IsDir() {
+			rc, err := f.Open()
+			if err != nil {
+				return nil, err
+			}
+			binData, err := io.ReadAll(io.LimitReader(rc, 100*1024*1024))
+			_ = rc.Close()
+			if err != nil {
+				return nil, err
+			}
+			if len(binData) > 0 {
+				return binData, nil
+			}
+		}
+	}
+	return nil, fmt.Errorf("%s not found in %s", targetName, label)
 }
 
 func downloadBytes(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {

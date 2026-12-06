@@ -2,9 +2,11 @@ package api
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
@@ -31,23 +33,45 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 	vpnRT, _ := vpn.LoadVPNRuntime(s.opts.Paths)
 	activeAcct, acctList, _ := s.accounts.ListAccounts()
 	xrayPath := checker.FindXrayBinary(s.opts.Paths)
+	xrayAsset := checker.XrayReleaseAsset(runtime.GOOS, runtime.GOARCH)
+	xrayBinDir := ""
+	if s.opts.Paths != nil {
+		xrayBinDir = s.opts.Paths.XrayBinDir()
+	}
+	xrayExeBinDir := ""
+	if exe := s.opts.ExePath; exe != "" {
+		xrayExeBinDir = filepath.Join(filepath.Dir(exe), "bin")
+	} else if exe, err := os.Executable(); err == nil && exe != "" {
+		xrayExeBinDir = filepath.Join(filepath.Dir(exe), "bin")
+	}
+	diags := launcher.RunDiagnosticsWithPort(s.opts.Paths, s.opts.PreferredPort, port)
+	diags = append(diags, launcher.DiagnosticCheck{
+		Name:    "xray",
+		OK:      xrayPath != "",
+		Summary: xrayPath,
+		Code:    "XRAY_MISSING",
+	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"version":        config.Version,
-		"proxy_healthy":  port > 0,
-		"proxy_port":     port,
-		"ca_ready":       caReady,
-		"xray_installed": xrayPath != "",
-		"xray_path":      xrayPath,
-		"xray_install":   s.getXrayInstallState(),
-		"service":        launcher.ServiceStatus(s.opts.Paths),
-		"app_pids":       launcher.ListAntigravityPIDs(),
-		"vpn_state":      vpnState,
-		"vpn_runtime":    vpnRT,
-		"active_account": activeAcct,
-		"saved_accounts": len(acctList),
-		"system_proxy":   sysproxy.Status(s.opts.Paths, port),
-		"diagnostics":    launcher.RunDiagnosticsWithPort(s.opts.Paths, s.opts.PreferredPort, port),
+		"version":           config.Version,
+		"proxy_healthy":     port > 0,
+		"proxy_port":        port,
+		"ca_ready":          caReady,
+		"xray_installed":    xrayPath != "",
+		"xray_path":         xrayPath,
+		"xray_bin_dir":      xrayBinDir,
+		"xray_exe_bin_dir":  xrayExeBinDir,
+		"xray_asset":        xrayAsset,
+		"xray_download_url": "https://github.com/XTLS/Xray-core/releases/latest/download/" + xrayAsset,
+		"xray_install":      s.getXrayInstallState(),
+		"service":           launcher.ServiceStatus(s.opts.Paths),
+		"app_pids":          launcher.ListAntigravityPIDs(),
+		"vpn_state":         vpnState,
+		"vpn_runtime":       vpnRT,
+		"active_account":    activeAcct,
+		"saved_accounts":    len(acctList),
+		"system_proxy":      sysproxy.Status(s.opts.Paths, port),
+		"diagnostics":       diags,
 		"star_prompt": map[string]any{
 			"show":         updater.ShouldShowStarPrompt(s.opts.Paths, time.Now()),
 			"github_url":   updater.GitHubRepoURL(),
@@ -136,6 +160,40 @@ func (s *Server) handleSystemProxyDisable(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":           true,
 		"system_proxy": sysproxy.Status(s.opts.Paths, port),
+	})
+}
+
+func (s *Server) handleServiceEnable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	exe := s.opts.ExePath
+	if exe == "" {
+		exe, _ = os.Executable()
+	}
+	if err := launcher.EnableService(s.opts.Paths, exe); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"service": launcher.ServiceStatus(s.opts.Paths),
+	})
+}
+
+func (s *Server) handleServiceDisable(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if err := launcher.DisableService(s.opts.Paths); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"service": launcher.ServiceStatus(s.opts.Paths),
 	})
 }
 
@@ -246,6 +304,57 @@ func (s *Server) handleInstallXray(w http.ResponseWriter, r *http.Request) {
 		Path:    p,
 	})
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": p})
+}
+
+func (s *Server) handleUploadXray(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 110*1024*1024)
+	if err := r.ParseMultipartForm(110 * 1024 * 1024); err != nil {
+		writeJSONError(w, http.StatusBadRequest, "failed to parse upload: "+err.Error())
+		return
+	}
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "missing 'file' field: "+err.Error())
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, 105*1024*1024))
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, "read uploaded file: "+err.Error())
+		return
+	}
+	p, err := checker.InstallXrayFromBytes(s.opts.Paths, header.Filename, data)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.setXrayInstallState(xrayInstallState{
+		Active:  false,
+		Stage:   "done",
+		Percent: 100,
+		Path:    p,
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "path": p})
+}
+
+func (s *Server) handleResolveUnlockers(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if err := launcher.ResolveConflictingUnlockers(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	port := launcher.FindHealthyPort(s.opts.PreferredPort, s.opts.Paths, true)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":          true,
+		"diagnostics": launcher.RunDiagnosticsWithPort(s.opts.Paths, s.opts.PreferredPort, port),
+	})
 }
 
 func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {

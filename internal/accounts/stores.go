@@ -217,3 +217,76 @@ func WriteAppStorageKeys(path string, values map[string]any, clearMissing bool) 
 	}
 	return config.AtomicWriteFile(path, encoded, 0o600)
 }
+
+// StoreAccessIssue describes a single file or directory permission/access error.
+type StoreAccessIssue struct {
+	Path  string `json:"path"`
+	Error string `json:"error"`
+}
+
+// StoreAccessReport summarizes whether Antigravity profile stores and AgyConnect accounts dir are accessible.
+type StoreAccessReport struct {
+	Accessible bool               `json:"accessible"`
+	Issues     []StoreAccessIssue `json:"issues,omitempty"`
+}
+
+func checkFileReadWrite(path string) error {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return err
+	}
+	return f.Close()
+}
+
+func checkDirWritable(dir string) error {
+	if err := config.EnsureDir(dir, 0o700); err != nil {
+		return err
+	}
+	probe, err := os.CreateTemp(dir, ".agy-perm-*")
+	if err != nil {
+		return err
+	}
+	name := probe.Name()
+	_ = probe.Close()
+	_ = os.Remove(name)
+	return nil
+}
+
+// CheckStoreAccess verifies read/write access to Antigravity profile files and the accounts directory.
+func (m *Manager) CheckStoreAccess() StoreAccessReport {
+	var issues []StoreAccessIssue
+
+	if m.Paths != nil {
+		accDir := m.Paths.AccountsDir()
+		if err := checkDirWritable(accDir); err != nil {
+			issues = append(issues, StoreAccessIssue{Path: accDir, Error: err.Error()})
+		}
+	}
+
+	if m.Locator != nil {
+		for _, dbPath := range m.Locator.DBPaths() {
+			if err := checkFileReadWrite(dbPath); err != nil {
+				issues = append(issues, StoreAccessIssue{Path: dbPath, Error: err.Error()})
+			}
+		}
+		for _, appPath := range m.Locator.AppStoragePaths() {
+			if err := checkFileReadWrite(appPath); err != nil {
+				issues = append(issues, StoreAccessIssue{Path: appPath, Error: err.Error()})
+			}
+		}
+		for _, tokPath := range m.Locator.TokenFilePaths() {
+			if _, err := os.Stat(tokPath); err == nil {
+				if rwErr := checkFileReadWrite(tokPath); rwErr != nil {
+					issues = append(issues, StoreAccessIssue{Path: tokPath, Error: rwErr.Error()})
+				}
+			} else if !os.IsNotExist(err) {
+				issues = append(issues, StoreAccessIssue{Path: tokPath, Error: err.Error()})
+			}
+		}
+	}
+
+	return StoreAccessReport{
+		Accessible: len(issues) == 0,
+		Issues:     issues,
+	}
+}

@@ -318,6 +318,23 @@
                     </div>
                     <p class="dash-sysproxy-hint" data-i18n="dash.proxy.sysProxyHint">Only needed if you want your browser or Windows apps (like Gemini web) to use AgyConnect's VPN. Antigravity doesn't need this when launched above.</p>
                   </div>
+
+                  <div class="dash-sysproxy-box">
+                    <div class="dash-sysproxy-row">
+                      <span class="dash-sysproxy-label">
+                        <span data-i18n="dash.proxy.serviceLabel">Auto-Start Service</span>
+                        <span class="dash-sysproxy-opt" data-i18n="dash.proxy.sysProxyOpt">(Optional)</span>
+                      </span>
+                      <button id="btn-service-toggle" type="button" class="dash-btn-sm dash-btn-secondary dash-sysproxy-pill" title="Run AgyConnect automatically in the background on system startup" data-i18n-title="dash.proxy.serviceTitle">
+                        <svg class="dash-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+                          <line x1="12" y1="2" x2="12" y2="12" />
+                        </svg>
+                        <span id="btn-service-text" data-i18n="dash.proxy.serviceOff">Auto-Start: Off</span>
+                      </button>
+                    </div>
+                    <p class="dash-sysproxy-hint" data-i18n="dash.proxy.serviceHint">Disabled by default. Enable to start AgyConnect automatically in the background when your OS boots or logs in.</p>
+                  </div>
                 </footer>
               </article>
 
@@ -472,7 +489,75 @@
 
     <!-- Tab 2: VPN & Scanner -->
     <section id="tab-vpn" class="tab-panel">
-      <div class="vpn-workspace">
+      <div id="vpn-xray-gate" class="vpn-card vpn-xray-gate hidden">
+        <div class="vpn-xray-gate-head">
+          <div class="vpn-xray-gate-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+              <path d="M12 8v4"/>
+              <path d="M12 16h.01"/>
+            </svg>
+          </div>
+          <div>
+            <h2 class="vpn-heading-lg" data-i18n="vpn.xrayGate.title">Xray-core Required for VPN &amp; Scanner</h2>
+            <p class="vpn-xray-gate-desc" data-i18n="vpn.xrayGate.desc">Xray-core is not installed on your system yet. Install Xray first to scan nodes or connect to a VPN.</p>
+          </div>
+        </div>
+
+        <div id="gate-xray-error" class="vpn-xray-gate-error hidden"></div>
+
+        <div class="vpn-xray-gate-actions">
+          <button id="btn-gate-install-xray" type="button" class="vpn-btn vpn-btn-primary" data-i18n="vpn.xrayGate.installAuto">Install Xray-core Automatically</button>
+          <button id="btn-gate-upload-xray" type="button" class="vpn-btn vpn-btn-secondary" data-i18n="vpn.xrayGate.uploadBtn">Upload Xray (.zip or binary)</button>
+          <input id="input-gate-xray-file" type="file" accept=".zip,*" class="hidden" />
+          <button id="btn-gate-recheck-xray" type="button" class="vpn-btn vpn-btn-secondary" data-i18n="vpn.xrayGate.recheck">Re-check</button>
+        </div>
+
+        <div class="vpn-xray-manual-box">
+          <div class="vpn-xray-manual-title" data-i18n="vpn.xrayGate.manualTitle">If automatic download fails (blocked network / no GitHub access):</div>
+          <ol class="vpn-xray-manual-steps">
+            <li>
+              <span data-i18n="vpn.xrayGate.stepDownload">Download the Xray-core package for your OS:</span>
+              <a id="gate-xray-asset-link" href="https://github.com/XTLS/Xray-core/releases/latest" target="_blank" rel="noopener noreferrer" class="vpn-xray-link">Xray-core</a>
+            </li>
+            <li>
+              <span data-i18n="vpn.xrayGate.stepUploadOrPlace">Either upload the downloaded .zip / binary using the "Upload Xray" button above, OR extract and place the xray binary in one of these folders, then click Re-check:</span>
+              <div class="vpn-xray-paths">
+                <div class="vpn-xray-path-row">
+                  <code id="gate-xray-bin-dir" class="vpn-xray-code">~/.config/agy-proxy/bin</code>
+                  <button id="btn-copy-xray-dir" type="button" class="dash-btn-sm dash-btn-secondary" data-i18n="vpn.xrayGate.copy">Copy</button>
+                </div>
+                <div class="vpn-xray-path-row" id="gate-xray-exe-row">
+                  <code id="gate-xray-exe-dir" class="vpn-xray-code">./bin</code>
+                  <button id="btn-copy-xray-exe-dir" type="button" class="dash-btn-sm dash-btn-secondary" data-i18n="vpn.xrayGate.copy">Copy</button>
+                </div>
+              </div>
+            </li>
+          </ol>
+
+          <details class="vpn-xray-perms">
+            <summary data-i18n="vpn.xrayGate.permsTitle">Permission Denied or Blocked by OS? (macOS / Windows / Linux Guide)</summary>
+            <div class="vpn-xray-perms-body">
+              <div class="vpn-xray-perm-os">
+                <strong>macOS:</strong>
+                <span data-i18n="vpn.xrayGate.permsMac">Grant execute &amp; Gatekeeper access in Terminal, or allow in System Settings &rarr; Privacy &amp; Security:</span>
+                <code class="vpn-xray-code">chmod +x ~/.config/agy-proxy/bin/xray && xattr -dr com.apple.quarantine ~/.config/agy-proxy/bin/xray</code>
+              </div>
+              <div class="vpn-xray-perm-os">
+                <strong>Windows:</strong>
+                <span data-i18n="vpn.xrayGate.permsWin">Right-click xray.exe &rarr; Properties &rarr; check Unblock. If Windows Defender blocks it, add the bin folder to Windows Security &rarr; Virus &amp; threat protection &rarr; Exclusions.</span>
+              </div>
+              <div class="vpn-xray-perm-os">
+                <strong>Linux:</strong>
+                <span data-i18n="vpn.xrayGate.permsLinux">Ensure the binary is executable and your user owns the config folder:</span>
+                <code class="vpn-xray-code">chmod +x ~/.config/agy-proxy/bin/xray && chmod 755 ~/.config/agy-proxy/bin</code>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div id="vpn-workspace" class="vpn-workspace">
         <!-- TOP PANEL: Pool Scanner & Setup -->
         <section aria-label="Scanner Setup" class="vpn-card vpn-scanner-card">
           <div class="vpn-card-top">
@@ -607,6 +692,7 @@
       <div class="acct-workspace">
         <div class="acct-main-stack">
           <div id="account-conflict-banner" class="banner hidden"></div>
+          <div id="accounts-access-banner" class="vpn-xray-gate-error hidden"></div>
 
           <!-- TOP PANEL: Active Account & Profile Actions -->
           <section aria-label="Active Session" class="acct-card acct-active-card">

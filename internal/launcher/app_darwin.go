@@ -3,6 +3,7 @@
 package launcher
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -140,6 +141,10 @@ func DetectConflictingUnlockers(_ int, _ *config.Paths) []string {
 	var found []string
 	if v := strings.TrimSpace(os.Getenv("AG_LS_PROXY")); v != "" {
 		found = append(found, "AG_LS_PROXY="+v)
+	} else if out, err := exec.Command("launchctl", "getenv", "AG_LS_PROXY").Output(); err == nil {
+		if lv := strings.TrimSpace(string(out)); lv != "" {
+			found = append(found, "AG_LS_PROXY="+lv)
+		}
 	}
 	home, _ := os.UserHomeDir()
 	matches, _ := filepath.Glob(filepath.Join(home, "Library", "LaunchAgents", "com.agunlocker.*.plist"))
@@ -150,11 +155,16 @@ func DetectConflictingUnlockers(_ int, _ *config.Paths) []string {
 // ResolveConflictingUnlockers unloads conflicting unlocker LaunchAgents and clears AG_LS_PROXY.
 func ResolveConflictingUnlockers() error {
 	_ = os.Unsetenv("AG_LS_PROXY")
+	_ = exec.Command("launchctl", "unsetenv", "AG_LS_PROXY").Run()
 	home, _ := os.UserHomeDir()
 	matches, _ := filepath.Glob(filepath.Join(home, "Library", "LaunchAgents", "com.agunlocker.*.plist"))
+	uid := fmt.Sprintf("gui/%d", os.Getuid())
 	for _, m := range matches {
-		_ = exec.Command("launchctl", "unload", m).Run()
-		_ = os.Rename(m, m+".disabled")
+		_ = exec.Command("launchctl", "unload", "-w", m).Run()
+		_ = exec.Command("launchctl", "bootout", uid, m).Run()
+		if err := os.Rename(m, m+".disabled"); err != nil && !os.IsNotExist(err) {
+			_ = os.Remove(m)
+		}
 	}
 	return nil
 }

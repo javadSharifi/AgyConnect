@@ -56,9 +56,21 @@ func (s *Server) handleVPNPool(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) requireXrayBinary(w http.ResponseWriter) (string, bool) {
+	p := checker.FindXrayBinary(s.opts.Paths)
+	if p == "" {
+		writeJSONError(w, http.StatusPreconditionFailed, "xray-core is not installed; install xray first")
+		return "", false
+	}
+	return p, true
+}
+
 func (s *Server) handleVPNConnect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if _, ok := s.requireXrayBinary(w); !ok {
 		return
 	}
 	st, err := vpn.LoadVPNState(s.opts.Paths)
@@ -96,6 +108,9 @@ func (s *Server) handleVPNSwitch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	if _, ok := s.requireXrayBinary(w); !ok {
+		return
+	}
 	var req struct {
 		Index int `json:"index"`
 	}
@@ -126,6 +141,9 @@ func (s *Server) handleVPNClear(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleVPNScan(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if _, ok := s.requireXrayBinary(w); !ok {
 		return
 	}
 	var req struct {
