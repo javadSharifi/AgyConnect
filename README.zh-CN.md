@@ -306,4 +306,4 @@ make build-all
 - **参与贡献：** 提交 Pull Request 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [INVARIANTS.md](INVARIANTS.md)。
 - **安全说明：** 有关安全架构和漏洞私密披露流程，请阅读 [SECURITY.md](SECURITY.md)。
 - **社区与支持：** 加入我们的 [Telegram 交流群](https://t.me/+oaiLS5lL1bk3OTk0)。
-- **许可协议与政策：** **保留所有权利 (All Rights Reserved)** — 详见 [LICENSE](LICENSE)。未经书面许可，禁止修改、创建衍生分支用于分发或更改 **AgyConnect** 的名称与品牌。
+- **许可协议与政策：** **保留所有权利 (All Rights Reserved)** — 详见 [LICENSE](LICENSE)。**仅允许**以向本官方仓库提交 Pull Request 贡献代码为目的进行 Fork 和修改；禁止独立分支分发或更改 **AgyConnect** 的名称与品牌。
