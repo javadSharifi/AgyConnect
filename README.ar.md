@@ -145,6 +145,33 @@ flowchart LR
 
 ## مرجع أوامر CLI الكامل
 
+### دليل استخدام CLI خطوة بخطوة
+
+إذا كنت تفضل استخدام **AgyConnect** من الطرفية (أو على خادم Linux/VPS بدون واجهة رسومية)، اتبع هذه الخطوات الأربع السريعة:
+
+```bash
+# 1. فحص النظام وشهادة CA وإمكانية الوصول إلى Google / Antigravity
+agyconnect doctor
+agyconnect check-ip
+
+# 2. (اختياري) تثبيت Xray-core والاتصال تلقائيًا بأسرع عقدة VPN مجانية
+agyconnect install-xray
+agyconnect scan --connect
+
+# 3. تشغيل وكيل MITM المحلي وفتح Antigravity (أو تشغيل أي أمر CLI عبر الوكيل)
+agyconnect up --launch
+# أو تشغيل agy CLI مباشرة عبر الوكيل دون تغيير إعدادات النظام:
+agyconnect exec -- agy
+
+# 4. حفظ حسابات Google وفحص الحصة المتبقية والتبديل بينها بأمان
+agyconnect account save work
+agyconnect account list
+agyconnect account quota
+agyconnect account switch work
+```
+
+> **تلميح:** شغّل `agyconnect` بدون وسائط لفتح **لوحة الطرفية الحية**، أو `agyconnect menu` لفتح القائمة التفاعلية المرقمة.
+
 ### الخيارات العامة
 - `--port <int>` — منفذ وكيل MITM المحلي المفضل (الافتراضي: `8899` أو `AGY_PROXY_PORT`).
 - `--dir <path>` — تغيير مجلد الحالة (الافتراضي: `AGY_PROXY_DIR` أو `~/.config/agy-proxy`).

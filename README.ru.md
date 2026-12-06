@@ -145,6 +145,33 @@ flowchart LR
 
 ## Полный справочник CLI
 
+### Пошаговое руководство по работе с CLI
+
+Если вы предпочитаете использовать **AgyConnect** из терминала (или на headless Linux/VPS-сервере), выполните эти 4 простых шага:
+
+```bash
+# 1. Проверьте систему, сертификат CA и доступность Google / Antigravity
+agyconnect doctor
+agyconnect check-ip
+
+# 2. (Опционально) Установите Xray-core и подключитесь к самому быстрому бесплатному узлу
+agyconnect install-xray
+agyconnect scan --connect
+
+# 3. Запустите локальный MITM-прокси и откройте Antigravity (или оберните любую CLI-команду)
+agyconnect up --launch
+# Или запустите agy CLI напрямую через прокси без изменения системных настроек:
+agyconnect exec -- agy
+
+# 4. Сохраняйте, проверяйте квоту и безопасно переключайте Google-аккаунты
+agyconnect account save work
+agyconnect account list
+agyconnect account quota
+agyconnect account switch work
+```
+
+> **Совет:** Запустите `agyconnect` без аргументов для **живого терминального дашборда** или `agyconnect menu` для интерактивного нумерованного меню.
+
 ### Глобальные флаги
 - `--port <int>` — Предпочитаемый порт локального MITM-прокси (по умолчанию: `8899` или `AGY_PROXY_PORT`).
 - `--dir <path>` — Переопределить каталог состояния (по умолчанию: `AGY_PROXY_DIR` или `~/.config/agy-proxy`).

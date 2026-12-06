@@ -145,6 +145,33 @@ Web arayüzü 4 sekmeden oluşur:
 
 ## Tam CLI Komut Referansı
 
+### Adım Adım CLI Kullanım Rehberi
+
+**AgyConnect**'i terminalden (veya başsız Linux/VPS sunucusunda) kullanmayı tercih ediyorsanız şu 4 adımı izleyin:
+
+```bash
+# 1. Sisteminizi, CA sertifikasını ve Google / Antigravity erişimini kontrol edin
+agyconnect doctor
+agyconnect check-ip
+
+# 2. (İsteğe bağlı) Xray-core'u kurun ve en hızlı ücretsiz VPN düğümüne bağlanın
+agyconnect install-xray
+agyconnect scan --connect
+
+# 3. Yerel MITM proxy'yi başlatın ve Antigravity'yi açın (veya herhangi bir CLI komutunu sarın)
+agyconnect up --launch
+# Veya sistem genelindeki ayarları değiştirmeden agy CLI'yı doğrudan proxy üzerinden çalıştırın:
+agyconnect exec -- agy
+
+# 4. Google hesaplarını güvenli şekilde kaydedin, kotayı kontrol edin ve değiştirin
+agyconnect account save work
+agyconnect account list
+agyconnect account quota
+agyconnect account switch work
+```
+
+> **İpucu:** Canlı **Terminal Paneli** için argümansız `agyconnect`, etkileşimli numaralı menü için `agyconnect menu` komutunu çalıştırın.
+
 ### Genel Bayraklar (Flags)
 - `--port <int>` — Tercih edilen yerel MITM proxy portu (varsayılan: `8899` veya `AGY_PROXY_PORT`).
 - `--dir <path>` — Durum dizinini geçersiz kıl (varsayılan: `AGY_PROXY_DIR` veya `~/.config/agy-proxy`).

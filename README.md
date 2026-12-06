@@ -145,6 +145,33 @@ The Web UI supports **English**, **فارسی (Persian)**, and **Русский 
 
 ## Complete CLI Reference
 
+### Step-by-Step CLI Tutorial
+
+If you prefer using **AgyConnect** from the terminal (or on a headless Linux/VPS server), follow these 4 quick steps:
+
+```bash
+# 1. Check your system, CA certificate, and Google/Antigravity reachability
+agyconnect doctor
+agyconnect check-ip
+
+# 2. (Optional) Download Xray-core and connect to the fastest free VPN node
+agyconnect install-xray
+agyconnect scan --connect
+
+# 3. Start the local MITM proxy and launch Antigravity (or wrap any CLI command)
+agyconnect up --launch
+# Or run agy CLI directly through the proxy without changing system-wide settings:
+agyconnect exec -- agy
+
+# 4. Save, check quota, and switch between Google accounts safely
+agyconnect account save work
+agyconnect account list
+agyconnect account quota
+agyconnect account switch work
+```
+
+> **Tip:** Run `agyconnect` (without arguments) for the live **Terminal Dashboard**, or `agyconnect menu` for an interactive numbered menu.
+
 ### Global Flags
 - `--port <int>` — Preferred local MITM proxy port (default: `8899`, or `AGY_PROXY_PORT`).
 - `--dir <path>` — Override state directory (default: `AGY_PROXY_DIR` or `~/.config/agy-proxy`).

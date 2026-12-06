@@ -145,6 +145,33 @@ Web UI 包含 4 个核心标签页：
 
 ## 完整 CLI 命令参考
 
+### CLI 分步使用教程
+
+如果您更喜欢在终端（或无界面 Linux/VPS 服务器）中使用 **AgyConnect**，请按以下 4 步操作：
+
+```bash
+# 1. 检查系统环境、CA 证书以及 Google / Antigravity 的连通性
+agyconnect doctor
+agyconnect check-ip
+
+# 2. （可选）安装 Xray-core 并自动连接最快的免费 VPN 节点
+agyconnect install-xray
+agyconnect scan --connect
+
+# 3. 启动本地 MITM 代理并运行 Antigravity（或直接代理任意 CLI 命令）
+agyconnect up --launch
+# 或在不修改系统全局代理的情况下直接通过代理运行 agy CLI：
+agyconnect exec -- agy
+
+# 4. 安全地保存、查询额度并切换 Google 账号
+agyconnect account save work
+agyconnect account list
+agyconnect account quota
+agyconnect account switch work
+```
+
+> **提示：** 不带参数运行 `agyconnect` 可打开**实时终端仪表盘**，运行 `agyconnect menu` 可打开编号交互式菜单。
+
 ### 全局参数
 - `--port <int>` — 首选本地 MITM 代理端口（默认：`8899`，或环境变量 `AGY_PROXY_PORT`）。
 - `--dir <path>` — 自定义状态目录（默认：`AGY_PROXY_DIR` 或 `~/.config/agy-proxy`）。

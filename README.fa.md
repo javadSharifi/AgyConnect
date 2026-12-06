@@ -145,6 +145,33 @@ flowchart LR
 
 ## مرجع کامل دستورات CLI
 
+### آموزش گام‌به‌گام کار با CLI
+
+اگر ترجیح می‌دهید از **AgyConnect** در ترمینال (یا روی سرور لینوکس/VPS بدون رابط گرافیکی) استفاده کنید، این ۴ مرحله را به ترتیب انجام دهید:
+
+```bash
+# ۱. بررسی سلامت سیستم، گواهی CA و وضعیت دسترسی به Google / Antigravity
+agyconnect doctor
+agyconnect check-ip
+
+# ۲. (اختیاری) دانلود هسته Xray-core و اتصال خودکار به سریع‌ترین سرور رایگان
+agyconnect install-xray
+agyconnect scan --connect
+
+# ۳. روشن کردن پروکسی محلی و اجرای Antigravity (یا اجرای مستقیم هر دستور CLI)
+agyconnect up --launch
+# یا اجرای مستقیم agy از طریق پروکسی بدون تغییر تنظیمات کل سیستم:
+agyconnect exec -- agy
+
+# ۴. ذخیره، بررسی سهمیه (Quota) و جابه‌جایی امن بین اکانت‌های گوگل
+agyconnect account save work
+agyconnect account list
+agyconnect account quota
+agyconnect account switch work
+```
+
+> **نکته:** اجرای `agyconnect` بدون آرگومان **داشبورد زندهٔ ترمینال** را باز می‌کند و دستور `agyconnect menu` منوی تعاملی شماره‌گذاری‌شده را نمایش می‌دهد.
+
 ### فلگ‌های عمومی
 - `--port <int>` — پورت دلخواه برای پروکسی محلی MITM (پیش‌فرض: `8899` یا متغیر `AGY_PROXY_PORT`).
 - `--dir <path>` — تغییر مسیر پوشه تنظیمات (پیش‌فرض: `AGY_PROXY_DIR` یا `~/.config/agy-proxy`).
