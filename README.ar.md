@@ -147,30 +147,47 @@ flowchart LR
 
 ### دليل استخدام CLI خطوة بخطوة
 
-إذا كنت تفضل استخدام **AgyConnect** من الطرفية (أو على خادم Linux/VPS بدون واجهة رسومية)، اتبع هذه الخطوات الأربع السريعة:
-
+**1. التثبيت عبر CLI (macOS / Linux / VPS):**
 ```bash
-# 1. فحص النظام وشهادة CA وإمكانية الوصول إلى Google / Antigravity
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+```
+*(على Windows، نزّل `AgyConnect-Windows-PC.exe` وشغّله من PowerShell/CMD أو أضفه إلى `PATH`.)*
+
+**2. وضع CLI التفاعلي المرقم (التبديل بين الأقسام بالأرقام `1`، `2`، `3`، `4` ...):**
+```bash
+agyconnect menu
+```
+*(على خوادم Linux بدون واجهة / SSH، يفتح الأمر `agyconnect` هذه القائمة المرقمة تلقائيًا.)*  
+ما عليك سوى إدخال الرقم للانتقال بين الأقسام:
+- `1` — **Quick Connect** (فحص والاتصال بأسرع VPN)
+- `2` — **VPN Servers** (تبديل / التالي / إيقاف / إعداد)
+- `3` — **Accounts** (تبديل الحساب / حصة 5 ساعات والأسبوعية / أفضل رصيد)
+- `4` — **Proxy & IP** (تشغيل / إيقاف / فحص IP / تشخيص `doctor`)
+- `5` — **Run Command via Proxy** (تشغيل `exec -- agy`)
+- `6` — **Web UI** (`--no-browser`)
+
+**3. أو تشغيل أوامر CLI مباشرة:**
+```bash
+# فحص النظام وشهادة CA وإمكانية الوصول إلى Google / Antigravity
 agyconnect doctor
 agyconnect check-ip
 
-# 2. (اختياري) تثبيت Xray-core والاتصال تلقائيًا بأسرع عقدة VPN مجانية
+# (اختياري) تثبيت Xray-core والاتصال تلقائيًا بأسرع عقدة VPN مجانية
 agyconnect install-xray
 agyconnect scan --connect
 
-# 3. تشغيل وكيل MITM المحلي وفتح Antigravity (أو تشغيل أي أمر CLI عبر الوكيل)
+# تشغيل وكيل MITM المحلي وفتح Antigravity (أو تشغيل أي أمر CLI عبر الوكيل)
 agyconnect up --launch
-# أو تشغيل agy CLI مباشرة عبر الوكيل دون تغيير إعدادات النظام:
 agyconnect exec -- agy
 
-# 4. حفظ حسابات Google وفحص الحصة المتبقية والتبديل بينها بأمان
+# حفظ حسابات Google وفحص الحصة المتبقية والتبديل بينها بأمان
 agyconnect account save work
 agyconnect account list
 agyconnect account quota
 agyconnect account switch work
 ```
 
-> **تلميح:** شغّل `agyconnect` بدون وسائط لفتح **لوحة الطرفية الحية**، أو `agyconnect menu` لفتح القائمة التفاعلية المرقمة.
+> **تلميح:** شغّل `agyconnect` بدون وسائط على سطح المكتب لفتح **لوحة الطرفية الحية**.
 
 ### الخيارات العامة
 - `--port <int>` — منفذ وكيل MITM المحلي المفضل (الافتراضي: `8899` أو `AGY_PROXY_PORT`).

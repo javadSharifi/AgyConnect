@@ -147,30 +147,47 @@ Web arayüzü 4 sekmeden oluşur:
 
 ### Adım Adım CLI Kullanım Rehberi
 
-**AgyConnect**'i terminalden (veya başsız Linux/VPS sunucusunda) kullanmayı tercih ediyorsanız şu 4 adımı izleyin:
-
+**1. CLI Üzerinden Kurulum (macOS / Linux / VPS):**
 ```bash
-# 1. Sisteminizi, CA sertifikasını ve Google / Antigravity erişimini kontrol edin
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+```
+*(Windows'ta `AgyConnect-Windows-PC.exe` dosyasını indirip PowerShell/CMD'den çalıştırabilir veya `PATH`'e ekleyebilirsiniz.)*
+
+**2. Etkileşimli Numaralı CLI Modu (`1`, `2`, `3`, `4` ... ile bölümler arasında geçiş yapın):**
+```bash
+agyconnect menu
+```
+*(Başsız Linux / SSH sunucularında `agyconnect` komutu bu numaralı menüyü otomatik olarak açar.)*  
+Bölümler arasında geçiş yapmak için sadece numara girin:
+- `1` — **Quick Connect** (En hızlı VPN'i tara ve bağlan)
+- `2` — **VPN Servers** (Değiştir / Sonraki / Kapat / Kurulum)
+- `3` — **Accounts** (Hesap Değiştir / 5s & Haftalık % / En İyi Kota)
+- `4` — **Proxy & IP** (Başlat / Durdur / IP Kontrolü / `doctor`)
+- `5` — **Run Command via Proxy** (`exec -- agy` çalıştır)
+- `6` — **Web UI** (`--no-browser`)
+
+**3. Veya doğrudan CLI komutlarını çalıştırın:**
+```bash
+# Sisteminizi, CA sertifikasını ve Google / Antigravity erişimini kontrol edin
 agyconnect doctor
 agyconnect check-ip
 
-# 2. (İsteğe bağlı) Xray-core'u kurun ve en hızlı ücretsiz VPN düğümüne bağlanın
+# (İsteğe bağlı) Xray-core'u kurun ve en hızlı ücretsiz VPN düğümüne bağlanın
 agyconnect install-xray
 agyconnect scan --connect
 
-# 3. Yerel MITM proxy'yi başlatın ve Antigravity'yi açın (veya herhangi bir CLI komutunu sarın)
+# Yerel MITM proxy'yi başlatın ve Antigravity'yi açın (veya herhangi bir CLI komutunu sarın)
 agyconnect up --launch
-# Veya sistem genelindeki ayarları değiştirmeden agy CLI'yı doğrudan proxy üzerinden çalıştırın:
 agyconnect exec -- agy
 
-# 4. Google hesaplarını güvenli şekilde kaydedin, kotayı kontrol edin ve değiştirin
+# Google hesaplarını güvenli şekilde kaydedin, kotayı kontrol edin ve değiştirin
 agyconnect account save work
 agyconnect account list
 agyconnect account quota
 agyconnect account switch work
 ```
 
-> **İpucu:** Canlı **Terminal Paneli** için argümansız `agyconnect`, etkileşimli numaralı menü için `agyconnect menu` komutunu çalıştırın.
+> **İpucu:** Masaüstünde argümansız `agyconnect` çalıştırarak canlı **Terminal Paneli**'ni açabilirsiniz.
 
 ### Genel Bayraklar (Flags)
 - `--port <int>` — Tercih edilen yerel MITM proxy portu (varsayılan: `8899` veya `AGY_PROXY_PORT`).

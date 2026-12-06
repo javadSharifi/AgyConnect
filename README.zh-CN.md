@@ -147,30 +147,47 @@ Web UI 包含 4 个核心标签页：
 
 ### CLI 分步使用教程
 
-如果您更喜欢在终端（或无界面 Linux/VPS 服务器）中使用 **AgyConnect**，请按以下 4 步操作：
-
+**1. 通过 CLI 一键安装（macOS / Linux / VPS）：**
 ```bash
-# 1. 检查系统环境、CA 证书以及 Google / Antigravity 的连通性
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+```
+*（Windows 用户请下载 `AgyConnect-Windows-PC.exe`，在 PowerShell/CMD 中运行或加入 `PATH`。）*
+
+**2. 交互式编号 CLI 模式（输入 `1`、`2`、`3`、`4` ... 在各模块间切换）：**
+```bash
+agyconnect menu
+```
+*（在无界面 Linux / SSH 服务器上直接运行 `agyconnect` 会自动进入此编号菜单。）*  
+只需输入对应数字即可切换功能模块：
+- `1` — **Quick Connect**（测速并连接最快 VPN）
+- `2` — **VPN Servers**（切换节点 / 下一个 / 关闭 / 导入配置）
+- `3` — **Accounts**（切换账号 / 查看 5 小时与每周额度 / 最佳额度）
+- `4` — **Proxy & IP**（启动 / 停止 / 检测 IP / 诊断 `doctor`）
+- `5` — **Run Command via Proxy**（运行 `exec -- agy`）
+- `6` — **Web UI**（无浏览器启动 `--no-browser`）
+
+**3. 或直接使用 CLI 子命令：**
+```bash
+# 检查系统环境、CA 证书以及 Google / Antigravity 的连通性
 agyconnect doctor
 agyconnect check-ip
 
-# 2. （可选）安装 Xray-core 并自动连接最快的免费 VPN 节点
+# （可选）安装 Xray-core 并自动连接最快的免费 VPN 节点
 agyconnect install-xray
 agyconnect scan --connect
 
-# 3. 启动本地 MITM 代理并运行 Antigravity（或直接代理任意 CLI 命令）
+# 启动本地 MITM 代理并运行 Antigravity（或直接代理任意 CLI 命令）
 agyconnect up --launch
-# 或在不修改系统全局代理的情况下直接通过代理运行 agy CLI：
 agyconnect exec -- agy
 
-# 4. 安全地保存、查询额度并切换 Google 账号
+# 安全地保存、查询额度并切换 Google 账号
 agyconnect account save work
 agyconnect account list
 agyconnect account quota
 agyconnect account switch work
 ```
 
-> **提示：** 不带参数运行 `agyconnect` 可打开**实时终端仪表盘**，运行 `agyconnect menu` 可打开编号交互式菜单。
+> **提示：** 在桌面端不带参数运行 `agyconnect` 可打开**实时终端仪表盘**。
 
 ### 全局参数
 - `--port <int>` — 首选本地 MITM 代理端口（默认：`8899`，或环境变量 `AGY_PROXY_PORT`）。

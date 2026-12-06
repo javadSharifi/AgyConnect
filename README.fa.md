@@ -147,30 +147,47 @@ flowchart LR
 
 ### آموزش گام‌به‌گام کار با CLI
 
-اگر ترجیح می‌دهید از **AgyConnect** در ترمینال (یا روی سرور لینوکس/VPS بدون رابط گرافیکی) استفاده کنید، این ۴ مرحله را به ترتیب انجام دهید:
-
+**۱. نصب مستقیم از طریق CLI (در macOS / Linux / VPS):**
 ```bash
-# ۱. بررسی سلامت سیستم، گواهی CA و وضعیت دسترسی به Google / Antigravity
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+```
+*(در ویندوز فایل `AgyConnect-Windows-PC.exe` را دانلود کرده و از CMD/PowerShell یا با افزودن به `PATH` به‌عنوان `agyconnect` اجرا کنید.)*
+
+**۲. حالت منوی تعاملی CLI (جابه‌جایی بین بخش‌ها با زدن `1`، `2`، `3`، `4`، ...):**
+```bash
+agyconnect menu
+```
+*(روی سرورهای لینوکس بدون رابط گرافیکی / SSH، اجرای `agyconnect` به‌صورت خودکار همین منو را باز می‌کند.)*  
+در این حالت کافی است شمارهٔ بخش مورد نظر را وارد کنید:
+- `1` — **Quick Connect** (اسکن و اتصال به سریع‌ترین VPN)
+- `2` — **VPN Servers** (تغییر سرور / سرور بعدی / خاموش / تنظیم لینک)
+- `3` — **Accounts** (سوییچ اکانت / مشاهدهٔ سهمیه ۵ ساعته و هفتگی / بهترین اکانت)
+- `4` — **Proxy & IP** (شروع / توقف / بررسی IP / عیب‌یابی `doctor`)
+- `5` — **Run Command via Proxy** (اجرای `exec -- agy`)
+- `6` — **Web UI** (اجرای پنل وب بدون مرورگر `--no-browser`)
+
+**۳. یا استفاده از دستورات مستقیم CLI:**
+```bash
+# بررسی سلامت سیستم، گواهی CA و وضعیت دسترسی به Google / Antigravity
 agyconnect doctor
 agyconnect check-ip
 
-# ۲. (اختیاری) دانلود هسته Xray-core و اتصال خودکار به سریع‌ترین سرور رایگان
+# (اختیاری) دانلود هسته Xray-core و اتصال خودکار به سریع‌ترین سرور رایگان
 agyconnect install-xray
 agyconnect scan --connect
 
-# ۳. روشن کردن پروکسی محلی و اجرای Antigravity (یا اجرای مستقیم هر دستور CLI)
+# روشن کردن پروکسی محلی و اجرای Antigravity (یا اجرای مستقیم هر دستور CLI)
 agyconnect up --launch
-# یا اجرای مستقیم agy از طریق پروکسی بدون تغییر تنظیمات کل سیستم:
 agyconnect exec -- agy
 
-# ۴. ذخیره، بررسی سهمیه (Quota) و جابه‌جایی امن بین اکانت‌های گوگل
+# ذخیره، بررسی سهمیه (Quota) و جابه‌جایی امن بین اکانت‌های گوگل
 agyconnect account save work
 agyconnect account list
 agyconnect account quota
 agyconnect account switch work
 ```
 
-> **نکته:** اجرای `agyconnect` بدون آرگومان **داشبورد زندهٔ ترمینال** را باز می‌کند و دستور `agyconnect menu` منوی تعاملی شماره‌گذاری‌شده را نمایش می‌دهد.
+> **نکته:** اجرای `agyconnect` بدون آرگومان روی دسکتاپ **داشبورد زندهٔ ترمینال** را باز می‌کند.
 
 ### فلگ‌های عمومی
 - `--port <int>` — پورت دلخواه برای پروکسی محلی MITM (پیش‌فرض: `8899` یا متغیر `AGY_PROXY_PORT`).

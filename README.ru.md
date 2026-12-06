@@ -147,30 +147,47 @@ flowchart LR
 
 ### Пошаговое руководство по работе с CLI
 
-Если вы предпочитаете использовать **AgyConnect** из терминала (или на headless Linux/VPS-сервере), выполните эти 4 простых шага:
-
+**1. Установка через CLI (macOS / Linux / VPS):**
 ```bash
-# 1. Проверьте систему, сертификат CA и доступность Google / Antigravity
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+```
+*(В Windows скачайте `AgyConnect-Windows-PC.exe` и запускайте из PowerShell/CMD или добавьте в `PATH`.)*
+
+**2. Интерактивный нумерованный режим CLI (переключение разделов клавишами `1`, `2`, `3`, `4`, ...):**
+```bash
+agyconnect menu
+```
+*(На headless-серверах Linux / SSH команда `agyconnect` открывает это меню автоматически.)*  
+Просто введите цифру для перехода к нужному разделу:
+- `1` — **Quick Connect** (сканирование и подключение к самому быстрому VPN)
+- `2` — **VPN Servers** (переключение / следующий / выключение / настройка)
+- `3` — **Accounts** (переключение / квота 5ч и недельная / лучший баланс)
+- `4` — **Proxy & IP** (старт / стоп / проверка IP / диагностика `doctor`)
+- `5` — **Run Command via Proxy** (запуск `exec -- agy`)
+- `6` — **Web UI** (`--no-browser`)
+
+**3. Или прямые команды CLI:**
+```bash
+# Проверьте систему, сертификат CA и доступность Google / Antigravity
 agyconnect doctor
 agyconnect check-ip
 
-# 2. (Опционально) Установите Xray-core и подключитесь к самому быстрому бесплатному узлу
+# (Опционально) Установите Xray-core и подключитесь к самому быстрому бесплатному узлу
 agyconnect install-xray
 agyconnect scan --connect
 
-# 3. Запустите локальный MITM-прокси и откройте Antigravity (или оберните любую CLI-команду)
+# Запустите локальный MITM-прокси и откройте Antigravity (или оберните любую CLI-команду)
 agyconnect up --launch
-# Или запустите agy CLI напрямую через прокси без изменения системных настроек:
 agyconnect exec -- agy
 
-# 4. Сохраняйте, проверяйте квоту и безопасно переключайте Google-аккаунты
+# Сохраняйте, проверяйте квоту и безопасно переключайте Google-аккаунты
 agyconnect account save work
 agyconnect account list
 agyconnect account quota
 agyconnect account switch work
 ```
 
-> **Совет:** Запустите `agyconnect` без аргументов для **живого терминального дашборда** или `agyconnect menu` для интерактивного нумерованного меню.
+> **Совет:** Запустите `agyconnect` без аргументов на десктопе для **живого терминального дашборда**.
 
 ### Глобальные флаги
 - `--port <int>` — Предпочитаемый порт локального MITM-прокси (по умолчанию: `8899` или `AGY_PROXY_PORT`).
