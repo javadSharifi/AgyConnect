@@ -517,23 +517,28 @@ func formatAccountQuotaBadge(snap *accounts.QuotaSnapshot) string {
 	if !q.Has5h && !q.HasWeek && q.HasError {
 		return "[quota err]"
 	}
-	return fmt.Sprintf("[5h: %s | Weekly: %s]", p5, pw)
+	badge := fmt.Sprintf("[5h: %s | Weekly: %s]", p5, pw)
+	if snap != nil && (snap.VerificationWarning || (q.Has5h && !q.HasWeek)) {
+		badge += " ⚠ verify"
+	}
+	return badge
 }
 
 func accountCreditScore(snap *accounts.QuotaSnapshot) (ok bool, primary int, secondary int) {
-	q := extractQuotaSummary(snap)
-	if !q.Has5h && !q.HasWeek {
+	if snap == nil || snap.ReauthReq || snap.VerificationWarning {
 		return false, -1, -1
 	}
-	if q.Has5h && q.HasWeek {
+	q := extractQuotaSummary(snap)
+	// Accounts without a weekly quota likely require verification and must not be auto-switched to.
+	if !q.HasWeek {
+		return false, -1, -1
+	}
+	if q.Has5h {
 		minPct := q.Pct5h
 		if q.PctWeek < minPct {
 			minPct = q.PctWeek
 		}
 		return true, minPct, q.Pct5h + q.PctWeek
-	}
-	if q.Has5h {
-		return true, q.Pct5h, q.Pct5h
 	}
 	return true, q.PctWeek, q.PctWeek
 }
@@ -574,7 +579,7 @@ func (m *menuRunner) switchToBestAccount(mgr *accounts.Manager, refreshFirst boo
 		}
 	}
 	if bestIdx < 0 {
-		return fmt.Errorf("no quota data available to rank accounts; press 'r' to refresh quotas first")
+		return fmt.Errorf("no eligible account with weekly quota available (accounts without weekly limit may require verification); press 'r' to refresh quotas first")
 	}
 	target := list[bestIdx]
 	res, err := mgr.SwitchAccount(m.ctx, target.Name, false, true)

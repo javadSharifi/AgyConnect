@@ -99,12 +99,35 @@ func TestAccountQuotaBadgeAndBestRanking(t *testing.T) {
 		t.Fatalf("nil badge = %q, want [5h: ? | Weekly: ?]", got)
 	}
 
+	noWeekly := &accounts.QuotaSnapshot{
+		VerificationWarning: true,
+		Groups: []accounts.QuotaGroup{
+			{
+				ID:   "gemini",
+				Name: "Gemini",
+				Buckets: []accounts.QuotaBucket{
+					{Window: "5h", RemainingPercent: 100},
+				},
+			},
+		},
+	}
+
+	if got := formatAccountQuotaBadge(noWeekly); got != "[5h: 100% | Weekly: ?] ⚠ verify" {
+		t.Fatalf("noWeekly badge = %q, want [5h: 100%% | Weekly: ?] ⚠ verify", got)
+	}
+
 	list := []accounts.AccountSummary{
 		{Name: "acct-low", Email: "low@example.com", Quota: low},
 		{Name: "acct-none", Email: "none@example.com", Quota: nil},
+		{Name: "acct-unverified", Email: "unverified@example.com", Quota: noWeekly},
 		{Name: "acct-high", Email: "high@example.com", Quota: high},
 	}
-	if idx := bestCreditAccountIndex(list); idx != 2 {
-		t.Fatalf("bestCreditAccountIndex = %d, want 2 (acct-high)", idx)
+	if idx := bestCreditAccountIndex(list); idx != 3 {
+		t.Fatalf("bestCreditAccountIndex = %d, want 3 (acct-high)", idx)
+	}
+	if idx := bestCreditAccountIndex([]accounts.AccountSummary{
+		{Name: "acct-unverified", Email: "unverified@example.com", Quota: noWeekly},
+	}); idx != -1 {
+		t.Fatalf("bestCreditAccountIndex for unverified-only list = %d, want -1", idx)
 	}
 }
