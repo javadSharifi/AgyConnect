@@ -107,10 +107,18 @@ func (m *Manager) saveProfile(prof *Profile) error {
 	if err != nil {
 		return err
 	}
+	m.fileMu.Lock()
+	defer m.fileMu.Unlock()
 	return config.AtomicWriteFile(filepath.Join(m.Paths.AccountsDir(), prof.Name+".json"), data, 0o600)
 }
 
 func (m *Manager) loadProfile(name string) (*Profile, error) {
+	m.fileMu.RLock()
+	defer m.fileMu.RUnlock()
+	return m.loadProfileUnlocked(name)
+}
+
+func (m *Manager) loadProfileUnlocked(name string) (*Profile, error) {
 	raw, err := os.ReadFile(filepath.Join(m.Paths.AccountsDir(), name+".json"))
 	if err != nil {
 		return nil, err
@@ -131,6 +139,8 @@ func (m *Manager) loadProfile(name string) (*Profile, error) {
 }
 
 func (m *Manager) loadAllProfiles() ([]*Profile, error) {
+	m.fileMu.RLock()
+	defer m.fileMu.RUnlock()
 	entries, err := os.ReadDir(m.Paths.AccountsDir())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -147,7 +157,7 @@ func (m *Manager) loadAllProfiles() ([]*Profile, error) {
 		if ValidateProfileName(name) != nil {
 			continue
 		}
-		if p, err := m.loadProfile(name); err == nil {
+		if p, err := m.loadProfileUnlocked(name); err == nil {
 			out = append(out, p)
 		}
 	}

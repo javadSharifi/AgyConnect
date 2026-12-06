@@ -477,7 +477,9 @@ func TestConcurrentQuotaRefreshAndDelete_Race(t *testing.T) {
 		defer close(done)
 		_, _, _ = mgr.RefreshAllQuotas(ctx, qc)
 	}()
-	_ = mgr.DeleteAccount("raceacct")
+	if err := mgr.DeleteAccount("raceacct"); err != nil {
+		t.Fatalf("DeleteAccount: %v", err)
+	}
 	<-done
 
 	// Deleted account must not be resurrected by concurrent quota refresh.

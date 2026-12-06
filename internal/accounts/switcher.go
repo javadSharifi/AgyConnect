@@ -26,6 +26,7 @@ type Manager struct {
 	Keyring        KeyringStore
 	App            AppController
 	quotaRefreshMu sync.Mutex
+	fileMu         sync.RWMutex
 }
 
 // NewManager creates an account Manager.
@@ -556,8 +557,18 @@ func (m *Manager) DeleteAccount(name string) error {
 	}
 	defer unlock()
 	p := filepath.Join(m.Paths.AccountsDir(), name+".json")
-	if err := os.Remove(p); err != nil {
-		return fmt.Errorf("delete profile %q: %w", name, err)
+	m.fileMu.Lock()
+	var removeErr error
+	for attempt := 0; attempt < 5; attempt++ {
+		removeErr = os.Remove(p)
+		if removeErr == nil || os.IsNotExist(removeErr) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	m.fileMu.Unlock()
+	if removeErr != nil {
+		return fmt.Errorf("delete profile %q: %w", name, removeErr)
 	}
 	return nil
 }
