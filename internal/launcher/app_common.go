@@ -114,7 +114,7 @@ func (a *AppControllerAdapter) Quit(timeout time.Duration) bool {
 func (a *AppControllerAdapter) Relaunch(attachProxy bool) error {
 	appPath := FindAntigravityApp()
 	if appPath == "" {
-		return fmt.Errorf("Antigravity executable not found")
+		return fmt.Errorf("antigravity executable not found")
 	}
 	var env map[string]string
 	if attachProxy {

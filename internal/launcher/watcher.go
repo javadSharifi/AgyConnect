@@ -33,7 +33,7 @@ func WatchStep(ctx context.Context, opts WatchOptions) (bool, error) {
 	}
 	appPath := FindAntigravityApp()
 	if appPath == "" {
-		return false, fmt.Errorf("Antigravity executable not found")
+		return false, fmt.Errorf("antigravity executable not found")
 	}
 
 	port, err := StartProxyDaemon(ctx, opts.Paths, opts.PreferredPort, opts.ExePath)

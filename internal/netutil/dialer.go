@@ -113,7 +113,7 @@ func resolveHostIPs(ctx context.Context, host string, resolver *DoHResolver) ([]
 				ips = append(ips, a.IP)
 			}
 		}
-		if len(ips) > 0 && !(resolver != nil && isPoisonedOrPrivateDNS(ips)) {
+		if len(ips) > 0 && (resolver == nil || !isPoisonedOrPrivateDNS(ips)) {
 			return ips, nil
 		}
 	}

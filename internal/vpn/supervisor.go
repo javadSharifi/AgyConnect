@@ -18,6 +18,11 @@ type ProbeFunc func(ctx context.Context, proxyURL string, checkAntigravity bool)
 // TunnelFactory constructs a Tunnel for a given server link.
 type TunnelFactory func(link, baseText string, antiDPI bool) Tunnel
 
+type reloadWaiter struct {
+	seq uint64
+	ch  chan struct{}
+}
+
 // Supervisor manages the active VPN tunnel, watchdog probes, and automatic failover.
 // It implements both proxy.VPNNotifier and proxy.ControlHandler.
 type Supervisor struct {
@@ -47,7 +52,8 @@ type Supervisor struct {
 	workCancel        context.CancelFunc
 
 	reloadWaitMu  sync.Mutex
-	reloadWaiters []chan struct{}
+	reloadReqSeq  uint64
+	reloadWaiters []reloadWaiter
 
 	reloadCh   chan struct{}
 	probeCh    chan struct{}
@@ -158,9 +164,11 @@ func (s *Supervisor) Stop() {
 
 // ReloadAndWait signals the supervisor to reload vpn.state.json and waits for the sync cycle to complete.
 func (s *Supervisor) ReloadAndWait(ctx context.Context) map[string]any {
-	ch := make(chan struct{}, 1)
 	s.reloadWaitMu.Lock()
-	s.reloadWaiters = append(s.reloadWaiters, ch)
+	s.reloadReqSeq++
+	targetSeq := s.reloadReqSeq
+	ch := make(chan struct{}, 1)
+	s.reloadWaiters = append(s.reloadWaiters, reloadWaiter{seq: targetSeq, ch: ch})
 	s.reloadWaitMu.Unlock()
 
 	s.Reload()
@@ -173,12 +181,20 @@ func (s *Supervisor) ReloadAndWait(ctx context.Context) map[string]any {
 	return s.Status()
 }
 
-func (s *Supervisor) notifyReloadWaiters() {
+func (s *Supervisor) notifyReloadWaitersUpTo(seq uint64) {
 	s.reloadWaitMu.Lock()
-	waiters := s.reloadWaiters
-	s.reloadWaiters = nil
+	remaining := s.reloadWaiters[:0]
+	var toWake []chan struct{}
+	for _, w := range s.reloadWaiters {
+		if w.seq <= seq {
+			toWake = append(toWake, w.ch)
+		} else {
+			remaining = append(remaining, w)
+		}
+	}
+	s.reloadWaiters = remaining
 	s.reloadWaitMu.Unlock()
-	for _, ch := range waiters {
+	for _, ch := range toWake {
 		select {
 		case ch <- struct{}{}:
 		default:
@@ -407,7 +423,14 @@ func (s *Supervisor) stateFileChanged() bool {
 }
 
 func (s *Supervisor) syncFromDisk(ctx context.Context) {
-	defer s.notifyReloadWaiters()
+	s.reloadWaitMu.Lock()
+	syncSeq := s.reloadReqSeq
+	s.reloadWaitMu.Unlock()
+	defer func() {
+		if ctx.Err() == nil {
+			s.notifyReloadWaitersUpTo(syncSeq)
+		}
+	}()
 	if MaintenanceMode() {
 		DisableForMaintenance(s.paths)
 		s.deactivate(MaintenanceLabel)

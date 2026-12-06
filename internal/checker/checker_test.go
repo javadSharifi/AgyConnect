@@ -241,7 +241,7 @@ func TestInstallXrayChecksumAndValidation(t *testing.T) {
 }
 
 func TestProbesAgainstLocalServer(t *testing.T) {
-	var reachCode int = 400
+	reachCode := 400
 	var agBlock bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

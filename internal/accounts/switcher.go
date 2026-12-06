@@ -580,7 +580,7 @@ func (m *Manager) mergeAndSaveQuotaLocked(ctx context.Context, name, oldFP strin
 	}
 	transientErr := reqCtxErr != nil || (snap != nil && snap.Error != "" && !snap.ReauthReq)
 	hasValidCached := latest.Quota != nil && len(latest.Quota.Groups) > 0
-	if !(transientErr && hasValidCached) {
+	if !transientErr || !hasValidCached {
 		latest.Quota = snap
 	}
 	if updatedState != nil && (oldFP == "" || latest.Fingerprint == oldFP) {

@@ -297,14 +297,6 @@ func collectTokenCandidates(state LiveState) []tokenCandidate {
 	return out
 }
 
-func extractTokenSource(state LiveState) (tokenSource, map[string]any, map[string]any) {
-	cands := collectTokenCandidates(state)
-	if len(cands) == 0 {
-		return tokenSource{}, nil, nil
-	}
-	return cands[0].src, cands[0].decoded, cands[0].inner
-}
-
 func unwrapTokenObject(decoded map[string]any) map[string]any {
 	if decoded == nil {
 		return nil

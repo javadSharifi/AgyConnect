@@ -130,7 +130,7 @@ func renderDarwinPlist(label, exePath, subcmd string, paths *config.Paths) strin
 	var envEntries strings.Builder
 	envEntries.WriteString("<key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>")
 	if baseDir != "" {
-		envEntries.WriteString(fmt.Sprintf("<key>AGY_PROXY_DIR</key><string>%s</string>", xmlEscape(baseDir)))
+		fmt.Fprintf(&envEntries, "<key>AGY_PROXY_DIR</key><string>%s</string>", xmlEscape(baseDir))
 	}
 	envBlock := fmt.Sprintf("<key>EnvironmentVariables</key><dict>%s</dict>\n", envEntries.String())
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>

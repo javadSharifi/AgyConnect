@@ -152,9 +152,11 @@ func (s *Server) handleConnect(ctx context.Context, clientConn net.Conn, br *buf
 		s.notifySuccess(gen)
 	}
 
-	var src net.Conn = clientConn
+	var src net.Conn
 	if br.Buffered() > 0 {
 		src = &bufferedConn{Conn: clientConn, r: br}
+	} else {
+		src = clientConn
 	}
 	relayBidirectional(ctx, src, upConn)
 }

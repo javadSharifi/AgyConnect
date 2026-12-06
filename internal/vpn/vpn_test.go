@@ -335,7 +335,7 @@ func TestManagedTunnelSurvivesStartContextCancelAndDetectsExit(t *testing.T) {
 	if err := tun.Start(startCtx); err != nil {
 		t.Fatalf("ManagedTunnel.Start: %v", err)
 	}
-	defer tun.Stop()
+	defer func() { _ = tun.Stop() }()
 
 	// Cancel startCtx (as Supervisor.runWork does immediately after connect).
 	cancelStart()
