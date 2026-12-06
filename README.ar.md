@@ -306,3 +306,4 @@ make build-all
 - **المساهمة:** اقرأ [CONTRIBUTING.md](CONTRIBUTING.md) و [INVARIANTS.md](INVARIANTS.md) قبل فتح طلب سحب (Pull Request).
 - **الأمان:** اقرأ [SECURITY.md](SECURITY.md) للاطلاع على البنية الأمنية وإجراءات الإبلاغ الخاص عن الثغرات.
 - **المجتمع والدعم:** انضم إلى [مجموعة Telegram](https://t.me/+oaiLS5lL1bk3OTk0).
+- **الترخيص والسياسة:** **جميع الحقوق محفوظة** — راجع [LICENSE](LICENSE). يُحظر التعديل أو إنشاء نسخ مشتقة لإعادة التوزيع أو تغيير اسم/علامة **AgyConnect** دون إذن خطي مسبق.

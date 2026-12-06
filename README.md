@@ -306,3 +306,4 @@ make build-all
 - **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and [INVARIANTS.md](INVARIANTS.md) before opening a pull request.
 - **Security:** Read [SECURITY.md](SECURITY.md) for our security architecture and private vulnerability disclosure process.
 - **Community & Support:** Join our [Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0).
+- **License & Policy:** **All Rights Reserved** — see [LICENSE](LICENSE). Modifying, creating derivative forks for redistribution, or renaming/rebranding **AgyConnect** without written permission is prohibited.

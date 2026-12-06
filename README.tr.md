@@ -306,3 +306,4 @@ make build-all
 - **Katkıda Bulunma:** Pull request açmadan önce [CONTRIBUTING.md](CONTRIBUTING.md) ve [INVARIANTS.md](INVARIANTS.md) dosyalarını okuyun.
 - **Güvenlik:** Güvenlik mimarimiz ve gizli güvenlik açığı bildirim süreci için [SECURITY.md](SECURITY.md) dosyasını okuyun.
 - **Topluluk ve Destek:** [Telegram Grubumuza](https://t.me/+oaiLS5lL1bk3OTk0) katılın.
+- **Lisans ve Politika:** **Tüm Hakları Saklıdır** — bkz. [LICENSE](LICENSE). Yazılı izin olmaksızın **AgyConnect**'i değiştirmek, yeniden dağıtım için türev oluşturmak veya adını/markasını değiştirmek yasaktır.
