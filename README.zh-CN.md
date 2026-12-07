@@ -39,17 +39,17 @@
 
 | 操作系统与架构 | 直接下载 | 适用设备 |
 | :--- | :--- | :--- |
-| 🪟 **Windows (64-bit)** | [⬇️ **下载 `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | Windows 10 / 11 台式机与笔记本 (`amd64` — Intel / AMD) |
-| 🪟 **Windows (ARM64)** | [⬇️ **下载 `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X 与 Snapdragon Copilot+ 笔记本 (`arm64`) |
-| 🍎 **macOS (Apple Silicon)** | [⬇️ **下载 `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | Apple Silicon Mac (`arm64` — M1, M2, M3, M4, M5+) |
-| 🍎 **macOS (Intel)** | [⬇️ **下载 `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | Intel 处理器 Mac (`amd64`) |
-| 🐧 **Linux (64-bit)** | [⬇️ **下载 `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | 标准 64 位 Linux 桌面与 VPS (`amd64`) |
-| 🐧 **Linux (ARM64)** | [⬇️ **下载 `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | 树莓派与 ARM64 Linux 服务器 (`arm64`) |
+| 🪟 **Windows (64-bit)** | [⬇️ **下载 `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Windows 10 / 11 台式机与笔记本 (`amd64` — Intel / AMD) |
+| 🪟 **Windows (ARM64)** | [⬇️ **下载 `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Surface Pro X 与 Snapdragon Copilot+ 笔记本 (`arm64`) |
+| 🍎 **macOS (Apple Silicon)** | [⬇️ **下载 `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Apple Silicon Mac (`arm64` — M1, M2, M3, M4, M5+) |
+| 🍎 **macOS (Intel)** | [⬇️ **下载 `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Intel 处理器 Mac (`amd64`) |
+| 🐧 **Linux (64-bit)** | [⬇️ **下载 `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | 标准 64 位 Linux 桌面与 VPS (`amd64`) |
+| 🐧 **Linux (ARM64)** | [⬇️ **下载 `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | 树莓派与 ARM64 Linux 服务器 (`arm64`) |
 
 > 所有版本均可在 [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) 页面获取。
 
 ### 🪟 Windows
-1. 下载 [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe)（ARM64 设备请下载 [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe)）。
+1. 下载 [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest)（ARM64 设备请下载 [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest)）。
 2. **双击运行** `.exe` — 无需打开终端。程序将启动后台代理服务并在浏览器中自动打开 **Web 控制中心**。
 
 ### 🍎 macOS
@@ -60,7 +60,7 @@ agyconnect
 ```
 
 **方式 B — 下载 ZIP 压缩包：**
-1. 下载并解压 [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip)（Intel Mac 请下载 [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip)）。
+1. 下载并解压 [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest)（Intel Mac 请下载 [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest)）。
 2. 双击 **`Install-Mac.command`** *（首次运行如遇系统提示：右键点击 → **打开**）*。
 3. 安装脚本会自动清除隔离属性、签名并安装 `agyconnect`，创建 `~/Applications/AgyConnect.app` 快捷方式并打开 Web 控制中心。
 
@@ -72,7 +72,7 @@ agyconnect
 ```
 
 **方式 B — 下载压缩包：**
-1. 下载并解压 [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz)（ARM64 请下载 [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz)）。
+1. 下载并解压 [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest)（ARM64 请下载 [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest)）。
 2. 运行 **`Install-Linux.sh`**（或 `Start-Linux.sh`）安装程序并创建桌面快捷方式。
 
 ---

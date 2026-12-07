@@ -39,17 +39,17 @@ Aşağıdan işletim sisteminizi seçin ve **AgyConnect v2**'yi saniyeler içind
 
 | İşletim Sistemi ve Mimari | Doğrudan İndirme | Hedef Cihazlar |
 | :--- | :--- | :--- |
-| 🪟 **Windows (64-bit)** | [⬇️ **İndir: `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | Windows 10 / 11 PC ve dizüstü bilgisayarlar (`amd64` — Intel / AMD) |
-| 🪟 **Windows (ARM64)** | [⬇️ **İndir: `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X ve Snapdragon Copilot+ PC'ler (`arm64`) |
-| 🍎 **macOS (Apple Silicon)** | [⬇️ **İndir: `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | Apple Silicon Mac'ler (`arm64` — M1, M2, M3, M4, M5+) |
-| 🍎 **macOS (Intel)** | [⬇️ **İndir: `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | Intel işlemcili Mac'ler (`amd64`) |
-| 🐧 **Linux (64-bit)** | [⬇️ **İndir: `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | Standart 64-bit Linux masaüstü ve VPS'ler (`amd64`) |
-| 🐧 **Linux (ARM64)** | [⬇️ **İndir: `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | Raspberry Pi ve ARM64 Linux sunucular (`arm64`) |
+| 🪟 **Windows (64-bit)** | [⬇️ **İndir: `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Windows 10 / 11 PC ve dizüstü bilgisayarlar (`amd64` — Intel / AMD) |
+| 🪟 **Windows (ARM64)** | [⬇️ **İndir: `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Surface Pro X ve Snapdragon Copilot+ PC'ler (`arm64`) |
+| 🍎 **macOS (Apple Silicon)** | [⬇️ **İndir: `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Apple Silicon Mac'ler (`arm64` — M1, M2, M3, M4, M5+) |
+| 🍎 **macOS (Intel)** | [⬇️ **İndir: `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Intel işlemcili Mac'ler (`amd64`) |
+| 🐧 **Linux (64-bit)** | [⬇️ **İndir: `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Standart 64-bit Linux masaüstü ve VPS'ler (`amd64`) |
+| 🐧 **Linux (ARM64)** | [⬇️ **İndir: `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | Raspberry Pi ve ARM64 Linux sunucular (`arm64`) |
 
 > Tüm sürümler [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) sayfasında da mevcuttur.
 
 ### 🪟 Windows
-1. [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) dosyasını indirin (ARM64 için [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe)).
+1. [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) dosyasını indirin (ARM64 için [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest)).
 2. `.exe` dosyasına **çift tıklayın** — terminal gerekmez. Arka plan proxy servisini başlatır ve tarayıcınızda **Web Kontrol Merkezi**ni açar.
 
 ### 🍎 macOS
@@ -60,7 +60,7 @@ agyconnect
 ```
 
 **Seçenek B — ZIP İndirme:**
-1. [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) (veya Intel için [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip)) dosyasını indirip açın.
+1. [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) (veya Intel için [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest)) dosyasını indirip açın.
 2. **`Install-Mac.command`** dosyasına çift tıklayın *(ilk seferde macOS sorarsa: sağ tık → **Aç**)*.
 3. Kurulum karantina özniteliklerini temizler, ikili dosyayı imzalar, `agyconnect`'i kurar, `~/Applications/AgyConnect.app` kısayolunu oluşturur ve Web Kontrol Merkezi'ni açar.
 
@@ -72,7 +72,7 @@ agyconnect
 ```
 
 **Seçenek B — Arşiv İndirme:**
-1. [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) (veya ARM64 için [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz)) dosyasını indirip açın.
+1. [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) (veya ARM64 için [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest)) dosyasını indirip açın.
 2. İkili dosyayı kurmak ve masaüstü kısayolu oluşturmak için **`Install-Linux.sh`** (veya `Start-Linux.sh`) betiğini çalıştırın.
 
 ---

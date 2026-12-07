@@ -39,17 +39,17 @@
 
 | سیستم‌عامل و معماری | لینک دانلود مستقیم | دستگاه‌های پشتیبانی‌شده |
 | :--- | :--- | :--- |
-| 🪟 **Windows (64-bit)** | [⬇️ **دانلود `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) | کامپیوترها و لپ‌تاپ‌های ویندوز ۱۰ و ۱۱ (`amd64` — Intel / AMD) |
-| 🪟 **Windows (ARM64)** | [⬇️ **دانلود `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) | دستگاه‌های Surface Pro X و لپ‌تاپ‌های Snapdragon Copilot+ (`arm64`) |
-| 🍎 **macOS (Apple Silicon)** | [⬇️ **دانلود `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) | مک‌های سری M اپل سیلیکون (`arm64` — M1 تا M5+) |
-| 🍎 **macOS (Intel)** | [⬇️ **دانلود `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip) | مک‌های مبتنی بر پردازنده اینتل (`amd64`) |
-| 🐧 **Linux (64-bit)** | [⬇️ **دانلود `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) | دسکتاپ‌های لینوکس و سرورهای ابری VPS (`amd64`) |
-| 🐧 **Linux (ARM64)** | [⬇️ **دانلود `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz) | رزبری‌پای و سرورهای لینوکس `arm64` |
+| 🪟 **Windows (64-bit)** | [⬇️ **دانلود `AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | کامپیوترها و لپ‌تاپ‌های ویندوز ۱۰ و ۱۱ (`amd64` — Intel / AMD) |
+| 🪟 **Windows (ARM64)** | [⬇️ **دانلود `AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | دستگاه‌های Surface Pro X و لپ‌تاپ‌های Snapdragon Copilot+ (`arm64`) |
+| 🍎 **macOS (Apple Silicon)** | [⬇️ **دانلود `AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | مک‌های سری M اپل سیلیکون (`arm64` — M1 تا M5+) |
+| 🍎 **macOS (Intel)** | [⬇️ **دانلود `AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | مک‌های مبتنی بر پردازنده اینتل (`amd64`) |
+| 🐧 **Linux (64-bit)** | [⬇️ **دانلود `AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | دسکتاپ‌های لینوکس و سرورهای ابری VPS (`amd64`) |
+| 🐧 **Linux (ARM64)** | [⬇️ **دانلود `AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) | رزبری‌پای و سرورهای لینوکس `arm64` |
 
 > تمامی نسخه‌ها در صفحه [**GitHub Releases**](https://github.com/javadSharifi/AgyConnect/releases/latest) نیز در دسترس هستند.
 
 ### 🪟 Windows
-1. فایل [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (یا [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe) برای ARM64) را دانلود کنید.
+1. فایل [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) (یا [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest) برای ARM64) را دانلود کنید.
 2. روی فایل **دبل‌کلیک** کنید — نیازی به ترمینال نیست. برنامه در پس‌زمینه اجرا شده و **پنل کنترل وب** را در مرورگر باز می‌کند.
 
 ### 🍎 macOS
@@ -60,7 +60,7 @@ agyconnect
 ```
 
 **روش دوم — دانلود فایل ZIP:**
-1. فایل [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip) (یا [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip)) را دانلود و اکسترکت کنید.
+1. فایل [**`AgyConnect-macOS-M-Series.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest) (یا [**`AgyConnect-macOS-Intel.zip`**](https://github.com/javadSharifi/AgyConnect/releases/latest)) را دانلود و اکسترکت کنید.
 2. روی **`Install-Mac.command`** دبل‌کلیک کنید *(برای اولین بار در صورت نیاز: کلیک راست ← **Open**)*.
 3. نصاب به‌صورت خودکار Quarantine را پاک کرده، برنامه را امضا و نصب می‌کند، میانبر `~/Applications/AgyConnect.app` را می‌سازد و پنل وب را باز می‌کند.
 
@@ -72,7 +72,7 @@ agyconnect
 ```
 
 **روش دوم — دانلود آرشیو:**
-1. فایل [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) (یا [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz)) را دانلود و اکسترکت کنید.
+1. فایل [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest) (یا [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest)) را دانلود و اکسترکت کنید.
 2. اسکریپت **`Install-Linux.sh`** (یا `Start-Linux.sh`) را اجرا کنید.
 
 ---
