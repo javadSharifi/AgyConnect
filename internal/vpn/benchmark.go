@@ -38,9 +38,6 @@ func BenchmarkTopServers(ctx context.Context, candidates []ServerEntry, opts Ben
 	if opts.TopN > maxBenchmarkTopN {
 		opts.TopN = maxBenchmarkTopN
 	}
-	if opts.TopN > maxBenchmarkTopN {
-		opts.TopN = maxBenchmarkTopN
-	}
 	if opts.MaxPool <= 0 {
 		opts.MaxPool = DefaultMaxPool
 	}
@@ -78,7 +75,7 @@ func BenchmarkTopServers(ctx context.Context, candidates []ServerEntry, opts Ben
 		limit = maxBenchmarkTopN
 	}
 
-	tested := make([]ServerEntry, 0, limit)
+	var tested []ServerEntry
 	for i := 0; i < limit; i++ {
 		if ctx.Err() != nil {
 			break
