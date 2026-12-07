@@ -45,17 +45,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          VERSION="${GITHUB_REF_NAME:-2.0.0-dev}"
           mkdir -p stage
 
           # Windows user-friendly copies (keep agyconnect-* for auto-updater)
-          cp dist/agyconnect-windows-amd64.exe dist/AgyConnect-Windows-PC.exe
-          cp dist/agyconnect-windows-arm64.exe dist/AgyConnect-Windows-Snapdragon.exe
+          cp dist/agyconnect-windows-amd64.exe "dist/AgyConnect-Windows-PC-${VERSION}.exe"
+          cp dist/agyconnect-windows-arm64.exe "dist/AgyConnect-Windows-Snapdragon-${VERSION}.exe"
 
           # macOS packages (.zip with Install-Mac.command + Start-Mac.command + HOW-TO-INSTALL.txt)
           pack_mac() {
             local arch="$1"
             local label="$2"
-            local pkg="AgyConnect-macOS-${label}"
+            local pkg="AgyConnect-macOS-${label}-${VERSION}"
             mkdir -p "stage/${pkg}"
             cp "dist/agyconnect-darwin-${arch}" "stage/${pkg}/agyconnect"
             cp assets/icon.icns "stage/${pkg}/icon.icns"
@@ -72,7 +73,7 @@ jobs:
           pack_linux() {
             local arch="$1"
             local label="$2"
-            local pkg="AgyConnect-Linux-${label}"
+            local pkg="AgyConnect-Linux-${label}-${VERSION}"
             mkdir -p "stage/${pkg}"
             cp "dist/agyconnect-linux-${arch}" "stage/${pkg}/agyconnect"
             cp assets/icon.png "stage/${pkg}/icon.png"
@@ -97,18 +98,19 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: "AgyConnect ${{ github.ref_name }}"
           generate_release_notes: true
           body: |
             ## Which file should I download? / کدام فایل را دانلود کنم؟
 
             | OS / سیستم‌عامل | File / فایل (Click to Download) | For who? / مناسب چه کسانی؟ |
             |---|---|---|
-            | 🪟 **Windows** (Normal PC / Laptop) | [⬇️ **AgyConnect-Windows-PC.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-PC.exe) | Almost all Windows PCs & laptops (Intel / AMD) — just double-click! |
-            | 🪟 **Windows** (Snapdragon / Copilot+ PC) | [⬇️ **AgyConnect-Windows-Snapdragon.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-Snapdragon.exe) | Surface Pro X & Snapdragon ARM laptops |
-            | 🍎 **macOS** (Apple M-Series) | [⬇️ **AgyConnect-macOS-M-Series.zip**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-M-Series.zip) | All M-series Macs (M1, M2, M3, M4, M5, ...). Extract and double-click `Install-Mac.command`. |
-            | 🍎 **macOS** (Intel) | [⬇️ **AgyConnect-macOS-Intel.zip**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-Intel.zip) | Older Intel Macs. Extract and double-click `Install-Mac.command`. |
-            | 🐧 **Linux** (PC / Server) | [⬇️ **AgyConnect-Linux-PC.tar.gz**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Linux-PC.tar.gz) | Standard Linux PCs & servers. Extract and run `Install-Linux.sh`. |
-            | 🐧 **Linux** (ARM / Raspberry Pi) | [⬇️ **AgyConnect-Linux-ARM.tar.gz**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Linux-ARM.tar.gz) | Raspberry Pi & ARM Linux servers |
+            | 🪟 **Windows** (Normal PC / Laptop) | [⬇️ **AgyConnect-Windows-PC-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-PC-${{ github.ref_name }}.exe) | Almost all Windows PCs & laptops (Intel / AMD) — just double-click! |
+            | 🪟 **Windows** (Snapdragon / Copilot+ PC) | [⬇️ **AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe) | Surface Pro X & Snapdragon ARM laptops |
+            | 🍎 **macOS** (Apple M-Series) | [⬇️ **AgyConnect-macOS-M-Series-${{ github.ref_name }}.zip**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-M-Series-${{ github.ref_name }}.zip) | All M-series Macs (M1, M2, M3, M4, M5, ...). Extract and double-click `Install-Mac.command`. |
+            | 🍎 **macOS** (Intel) | [⬇️ **AgyConnect-macOS-Intel-${{ github.ref_name }}.zip**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-Intel-${{ github.ref_name }}.zip) | Older Intel Macs. Extract and double-click `Install-Mac.command`. |
+            | 🐧 **Linux** (PC / Server) | [⬇️ **AgyConnect-Linux-PC-${{ github.ref_name }}.tar.gz**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Linux-PC-${{ github.ref_name }}.tar.gz) | Standard Linux PCs & servers. Extract and run `Install-Linux.sh`. |
+            | 🐧 **Linux** (ARM / Raspberry Pi) | [⬇️ **AgyConnect-Linux-ARM-${{ github.ref_name }}.tar.gz**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Linux-ARM-${{ github.ref_name }}.tar.gz) | Raspberry Pi & ARM Linux servers |
 
             > **Note:** `agyconnect-*` raw binaries are kept for CLI / auto-updater (`agyconnect update`).
           files: |
