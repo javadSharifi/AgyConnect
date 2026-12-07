@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -187,13 +188,20 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	if s.remoteMode {
 		return fmt.Sprintf("http://%s/", addr), nil
 	}
-	return fmt.Sprintf("http://%s/?token=%s", addr, s.token), nil
+	uiURL := fmt.Sprintf("http://%s/?token=%s", addr, s.token)
+	if s.opts.Paths != nil && s.opts.Paths.BaseDir != "" {
+		_ = config.AtomicWriteFile(filepath.Join(s.opts.Paths.BaseDir, "ui.url"), []byte(uiURL), 0o600)
+	}
+	return uiURL, nil
 }
 
 // Close gracefully shuts down the HTTP server and background scan goroutines.
 func (s *Server) Close(ctx context.Context) error {
 	var err error
 	s.closeOnce.Do(func() {
+		if s.opts.Paths != nil && s.opts.Paths.BaseDir != "" && !s.remoteMode {
+			_ = os.Remove(filepath.Join(s.opts.Paths.BaseDir, "ui.url"))
+		}
 		if s.bgCancel != nil {
 			s.bgCancel()
 		}

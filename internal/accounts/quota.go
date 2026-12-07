@@ -69,11 +69,12 @@ var (
 
 // QuotaClient queries Google Cloud Code Assist for account tier and remaining quota buckets.
 type QuotaClient struct {
-	HTTP         *http.Client
-	OAuthURL     string
-	CloudCodeURL string
-	GCPCloudURL  string
-	Now          func() time.Time
+	HTTP                       *http.Client
+	OAuthURL                   string
+	CloudCodeURL               string
+	GCPCloudURL                string
+	Now                        func() time.Time
+	DisableLocalOAuthDiscovery bool
 }
 
 // NewQuotaClient creates a QuotaClient with default Google endpoints.
@@ -341,16 +342,27 @@ func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, f
 			continue
 		}
 		clientID := detectOAuthClientID(cand.decoded, cand.inner)
-		if clientID == "" {
-			if lastErr == nil {
-				lastErr = &reauthRequiredError{msg: "OAuth client_id unavailable; re-login required"}
-			}
-			continue
+		var (
+			access string
+			result map[string]any
+			refErr error
+		)
+		if clientID != "" {
+			access, result, refErr = c.refreshOAuthToken(ctx, cand.decoded, cand.inner, clientID, refresh)
+		} else if !c.DisableLocalOAuthDiscovery && (c.OAuthURL == "" || c.OAuthURL == defaultOAuthTokenURL) {
+			access, result, refErr = c.refreshWithDiscoveredClients(ctx, refresh)
+		} else {
+			refErr = fmt.Errorf("access token expired (OAuth client_id unavailable)")
 		}
-
-		access, result, refErr := c.refreshOAuthToken(ctx, cand.decoded, cand.inner, clientID, refresh)
 		if refErr != nil {
-			lastErr = refErr
+			if lastErr == nil {
+				lastErr = refErr
+			} else {
+				var reauth *reauthRequiredError
+				if errors.As(refErr, &reauth) {
+					lastErr = refErr
+				}
+			}
 			continue
 		}
 
@@ -384,16 +396,67 @@ func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, f
 	return "", "", false, &reauthRequiredError{msg: "refresh token unavailable; re-login required"}
 }
 
+func (c *QuotaClient) refreshWithDiscoveredClients(ctx context.Context, refresh string) (string, map[string]any, error) {
+	pairs := discoverLocalOAuthPairs()
+	if len(pairs) == 0 {
+		return "", nil, fmt.Errorf("access token expired (OAuth client_id unavailable)")
+	}
+	tryPair := func(p oauthClientPair) (string, map[string]any, error) {
+		return c.refreshOAuthTokenWithCreds(ctx, p.ClientID, p.ClientSecret, refresh)
+	}
+
+	var triedWinning *oauthClientPair
+	if w, ok := getWinningOAuthPair(); ok {
+		access, result, err := tryPair(w)
+		if err == nil {
+			return access, result, nil
+		}
+		var reauth *reauthRequiredError
+		if errors.As(err, &reauth) {
+			return "", nil, err
+		}
+		triedWinning = &w
+	}
+
+	var lastErr error
+	for _, p := range pairs {
+		if triedWinning != nil && p == *triedWinning {
+			continue
+		}
+		access, result, err := tryPair(p)
+		if err == nil {
+			setWinningOAuthPair(p)
+			return access, result, nil
+		}
+		lastErr = err
+		var reauth *reauthRequiredError
+		if errors.As(err, &reauth) {
+			setWinningOAuthPair(p)
+			return "", nil, err
+		}
+	}
+	if lastErr != nil {
+		return "", nil, lastErr
+	}
+	return "", nil, fmt.Errorf("access token expired (OAuth client_id unavailable)")
+}
+
 func (c *QuotaClient) refreshOAuthToken(ctx context.Context, decoded, inner map[string]any, clientID, refresh string) (string, map[string]any, error) {
+	secret := ""
+	if clientID != wifOAuthClientID {
+		secret = detectOAuthClientSecret(decoded, inner)
+	}
+	return c.refreshOAuthTokenWithCreds(ctx, clientID, secret, refresh)
+}
+
+func (c *QuotaClient) refreshOAuthTokenWithCreds(ctx context.Context, clientID, clientSecret, refresh string) (string, map[string]any, error) {
 	form := url.Values{
 		"client_id":     {clientID},
 		"refresh_token": {refresh},
 		"grant_type":    {"refresh_token"},
 	}
-	if clientID != wifOAuthClientID {
-		if secret := detectOAuthClientSecret(decoded, inner); secret != "" {
-			form.Set("client_secret", secret)
-		}
+	if clientSecret != "" {
+		form.Set("client_secret", clientSecret)
 	}
 
 	oauthURL := c.OAuthURL
@@ -417,8 +480,28 @@ func (c *QuotaClient) refreshOAuthToken(ctx context.Context, decoded, inner map[
 
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		var errPayload struct {
+			Error            string `json:"error"`
+			ErrorDescription string `json:"error_description"`
+		}
+		_ = json.Unmarshal(body, &errPayload)
+		detail := strings.TrimSpace(errPayload.Error)
+		if desc := strings.TrimSpace(errPayload.ErrorDescription); desc != "" {
+			if detail != "" {
+				detail += ": " + desc
+			} else {
+				detail = desc
+			}
+		}
 		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
-			return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d); re-login required", resp.StatusCode)}
+			errCode := strings.ToLower(strings.TrimSpace(errPayload.Error))
+			if errCode == "" || errCode == "invalid_grant" {
+				if detail != "" {
+					return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d, %s); re-login required", resp.StatusCode, detail)}
+				}
+				return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d); re-login required", resp.StatusCode)}
+			}
+			return "", nil, fmt.Errorf("OAuth refresh error (HTTP %d, %s)", resp.StatusCode, detail)
 		}
 		return "", nil, fmt.Errorf("OAuth refresh HTTP %d", resp.StatusCode)
 	}
@@ -435,9 +518,17 @@ func (c *QuotaClient) refreshOAuthToken(ctx context.Context, decoded, inner map[
 }
 
 func (c *QuotaClient) applyRefreshedFields(inner, result map[string]any) (time.Time, bool) {
-	for _, k := range []string{"access_token", "refresh_token", "id_token", "scope", "token_type"} {
+	for _, k := range []string{"access_token", "refresh_token", "token_type"} {
 		if v := strVal(result, k); v != "" {
 			inner[k] = v
+		}
+	}
+	// Preserve id_token/scope only when already tracked in the store to keep OS keyring payloads compact.
+	for _, k := range []string{"id_token", "scope"} {
+		if _, exists := inner[k]; exists {
+			if v := strVal(result, k); v != "" {
+				inner[k] = v
+			}
 		}
 	}
 	if secs, ok := floatVal(result["expires_in"]); ok && secs > 0 && secs <= 365*24*3600 {
@@ -456,7 +547,11 @@ func writeBackTokenSource(state *LiveState, src tokenSource, decoded map[string]
 	}
 	switch src.kind {
 	case "keyring":
-		state.Keyring = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
+		if strings.HasPrefix(strings.TrimSpace(src.raw), GoKeyringPrefix) {
+			state.Keyring = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
+		} else {
+			state.Keyring = string(encoded)
+		}
 		return true
 	case "file":
 		if state.Files != nil {

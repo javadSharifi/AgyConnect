@@ -632,10 +632,21 @@ func (m *Manager) RefreshAccountQuota(ctx context.Context, client *QuotaClient, 
 	}
 	oldFP := prof.Fingerprint
 	stCopy := prof.State
+	var liveCaptured *LiveState
+	if active, aErr := m.GetActiveStatus(); aErr == nil && active.SignedIn &&
+		(active.ProfileName == name || (active.Email != "" && NormalizeEmail(active.Email) == NormalizeEmail(prof.Email))) {
+		live := m.CaptureLiveState()
+		if _, _, fp, _ := inspectLiveState(live); fp != "" {
+			stCopy = live
+			liveCaptured = &live
+		}
+	}
 	snap, updated := client.FetchQuotaForState(ctx, &stCopy)
 	var updatedState *LiveState
 	if updated {
 		updatedState = &stCopy
+	} else if liveCaptured != nil && snap != nil && snap.Error == "" {
+		updatedState = liveCaptured
 	}
 	if err := m.mergeAndSaveQuotaLocked(ctx, name, oldFP, snap, updatedState); err != nil {
 		if os.IsNotExist(err) {
@@ -665,6 +676,15 @@ func (m *Manager) RefreshStaleQuotas(ctx context.Context, client *QuotaClient, m
 		return ActiveStatus{}, nil, err
 	}
 
+	activePre, _ := m.GetActiveStatus()
+	var livePre *LiveState
+	if activePre.SignedIn {
+		live := m.CaptureLiveState()
+		if _, _, fp, _ := inspectLiveState(live); fp != "" {
+			livePre = &live
+		}
+	}
+
 	sem := make(chan struct{}, 3)
 	var wg sync.WaitGroup
 
@@ -683,9 +703,17 @@ func (m *Manager) RefreshStaleQuotas(ctx context.Context, client *QuotaClient, m
 			}
 			oldFP := p.Fingerprint
 			stCopy := p.State
+			usedLive := false
+			if livePre != nil && activePre.SignedIn &&
+				(activePre.ProfileName == p.Name || (activePre.Email != "" && NormalizeEmail(activePre.Email) == NormalizeEmail(p.Email))) {
+				stCopy = *livePre
+				usedLive = true
+			}
 			snap, updated := client.FetchQuotaForState(ctx, &stCopy)
 			var updatedState *LiveState
 			if updated {
+				updatedState = &stCopy
+			} else if usedLive && snap != nil && snap.Error == "" {
 				updatedState = &stCopy
 			}
 			_ = m.mergeAndSaveQuotaLocked(ctx, p.Name, oldFP, snap, updatedState)

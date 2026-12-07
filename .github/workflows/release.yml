@@ -10,7 +10,7 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +41,7 @@ jobs:
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/agyconnect-linux-amd64 ./cmd/agyconnect
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/agyconnect-linux-arm64 ./cmd/agyconnect
 
-      - name: Package user-friendly bundles
+      - name: Package Windows and Linux bundles
         shell: bash
         run: |
           set -euo pipefail
@@ -51,23 +51,6 @@ jobs:
           # Windows user-friendly copies (keep agyconnect-* for auto-updater)
           cp dist/agyconnect-windows-amd64.exe "dist/AgyConnect-Windows-PC-${VERSION}.exe"
           cp dist/agyconnect-windows-arm64.exe "dist/AgyConnect-Windows-Snapdragon-${VERSION}.exe"
-
-          # macOS packages (.zip with Install-Mac.command + Start-Mac.command + HOW-TO-INSTALL.txt)
-          pack_mac() {
-            local arch="$1"
-            local label="$2"
-            local pkg="AgyConnect-macOS-${label}-${VERSION}"
-            mkdir -p "stage/${pkg}"
-            cp "dist/agyconnect-darwin-${arch}" "stage/${pkg}/agyconnect"
-            cp assets/icon.icns "stage/${pkg}/icon.icns"
-            cp scripts/mac/Install-Mac.command "stage/${pkg}/Install-Mac.command"
-            cp scripts/mac/Start-Mac.command "stage/${pkg}/Start-Mac.command"
-            cp scripts/mac/HOW-TO-INSTALL.txt "stage/${pkg}/HOW-TO-INSTALL.txt"
-            chmod +x "stage/${pkg}/agyconnect" "stage/${pkg}/Install-Mac.command" "stage/${pkg}/Start-Mac.command"
-            (cd stage && zip -r "../dist/${pkg}.zip" "${pkg}")
-          }
-          pack_mac "arm64" "M-Series"
-          pack_mac "amd64" "Intel"
 
           # Linux packages (.tar.gz with Install-Linux.sh + Start-Linux.sh + HOW-TO-INSTALL.txt)
           pack_linux() {
@@ -86,6 +69,86 @@ jobs:
           pack_linux "amd64" "PC"
           pack_linux "arm64" "ARM"
 
+      - name: Upload base assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: base-assets
+          path: dist/*
+
+  package-macos:
+    needs: build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download base assets
+        uses: actions/download-artifact@v4
+        with:
+          name: base-assets
+          path: base-dist
+
+      - name: Build macOS .app bundles, DMGs, and ZIPs
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME:-2.0.0-dev}"
+          mkdir -p mac-dist stage
+          chmod +x scripts/mac/build-app.sh
+
+          pack_mac() {
+            local arch="$1"
+            local label="$2"
+            local pkg="AgyConnect-macOS-${label}-${VERSION}"
+            local dmg_root="stage/dmg-${arch}"
+            local zip_root="stage/zip-${arch}/${pkg}"
+
+            rm -rf "$dmg_root" "$zip_root"
+            mkdir -p "$dmg_root" "$zip_root"
+
+            scripts/mac/build-app.sh "base-dist/agyconnect-darwin-${arch}" "assets/icon.icns" "${dmg_root}/AgyConnect.app" "$VERSION"
+            ln -s /Applications "${dmg_root}/Applications"
+            cp scripts/mac/Install-Mac.command "${dmg_root}/Install-Mac.command"
+            cp scripts/mac/HOW-TO-INSTALL.txt "${dmg_root}/HOW-TO-INSTALL.txt"
+            chmod +x "${dmg_root}/Install-Mac.command"
+
+            hdiutil create -volname "AgyConnect ${VERSION}" -srcfolder "$dmg_root" -ov -format UDZO "mac-dist/${pkg}.dmg"
+
+            ditto "${dmg_root}/AgyConnect.app" "${zip_root}/AgyConnect.app"
+            cp scripts/mac/Install-Mac.command "${zip_root}/Install-Mac.command"
+            cp scripts/mac/HOW-TO-INSTALL.txt "${zip_root}/HOW-TO-INSTALL.txt"
+            chmod +x "${zip_root}/Install-Mac.command"
+            ditto -c -k --sequesterRsrc --keepParent "$zip_root" "mac-dist/${pkg}.zip"
+          }
+
+          pack_mac "arm64" "M-Series"
+          pack_mac "amd64" "Intel"
+
+      - name: Upload macOS assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: mac-assets
+          path: mac-dist/*
+
+  build-and-release:
+    needs: [build, package-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download base assets
+        uses: actions/download-artifact@v4
+        with:
+          name: base-assets
+          path: dist
+
+      - name: Download macOS assets
+        uses: actions/download-artifact@v4
+        with:
+          name: mac-assets
+          path: dist
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          set -euo pipefail
           (cd dist && sha256sum agyconnect-* AgyConnect-* > checksums.txt)
 
       - name: Upload workflow artifacts
@@ -107,12 +170,12 @@ jobs:
             |---|---|---|
             | 🪟 **Windows** (Normal PC / Laptop) | [⬇️ **AgyConnect-Windows-PC-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-PC-${{ github.ref_name }}.exe) | Almost all Windows PCs & laptops (Intel / AMD) — just double-click! |
             | 🪟 **Windows** (Snapdragon / Copilot+ PC) | [⬇️ **AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe) | Surface Pro X & Snapdragon ARM laptops |
-            | 🍎 **macOS** (Apple M-Series) | [⬇️ **AgyConnect-macOS-M-Series-${{ github.ref_name }}.zip**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-M-Series-${{ github.ref_name }}.zip) | All M-series Macs (M1, M2, M3, M4, M5, ...). Extract and double-click `Install-Mac.command`. |
-            | 🍎 **macOS** (Intel) | [⬇️ **AgyConnect-macOS-Intel-${{ github.ref_name }}.zip**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-Intel-${{ github.ref_name }}.zip) | Older Intel Macs. Extract and double-click `Install-Mac.command`. |
+            | 🍎 **macOS** (Apple M-Series) | [⬇️ **AgyConnect-macOS-M-Series-${{ github.ref_name }}.dmg**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-M-Series-${{ github.ref_name }}.dmg) | All M-series Macs (M1, M2, M3, M4, M5, ...). Open DMG and drag `AgyConnect.app` to `Applications` (or run `Install-Mac.command`). |
+            | 🍎 **macOS** (Intel) | [⬇️ **AgyConnect-macOS-Intel-${{ github.ref_name }}.dmg**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-Intel-${{ github.ref_name }}.dmg) | Older Intel Macs. Open DMG and drag `AgyConnect.app` to `Applications` (or run `Install-Mac.command`). |
             | 🐧 **Linux** (PC / Server) | [⬇️ **AgyConnect-Linux-PC-${{ github.ref_name }}.tar.gz**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Linux-PC-${{ github.ref_name }}.tar.gz) | Standard Linux PCs & servers. Extract and run `Install-Linux.sh`. |
             | 🐧 **Linux** (ARM / Raspberry Pi) | [⬇️ **AgyConnect-Linux-ARM-${{ github.ref_name }}.tar.gz**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Linux-ARM-${{ github.ref_name }}.tar.gz) | Raspberry Pi & ARM Linux servers |
 
-            > **Note:** `agyconnect-*` raw binaries are kept for CLI / auto-updater (`agyconnect update`).
+            > **Note:** `agyconnect-*` raw binaries are kept for CLI / auto-updater (`agyconnect update`). macOS `.zip` archives are also attached.
           files: |
             dist/agyconnect-*
             dist/AgyConnect-*

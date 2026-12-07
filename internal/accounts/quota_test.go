@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -162,11 +164,53 @@ func TestQuotaClientReauthRequired(t *testing.T) {
 	state := LiveState{
 		Keyring: encodeTestKeyring(t, map[string]any{
 			"refresh_token": "revoked-rt",
+			"client_id":     "test-client-id",
 		}),
 	}
 	snap, _ := client.FetchQuotaForState(context.Background(), &state)
 	if !snap.ReauthReq || snap.Error == "" {
 		t.Fatalf("expected ReauthReq=true and error, got %+v", snap)
+	}
+}
+
+func TestQuotaClientMissingClientIDNotReauth(t *testing.T) {
+	client := &QuotaClient{DisableLocalOAuthDiscovery: true}
+	state := LiveState{
+		Keyring: encodeTestKeyring(t, map[string]any{
+			"refresh_token": "valid-rt-without-client-id",
+		}),
+	}
+	snap, _ := client.FetchQuotaForState(context.Background(), &state)
+	if snap.ReauthReq {
+		t.Fatalf("expected ReauthReq=false when client_id is unavailable, got %+v", snap)
+	}
+	if snap.Error == "" {
+		t.Fatalf("expected error message when client_id is unavailable, got %+v", snap)
+	}
+}
+
+func TestScanFileRegex(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "sample.bin")
+	wantCID := "1234567890-abc123" + ".apps.googleusercontent.com"
+	wantSec := "GOCSPX-" + "AbCdEfGhIjKlMnOpQrStUvWxYz12"
+	content := strings.Repeat("x", 100) + wantCID + strings.Repeat("y", 50) + wantSec
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cids, err := scanFileRegex(p, googleClientIDRe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cids) != 1 || cids[0] != wantCID {
+		t.Fatalf("unexpected cids: %v", cids)
+	}
+	secs, err := scanFileRegex(p, googleClientSecretRe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(secs) != 1 || secs[0] != wantSec {
+		t.Fatalf("unexpected secrets: %v", secs)
 	}
 }
 

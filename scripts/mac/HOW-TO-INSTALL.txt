@@ -6,65 +6,56 @@
   فارسی (Persian)
 --------------------------------------------------------------------
 
-چرا مک با دبل‌کلیک ارور می‌دهد؟
-وقتی فایل ZIP را از اینترنت دانلود می‌کنید، macOS به‌صورت خودکار
-فایل‌ها را قرنطینه (Gatekeeper) می‌کند. برای نصب راحت، از روش ۱ استفاده کنید:
+✅ روش ۱ (نصب استاندارد مک - فایل DMG):
+1. فایل DMG را باز کنید.
+2. آیکون AgyConnect.app را بکشید و روی پوشه Applications رها کنید
+   (اگر نسخه قبلی نصب است، گزینه Replace را بزنید تا جایگزین شود).
+3. اگر هنگام باز کردن پیام Gatekeeper / «cannot be opened» دیدید:
+   یک‌بار در Terminal دستور زیر را بزنید:
 
-✅ روش ۱ (ساده‌ترین و سریع‌ترین - کپی و پیست در ترمینال):
-1. ترمینال (Terminal) را باز کنید:
-   کلیدهای Cmd + Space را بزنید، بنویسید Terminal و Enter بزنید.
-2. اگر فایل را در Downloads اکسترکت کرده‌اید، دستور زیر را کپی و در ترمینال پیست کنید و Enter بزنید:
+   xattr -cr /Applications/AgyConnect.app && open /Applications/AgyConnect.app
 
-   cd ~/Downloads/AgyConnect-macOS-* && xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+   یا روی Install-Mac.command داخل DMG/ZIP کلیک راست -> Open بزنید.
 
-   (نکته: اگر پوشه جای دیگری است، اول در ترمینال بنویسید cd و یک فاصله بزنید،
-   پوشه اکسترکت‌شده را با موس بکشید داخل ترمینال و Enter بزنید، سپس این دستور را اجرا کنید:)
+✅ روش ۲ (نصب سریع با ترمینال از پوشه ZIP/DMG):
+   xattr -cr . && chmod +x *.command && ./Install-Mac.command
 
-   xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+   (این اسکریپت نسخه قبلی در حال اجرا را متوقف می‌کند، AgyConnect.app را در
+   /Applications نصب/جایگزین می‌کند و دستور agyconnect را به ترمینال اضافه می‌کند.)
 
-✅ روش ۲ (نصب آنلاین تک‌خطی در ترمینال):
+✅ روش ۳ (نصب آنلاین تک‌خطی در ترمینال):
    curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash && agyconnect
 
-✅ روش ۳ (بدون ترمینال - کلیک راست):
-1. روی فایل Install-Mac.command کلیک راست کنید و گزینه Open را بزنید.
-2. اگر باز هم پیام خطا داد:
-   وارد System Settings > Privacy & Security شوید، پایین صفحه بروید
-   و کنار Install-Mac.command روی Open Anyway کلیک کنید.
-
-🚀 اجرای برنامه در دفعات بعدی:
-- از طریق Spotlight (کلیدهای Cmd + Space) عبارت AgyConnect را جستجو و اجرا کنید،
-- یا از پوشه Applications داخل یوزر (~/Applications/AgyConnect.app) باز کنید،
-- یا در ترمینال دستور agyconnect را بزنید.
+🚀 اجرای برنامه:
+- از پوشه Applications (/Applications/AgyConnect.app)
+- یا از طریق Spotlight (کلیدهای Cmd + Space و جستجوی AgyConnect)
+- یا در ترمینال با دستور agyconnect
 
 
 --------------------------------------------------------------------
   English
 --------------------------------------------------------------------
 
-Why does macOS block double-clicking?
-macOS automatically adds a Gatekeeper quarantine flag to files
-downloaded from the internet. Use Method 1 for a quick, hassle-free install:
+✅ Method 1 (Standard macOS Install - DMG):
+1. Open the downloaded .dmg file.
+2. Drag AgyConnect.app onto the Applications folder
+   (choose Replace if upgrading an older version).
+3. If macOS Gatekeeper blocks opening the app, run once in Terminal:
 
-✅ Method 1 (Easiest - Copy & Paste in Terminal):
-1. Open Terminal (press Cmd + Space, type Terminal, press Enter).
-2. If you extracted the ZIP in your Downloads folder, copy & paste this command:
+   xattr -cr /Applications/AgyConnect.app && open /Applications/AgyConnect.app
 
-   cd ~/Downloads/AgyConnect-macOS-* && xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+   Or right-click Install-Mac.command -> Open.
 
-   (Tip: If you extracted it elsewhere, type `cd ` with a space, drag the
-   extracted folder into Terminal, press Enter, then run:)
+✅ Method 2 (Terminal Install from DMG/ZIP):
+   xattr -cr . && chmod +x *.command && ./Install-Mac.command
 
-   xattr -cr . && chmod +x *.command agyconnect && ./Install-Mac.command
+   (Stops any running old instance, installs/replaces /Applications/AgyConnect.app,
+   and links the `agyconnect` CLI command.)
 
-✅ Method 2 (One-line Online Install):
+✅ Method 3 (One-line Online Install):
    curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash && agyconnect
 
-✅ Method 3 (Without Terminal - Right-click):
-1. Right-click (or Control-click) Install-Mac.command and select Open.
-2. If macOS still blocks it, go to:
-   System Settings -> Privacy & Security -> scroll down -> click "Open Anyway".
-
-🚀 Launching AgyConnect next time:
-- Search "AgyConnect" in Spotlight (Cmd + Space),
-- Or open ~/Applications/AgyConnect.app,
-- Or run `agyconnect` in Terminal.
+🚀 Launching AgyConnect:
+- Open from /Applications/AgyConnect.app
+- Or search "AgyConnect" in Spotlight (Cmd + Space)
+- Or run `agyconnect` in Terminal

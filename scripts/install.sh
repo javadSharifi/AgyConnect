@@ -64,9 +64,23 @@ chmod +x "${TMP_DIR}/${ASSET}"
 if [ "$OS" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
   xattr -d com.apple.quarantine "${TMP_DIR}/${ASSET}" >/dev/null 2>&1 || true
 fi
-mv -f "${TMP_DIR}/${ASSET}" "${AGY_INSTALL_DIR}/agyconnect"
-
-echo "Installed agyconnect to ${AGY_INSTALL_DIR}/agyconnect"
+if [ "$OS" = "darwin" ] && [ -d "/Applications/AgyConnect.app/Contents/MacOS" ] && [ -w "/Applications/AgyConnect.app/Contents/MacOS" ]; then
+  APP_BIN="/Applications/AgyConnect.app/Contents/MacOS/agyconnect"
+  mv -f "${TMP_DIR}/${ASSET}" "$APP_BIN"
+  if command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "$APP_BIN" >/dev/null 2>&1 || true
+  fi
+  rm -f "${AGY_INSTALL_DIR}/agyconnect"
+  ln -sf "$APP_BIN" "${AGY_INSTALL_DIR}/agyconnect"
+  rm -f "${HOME}/.config/agy-proxy/app.stamp"
+  echo "Updated /Applications/AgyConnect.app and linked ${AGY_INSTALL_DIR}/agyconnect"
+else
+  mv -f "${TMP_DIR}/${ASSET}" "${AGY_INSTALL_DIR}/agyconnect"
+  if [ "$OS" = "darwin" ] && command -v codesign >/dev/null 2>&1; then
+    codesign --force --sign - "${AGY_INSTALL_DIR}/agyconnect" >/dev/null 2>&1 || true
+  fi
+  echo "Installed agyconnect to ${AGY_INSTALL_DIR}/agyconnect"
+fi
 case ":${PATH}:" in
   *":${AGY_INSTALL_DIR}:"*) ;;
   *) echo "Note: Add ${AGY_INSTALL_DIR} to your PATH: export PATH=\"${AGY_INSTALL_DIR}:\$PATH\"" ;;
