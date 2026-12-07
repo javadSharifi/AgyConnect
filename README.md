@@ -80,6 +80,7 @@ agyconnect
 - [Web Control Center & Terminal Dashboard](#web-control-center--terminal-dashboard)
 - [Complete CLI Reference](#complete-cli-reference)
 - [Configuration & Paths](#configuration--paths)
+- [Security & Privacy](#security--privacy)
 - [Frequently Asked Questions (FAQ)](#frequently-asked-questions-faq)
 - [Build from Source](#build-from-source)
 - [Contributing, Security & Community](#contributing-security--community)
@@ -261,6 +262,20 @@ All runtime files live inside `~/.config/agy-proxy/` (or `AGY_PROXY_DIR`):
 - `bin/` — Downloaded & SHA-256 verified `xray` binary.
 - `vpn_state.json`, `vpn_runtime.json`, `configs.txt` — Saved VPN pool and runtime state.
 - `proxy.port`, `proxy.pid`, `proxy.token`, `proxy.log` — Proxy daemon state and control token (`0600`).
+
+---
+
+## Security & Privacy
+
+**AgyConnect v2** is engineered around minimal privilege, strict traffic isolation, and local-only secret handling:
+
+- **Strict 3-Host MITM Allowlist:** The local proxy (`127.0.0.1:8899..8909`) decrypts **only** `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `autopush-cloudcode-pa.googleapis.com` on port `443`. All other hosts and ports (banking, personal browsing, etc.) pass through untouched as raw TCP.
+- **Local-Only Root CA:** Your Root CA and private key (`ca.key`) are generated locally on your device on first run and never leave your machine.
+- **Protected Credentials & Tokens:** JWT/OAuth tokens are decoded locally with zero network calls (explicit `account quota` checks query Google CloudCode APIs directly). Account snapshots and rollback files are encrypted with **Windows DPAPI** on Windows or restricted to `0600` permissions on macOS/Linux under OS-level file locks.
+- **Loopback-Only Web UI & Token Auth:** The Web Control Center binds strictly to `127.0.0.1` by default and requires a per-session random 32-character hex bearer token. Non-loopback binds (`--listen 0.0.0.0:...`) are rejected unless an explicit `--password` is provided.
+- **Verified Downloads:** Self-updates (`agyconnect update --apply`), `install.sh`, and `agyconnect install-xray` verify downloaded binaries against official **SHA-256** checksums (`checksums.txt` / `.dgst`).
+
+For full details and private vulnerability reporting, see [SECURITY.md](SECURITY.md).
 
 ---
 

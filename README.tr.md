@@ -80,6 +80,7 @@ agyconnect
 - [Web Kontrol Merkezi ve Terminal Paneli](#web-kontrol-merkezi-ve-terminal-paneli)
 - [Tam CLI Komut Referansı](#tam-cli-komut-referansı)
 - [Yapılandırma ve Dizinler](#yapılandırma-ve-dizinler)
+- [Güvenlik ve Gizlilik](#güvenlik-ve-gizlilik)
 - [Sıkça Sorulan Sorular (SSS)](#sıkça-sorulan-sorular-sss)
 - [Kaynaktan Derleme](#kaynaktan-derleme)
 - [Katkıda Bulunma, Güvenlik ve Topluluk](#katkıda-bulunma-güvenlik-ve-topluluk)
@@ -261,6 +262,20 @@ Tüm çalışma zamanı dosyaları `~/.config/agy-proxy/` (veya `AGY_PROXY_DIR`)
 - `bin/` — İndirilmiş ve SHA-256 ile doğrulanmış `xray` ikili dosyası.
 - `vpn_state.json`, `vpn_runtime.json`, `configs.txt` — Kayıtlı VPN havuzu ve çalışma zamanı durumu.
 - `proxy.port`, `proxy.pid`, `proxy.token`, `proxy.log` — Proxy servis durumu ve kontrol belirteci (`0600`).
+
+---
+
+## Güvenlik ve Gizlilik
+
+**AgyConnect v2**, en az ayrıcalık ilkesi, sıkı trafik izolasyonu ve yalnızca yerel sır yönetimi üzerine inşa edilmiştir:
+
+- **Sıkı 3 Alan Adı MITM İzin Listesi:** Yerel proxy (`127.0.0.1:8899..8909`) **yalnızca** `443` portundaki `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com` ve `autopush-cloudcode-pa.googleapis.com` trafiğinin şifresini çözer. Diğer tüm alan adları ve portlar (bankacılık, kişisel gezinme vb.) şifre çözülmeden ham TCP olarak aktarılır.
+- **Yalnızca Yerel Root CA:** Kök sertifikanız ve özel anahtarınız (`ca.key`) ilk çalıştırmada cihazınızda yerel olarak oluşturulur ve cihazınızdan asla çıkmaz.
+- **Korunan Hesaplar ve Kimlik Bilgileri:** JWT/OAuth belirteçleri ağ çağrısı olmadan yerel olarak çözülür (açık kota kontrolleri doğrudan resmi Google CloudCode API'sini sorgular). Hesap anlık görüntüleri ve geri alma dosyaları Windows'ta **Windows DPAPI** ile şifrelenir veya macOS/Linux'ta işletim sistemi düzeyinde dosya kilitleriyle `0600` izinleriyle korunur.
+- **Yalnızca Loopback Web Arayüzü ve Belirteç Doğrulaması:** Web Kontrol Merkezi varsayılan olarak yalnızca `127.0.0.1` adresine bağlanır ve oturum başına rastgele 32 karakterli hex bearer belirteci gerektirir. Açıkça `--password` belirtilmedikçe loopback dışı bağlantılar (`--listen 0.0.0.0:...`) reddedilir.
+- **Doğrulanmış İndirmeler (SHA-256):** Otomatik güncellemeler (`agyconnect update --apply`), `install.sh` ve `agyconnect install-xray`, indirilen dosyaları resmi **SHA-256** sağlama toplamlarıyla (`checksums.txt` / `.dgst`) doğrular.
+
+Tam ayrıntılar ve gizli güvenlik açığı bildirimi için [SECURITY.md](SECURITY.md) dosyasına bakın.
 
 ---
 

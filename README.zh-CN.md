@@ -80,6 +80,7 @@ agyconnect
 - [Web 控制中心与终端仪表盘](#web-控制中心与终端仪表盘)
 - [完整 CLI 命令参考](#完整-cli-命令参考)
 - [配置与文件路径](#配置与文件路径)
+- [安全与隐私](#安全与隐私)
 - [常见问题 (FAQ)](#常见问题-faq)
 - [从源码构建](#从源码构建)
 - [贡献、安全与社区](#贡献安全与社区)
@@ -261,6 +262,20 @@ agyconnect account doctor                  # 检查 4 个凭证存储区是否�
 - `bin/` — 已下载并通过 SHA-256 校验的 `xray` 二进制文件。
 - `vpn_state.json`、`vpn_runtime.json`、`configs.txt` — 已保存的 VPN 节点池与运行状态。
 - `proxy.port`、`proxy.pid`、`proxy.token`、`proxy.log` — 代理守护进程状态与控制令牌（`0600` 权限）。
+
+---
+
+## 安全与隐私
+
+**AgyConnect v2** 基于最小权限、严格流量隔离与仅限本地的密钥管理而设计：
+
+- **严格的 3 域名 MITM 白名单：** 本地代理（`127.0.0.1:8899..8909`）**仅**解密 `443` 端口上的 `daily-cloudcode-pa.googleapis.com`、`cloudcode-pa.googleapis.com` 和 `autopush-cloudcode-pa.googleapis.com`。所有其他域名和端口（网银、个人浏览等）均以原始 TCP 透传，不进行解密。
+- **仅限本地的 Root CA：** 根证书与私钥（`ca.key`）在首次运行时于您的设备本地生成，绝不会离开您的设备。
+- **受保护的账号与凭据：** JWT/OAuth 令牌在本地离线解码，不产生外部网络请求（仅在显式查询配额时直接请求官方 Google CloudCode API）。账号快照和回滚文件在 Windows 上使用 **Windows DPAPI** 加密，在 macOS/Linux 上使用 `0600` 权限和系统级文件锁进行保护。
+- **仅限 Loopback 的 Web 界面与令牌认证：** Web 控制中心默认仅绑定 `127.0.0.1`，并要求每次会话使用随机生成的 32 位十六进制 Bearer 令牌。除非显式提供 `--password`，否则拒绝非本地绑定（`--listen 0.0.0.0:...`）。
+- **下载完整性校验（SHA-256）：** 自动更新（`agyconnect update --apply`）、`install.sh` 和 `agyconnect install-xray` 均会对照官方 **SHA-256** 校验和（`checksums.txt` / `.dgst`）验证下载文件。
+
+完整安全架构及漏洞私密披露流程请参阅 [SECURITY.md](SECURITY.md)。
 
 ---
 
