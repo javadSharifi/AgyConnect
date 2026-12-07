@@ -1,10 +1,10 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="scroll-smooth dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AgyConnect v2 — Fix Google Antigravity UNSUPPORTED_LOCATION, Anti-DPI V2Ray VPN &amp; Multi-Account Switcher</title>
-  <meta name="description" content="AgyConnect v2 is a single-binary Go (CGO_ENABLED=0) launcher, selective 3-host MITM proxy, built-in Xray/V2Ray Anti-DPI VPN scanner, and 4-store atomic multi-account switcher for Google Antigravity (agy CLI &amp; Desktop), Gemini API, and Google AI Studio on macOS, Windows, and Linux. Fixes UNSUPPORTED_LOCATION, User location is not supported for the API use, HTTP 403, 400 FAILED_PRECONDITION, and Error 1008." />
+  <title>AgyConnect v2 — Google Antigravity Proxy, Anti-DPI VPN &amp; Multi-Account Switcher</title>
+  <meta name="description" content="AgyConnect v2 is a single-binary Go (CGO_ENABLED=0) launcher, selective 3-host MITM proxy, built-in Xray/V2Ray Anti-DPI VPN scanner, and 4-store atomic multi-account switcher for Google Antigravity (agy CLI &amp; Desktop), Gemini API, and Google AI Studio on Windows, macOS, and Linux. Fixes UNSUPPORTED_LOCATION, User location is not supported for the API use, HTTP 403, 400 FAILED_PRECONDITION, and Error 1008." />
   <meta name="keywords" content="AgyConnect, Google Antigravity proxy, UNSUPPORTED_LOCATION, User location is not supported for the API use, Error 1008, 400 FAILED_PRECONDITION, Antigravity region bypass, Antigravity account switcher, V2Ray Xray Anti-DPI, Gemini API proxy, Google AI Studio proxy" />
   <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/" />
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
@@ -12,8 +12,8 @@
   <!-- Open Graph / Twitter -->
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/" />
-  <meta property="og:title" content="AgyConnect v2 — Google Antigravity Proxy, Anti-DPI VPN &amp; Account Switcher" />
-  <meta property="og:description" content="Fix UNSUPPORTED_LOCATION, 403, and 400 FAILED_PRECONDITION for Google Antigravity (agy CLI &amp; Desktop), Gemini API, and AI Studio on Windows, macOS, and Linux." />
+  <meta property="og:title" content="AgyConnect v2 — Your AI Workspace. Without Borders." />
+  <meta property="og:description" content="Fix UNSUPPORTED_LOCATION, HTTP 403, and 400 FAILED_PRECONDITION for Google Antigravity (agy CLI &amp; Desktop), Gemini API, and AI Studio on Windows, macOS, and Linux." />
   <meta property="og:image" content="https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/assets/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="AgyConnect v2 — Google Antigravity Proxy, Anti-DPI VPN &amp; Account Switcher" />
@@ -55,7 +55,7 @@
           },
           {
             "@type": "Question",
-            "name": "Does AgyConnect decrypt all my HTTPS traffic?",
+            "name": "Does AgyConnect inspect my general browsing traffic?",
             "acceptedAnswer": {
               "@type": "Answer",
               "text": "No. AgyConnect enforces a strict 3-host MITM allowlist (daily-cloudcode-pa.googleapis.com, cloudcode-pa.googleapis.com, and autopush-cloudcode-pa.googleapis.com on port 443). All other domains pass through untouched as raw TCP."
@@ -75,119 +75,1447 @@
   }
   </script>
 
-  <style>
-    :root {
-      --bg: #0b101c;
-      --card: #121a2d;
-      --border: #24304a;
-      --text: #f1f5f9;
-      --muted: #94a3b8;
-      --accent: #2ea44f;
-      --cyan: #00add8;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
-      color: var(--text);
-      line-height: 1.65;
-    }
-    .wrap { max-width: 980px; margin: 0 auto; padding: 48px 20px; }
-    header { text-align: center; margin-bottom: 40px; }
-    h1 { font-size: 2.3rem; margin: 12px 0 8px; }
-    .sub { color: var(--muted); font-size: 1.1rem; max-width: 760px; margin: 0 auto 24px; }
-    .cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
-    .btn {
-      display: inline-block; padding: 11px 20px; border-radius: 8px;
-      text-decoration: none; font-weight: 600; border: 1px solid var(--border); color: var(--text);
-    }
-    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-    .hero-img { width: 100%; border-radius: 12px; border: 1px solid var(--border); margin: 28px 0; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 24px 0; }
-    .card {
-      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
-    }
-    .card h3 { margin-top: 0; color: #fff; }
-    pre {
-      background: #070b14; border: 1px solid var(--border); border-radius: 8px;
-      padding: 14px; overflow-x: auto; font-size: 0.92rem; color: #e2e8f0;
-    }
-    code { color: #7dd3fc; }
-    a { color: #38bdf8; }
-    footer { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.92rem; text-align: center; }
-  </style>
+  <!-- Google Fonts: Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Tailwind Configuration for Custom Fonts, Colors, and Keyframes -->
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            abyss: '#040814',
+            surface: '#0a1122',
+            card: '#0c1528',
+          },
+          keyframes: {
+            floatSlow: {
+              '0%, 100%': { transform: 'translateY(0px)' },
+              '50%': { transform: 'translateY(-6px)' },
+            },
+            pulseGlow: {
+              '0%, 100%': { opacity: '0.65' },
+              '50%': { opacity: '1' },
+            },
+          },
+          animation: {
+            floatSlow: 'floatSlow 6s ease-in-out infinite',
+            pulseGlow: 'pulseGlow 3s ease-in-out infinite',
+          },
+        },
+      },
+    };
+  </script>
 </head>
-<body>
-  <div class="wrap">
-    <header>
-      <img src="https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/assets/logo.jpg" alt="AgyConnect v2 Logo" width="96" style="border-radius:18px" />
-      <h1>AgyConnect v2</h1>
-      <p class="sub">
-        Single static Go (<code>CGO_ENABLED=0</code>) launcher, selective 3-host MITM proxy, built-in <strong>Xray/V2Ray Anti-DPI VPN</strong>, and <strong>4-store atomic multi-account switcher</strong> for <strong>Google Antigravity</strong> (<code>agy</code> CLI &amp; Desktop IDE), <strong>Gemini API</strong>, and <strong>Google AI Studio</strong>.
-      </p>
-      <div class="cta">
-        <a class="btn primary" href="https://github.com/javadSharifi/AgyConnect/releases/latest">Download Latest Release</a>
-        <a class="btn" href="https://github.com/javadSharifi/AgyConnect">View on GitHub</a>
-        <a class="btn" href="https://javadsharifi.github.io/AgyConnect/llms.txt">llms.txt (AI Spec)</a>
+
+<body class="bg-[#040814] text-slate-200 font-sans antialiased overflow-x-hidden selection:bg-cyan-500/30 selection:text-cyan-200">
+
+  <!-- ===================================================================== -->
+  <!-- TOP AMBIENT BACKGROUND GLOWS & LIGHT STREAKS (HERO AURORA)            -->
+  <!-- ===================================================================== -->
+  <div class="relative overflow-hidden">
+    <!-- Ambient radial glows behind hero -->
+    <div class="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden="true">
+      <!-- Deep top-right electric blue glow behind dashboard -->
+      <div class="absolute -top-24 right-[-10%] w-[780px] h-[640px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(37,99,235,0.28)_0%,rgba(6,182,212,0.14)_35%,rgba(4,8,20,0)_72%)] blur-2xl"></div>
+      <!-- Subtle cyan/purple streak behind center-left -->
+      <div class="absolute top-32 left-[18%] w-[520px] h-[420px] rounded-full bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.12)_0%,rgba(124,58,237,0.08)_40%,rgba(4,8,20,0)_70%)] blur-3xl"></div>
+      <!-- Diagonal subtle light beams SVG -->
+      <svg class="absolute top-0 left-0 w-full h-[760px] opacity-60" viewBox="0 0 1440 760" fill="none" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="heroWave1" x1="0" y1="0" x2="1440" y2="760" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0" />
+            <stop offset="45%" stop-color="#2563eb" stop-opacity="0.22" />
+            <stop offset="75%" stop-color="#06b6d4" stop-opacity="0.28" />
+            <stop offset="100%" stop-color="#6366f1" stop-opacity="0" />
+          </linearGradient>
+          <linearGradient id="heroWave2" x1="200" y1="680" x2="1400" y2="120" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#06b6d4" stop-opacity="0" />
+            <stop offset="50%" stop-color="#3b82f6" stop-opacity="0.32" />
+            <stop offset="100%" stop-color="#8b5cf6" stop-opacity="0" />
+          </linearGradient>
+          <pattern id="dotGrid" x="0" y="0" width="28" height="28" patternUnits="userSpaceOnUse">
+            <circle cx="1.5" cy="1.5" r="1" fill="rgba(56,189,248,0.12)" />
+          </pattern>
+        </defs>
+        <rect width="1440" height="760" fill="url(#dotGrid)" opacity="0.45" />
+        <path d="M-80 610 C 320 560, 560 220, 980 180 C 1220 155, 1360 80, 1520 30" stroke="url(#heroWave1)" stroke-width="2" />
+        <path d="M-40 690 C 400 620, 660 320, 1080 260 C 1290 230, 1390 150, 1520 100" stroke="url(#heroWave2)" stroke-width="1.5" />
+        <path d="M120 740 C 520 690, 820 490, 1480 410" stroke="url(#heroWave1)" stroke-width="1.2" opacity="0.7" />
+      </svg>
+    </div>
+
+    <!-- ===================================================================== -->
+    <!-- NAVIGATION BAR                                                        -->
+    <!-- ===================================================================== -->
+    <header class="relative z-30 border-b border-white/[0.05] bg-[#040814]/60 backdrop-blur-md">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[74px] flex items-center justify-between gap-4">
+        <!-- Brand Logo -->
+        <a href="#" class="flex items-center gap-2.5 group focus:outline-none">
+          <svg class="w-9 h-9 shrink-0 drop-shadow-[0_0_12px_rgba(34,211,238,0.55)] transition-transform duration-300 group-hover:scale-105" viewBox="0 0 44 44" fill="none">
+            <defs>
+              <linearGradient id="logoGradA" x1="6" y1="6" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#22d3ee" />
+                <stop offset="55%" stop-color="#3b82f6" />
+                <stop offset="100%" stop-color="#8b5cf6" />
+              </linearGradient>
+              <linearGradient id="logoOrbit" x1="4" y1="30" x2="40" y2="12" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#06b6d4" />
+                <stop offset="100%" stop-color="#a855f7" />
+              </linearGradient>
+            </defs>
+            <path d="M22 7L10 35H16.2L18.7 28.8H25.5L28 35H34.2L22 7ZM20.4 24L22.1 19.2L23.8 24H20.4Z" fill="url(#logoGradA)" />
+            <ellipse cx="22" cy="23" rx="17" ry="6.5" transform="rotate(-24 22 23)" stroke="url(#logoOrbit)" stroke-width="2" stroke-linecap="round" stroke-dasharray="62 18" />
+            <circle cx="34.5" cy="14" r="2.3" fill="#38bdf8" />
+            <circle cx="10.5" cy="30" r="1.6" fill="#a855f7" />
+          </svg>
+          <span class="text-white font-bold text-lg tracking-tight">AgyConnect</span>
+          <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-blue-500/15 text-blue-400 border border-blue-400/30 leading-none">
+            v2.2
+          </span>
+        </a>
+
+        <!-- Desktop Center Nav Links -->
+        <nav class="hidden md:flex items-center gap-7 text-sm font-medium text-slate-300" aria-label="Primary Navigation">
+          <a href="#features" class="inline-flex items-center gap-1 hover:text-white transition-colors">
+            Features
+            <svg class="w-3.5 h-3.5 text-slate-400" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd" />
+            </svg>
+          </a>
+          <a href="#security" class="hover:text-white transition-colors">Security</a>
+          <a href="#how-it-works" class="hover:text-white transition-colors">Docs</a>
+          <a href="#faq" class="hover:text-white transition-colors">FAQ</a>
+          <a href="#community" class="hover:text-white transition-colors">Community</a>
+        </nav>
+
+        <!-- Right GitHub Button + Mobile Toggle -->
+        <div class="flex items-center gap-3">
+          <a
+            href="https://github.com/javadSharifi/AgyConnect"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-slate-700/80 hover:border-slate-500 text-sm font-medium text-slate-100 transition-all"
+          >
+            <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
+              <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+            </svg>
+            <span>GitHub</span>
+            <svg class="w-3.5 h-3.5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
+            </svg>
+          </a>
+
+          <!-- Mobile Hamburger Button -->
+          <button
+            type="button"
+            id="mobileMenuBtn"
+            aria-label="Toggle Menu"
+            class="md:hidden p-2 rounded-lg border border-slate-700/80 bg-white/[0.04] text-slate-200 hover:bg-white/[0.1]"
+          >
+            <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Mobile Dropdown Menu -->
+      <div id="mobileMenu" class="hidden md:hidden border-t border-slate-800/80 bg-[#050b1a]/95 backdrop-blur-xl px-6 py-4 space-y-3 text-sm font-medium text-slate-300">
+        <a href="#features" class="block py-1.5 hover:text-white">Features</a>
+        <a href="#security" class="block py-1.5 hover:text-white">Security</a>
+        <a href="#how-it-works" class="block py-1.5 hover:text-white">Docs</a>
+        <a href="#faq" class="block py-1.5 hover:text-white">FAQ</a>
+        <a href="#community" class="block py-1.5 hover:text-white">Community</a>
       </div>
     </header>
 
-    <img class="hero-img" src="https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/assets/dashboard.jpg" alt="AgyConnect v2 Web Control Center Dashboard" />
+    <!-- ===================================================================== -->
+    <!-- HERO SECTION                                                          -->
+    <!-- ===================================================================== -->
+    <section class="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 pb-14 lg:pt-14 lg:pb-20">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
 
-    <section>
-      <h2>Errors &amp; Blocks Solved</h2>
-      <div class="grid">
-        <div class="card">
-          <h3>UNSUPPORTED_LOCATION &amp; 403</h3>
-          <p>Strips <code>ineligibleTiers</code> / <code>ineligible_tiers</code> on <code>/v1internal:loadCodeAssist</code> to resolve <code>UNSUPPORTED_LOCATION</code>, <em>"User location is not supported for the API use"</em>, <code>Error 1008</code>, and <code>Not Eligible</code>.</p>
+        <!-- HERO LEFT COLUMN -->
+        <div class="lg:col-span-6 space-y-6">
+          <!-- OS Availability Pill -->
+          <div class="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 shadow-[0_0_20px_rgba(16,185,129,0.12)]">
+            <span class="relative flex h-2.5 w-2.5">
+              <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+              <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 shadow-[0_0_8px_#34d399]"></span>
+            </span>
+            <span class="text-[11px] font-semibold tracking-wider text-emerald-300 uppercase">
+              AVAILABLE · WINDOWS · MACOS · LINUX
+            </span>
+          </div>
+
+          <!-- Main Headline -->
+          <h1 class="text-4xl sm:text-5xl lg:text-[56px] font-extrabold tracking-tight leading-[1.08] text-white">
+            Your AI Workspace.<br />
+            <span class="bg-gradient-to-r from-[#22d3ee] via-[#3b82f6] to-[#8b5cf6] bg-clip-text text-transparent">
+              Without Borders.
+            </span>
+          </h1>
+
+          <!-- Subtitle -->
+          <p class="text-slate-300/90 text-base sm:text-lg leading-relaxed max-w-lg">
+            One control center for <strong>Google Antigravity</strong> (<code>agy</code> CLI &amp; Desktop), <strong>Gemini API</strong>, and <strong>Google AI Studio</strong>. Fix <code>UNSUPPORTED_LOCATION</code>, <code>HTTP 403</code>, and <code>400 FAILED_PRECONDITION</code>, scan V2Ray/Anti-DPI proxies, and switch Google accounts safely.
+          </p>
+
+          <!-- Feature Badges Row -->
+          <div class="flex flex-wrap items-center gap-2.5 pt-1">
+            <!-- Multi-Account -->
+            <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0b1326]/90 border border-slate-700/60 text-xs sm:text-sm font-medium text-slate-200 shadow-sm">
+              <svg class="w-4 h-4 text-sky-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M16 11c1.66 0 2.99-1.34 2.99-3S17.66 5 16 5c-1.66 0-3 1.34-3 3s1.34 3 3 3zm-8 0c1.66 0 2.99-1.34 2.99-3S9.66 5 8 5C6.34 5 5 6.34 5 8s1.34 3 3 3zm0 2c-2.33 0-7 1.17-7 3.5V19h14v-2.5c0-2.33-4.67-3.5-7-3.5zm8 0c-.29 0-.62.02-.97.05 1.16.84 1.97 1.97 1.97 3.45V19h6v-2.5c0-2.33-4.67-3.5-7-3.5z" />
+              </svg>
+              <span>Multi-Account</span>
+            </div>
+
+            <!-- Built-in VPN -->
+            <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0b1326]/90 border border-slate-700/60 text-xs sm:text-sm font-medium text-slate-200 shadow-sm">
+              <svg class="w-4 h-4 text-blue-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z" />
+              </svg>
+              <span>Built-in VPN</span>
+            </div>
+
+            <!-- Anti-DPI -->
+            <div class="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0b1326]/90 border border-slate-700/60 text-xs sm:text-sm font-medium text-slate-200 shadow-sm">
+              <svg class="w-4 h-4 text-amber-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z" />
+              </svg>
+              <span>Anti-DPI</span>
+            </div>
+          </div>
+
+          <!-- Primary & Secondary CTA Buttons -->
+          <div class="flex flex-wrap items-center gap-3.5 pt-2">
+            <button
+              type="button"
+              onclick="openDownloadModal()"
+              class="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-full bg-gradient-to-r from-[#2563eb] via-[#2083f8] to-[#2563eb] hover:from-[#3b82f6] hover:to-[#0ea5e9] text-white font-semibold text-sm sm:text-[15px] shadow-[0_0_28px_rgba(37,99,235,0.5)] hover:shadow-[0_0_36px_rgba(56,189,248,0.65)] transition-all duration-200 active:scale-[0.98]"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5m0 0l5-5m-5 5V3" />
+              </svg>
+              <span>Download for Your OS</span>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.3" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+              </svg>
+            </button>
+
+            <a
+              href="https://github.com/javadSharifi/AgyConnect"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-full bg-[#0a1224]/85 hover:bg-[#111c36] border border-slate-600/70 hover:border-slate-400 text-white font-semibold text-sm sm:text-[15px] transition-all duration-200 active:scale-[0.98]"
+            >
+              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+              </svg>
+              <span>View on GitHub</span>
+            </a>
+          </div>
+
+          <!-- Trust Footnote -->
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-400 pt-1">
+            <span class="inline-flex items-center gap-2">
+              <svg class="w-4 h-4 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1.06 13.54L7.4 12l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41-5.64 5.66z" />
+              </svg>
+              <span>Single Static Go Binary (CGO=0) · <span class="text-slate-500">All Rights Reserved</span></span>
+            </span>
+            <a href="https://javadsharifi.github.io/AgyConnect/llms.txt" class="text-cyan-400/90 hover:text-cyan-300 underline-offset-2 hover:underline">llms.txt</a>
+          </div>
         </div>
-        <div class="card">
-          <h3>400 FAILED_PRECONDITION &amp; DPI</h3>
-          <p>Built-in Xray-core batch scanner tests <code>vless://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>ss://</code>, and Clean-IP chains directly against Antigravity, Gemini API, and AI Studio with Anti-DPI TLS fragmentation.</p>
-        </div>
-        <div class="card">
-          <h3>Multi-Account Quota Switching</h3>
-          <p>Atomically snapshots and switches OS Keyring, <code>.gemini</code>, <code>app_storage.json</code>, and SQLite <code>state.vscdb</code> under OS locks with live 5h/weekly quota tracking and automatic rollback.</p>
-        </div>
-        <div class="card">
-          <h3>Strict 3-Host Privacy</h3>
-          <p>Decrypts only <code>daily-cloudcode-pa.googleapis.com</code>, <code>cloudcode-pa.googleapis.com</code>, and <code>autopush-cloudcode-pa.googleapis.com</code> on port 443. All other traffic passes through as raw TCP.</p>
+
+        <!-- ================================================================= -->
+        <!-- HERO RIGHT COLUMN: 3D TILTED INTERACTIVE DASHBOARD MOCKUP         -->
+        <!-- ================================================================= -->
+        <div class="lg:col-span-6 relative">
+          <!-- Outer Glow Halo Behind Window -->
+          <div class="pointer-events-none absolute -inset-4 rounded-3xl bg-gradient-to-tr from-blue-600/25 via-cyan-400/20 to-indigo-500/25 blur-2xl opacity-80"></div>
+
+          <!-- 3D Perspective Window Wrapper -->
+          <div class="relative rounded-2xl bg-[#070d1d]/95 border border-cyan-400/35 shadow-[0_28px_70px_-15px_rgba(6,182,212,0.35),0_0_0_1px_rgba(59,130,246,0.18)] overflow-hidden transition-transform duration-500 ease-out lg:[transform:perspective(1400px)_rotateY(-11deg)_rotateX(5deg)_rotateZ(1.4deg)] lg:hover:[transform:perspective(1400px)_rotateY(-5deg)_rotateX(2deg)_rotateZ(0.4deg)]">
+
+            <!-- Subtle Top Specular Border Highlight -->
+            <div class="h-[1px] w-full bg-gradient-to-r from-transparent via-cyan-400/70 to-transparent"></div>
+
+            <!-- App Window Body (Sidebar + Main Workspace) -->
+            <div class="grid grid-cols-12 min-h-[385px] sm:min-h-[415px]">
+
+              <!-- DASHBOARD SIDEBAR -->
+              <aside class="col-span-4 sm:col-span-3 bg-[#050a16] border-r border-slate-800/80 p-3 flex flex-col justify-between">
+                <div>
+                  <!-- Mini App Brand -->
+                  <div class="flex items-center gap-1.5 px-1.5 pt-1 pb-4">
+                    <svg class="w-5 h-5 shrink-0" viewBox="0 0 44 44" fill="none">
+                      <path d="M22 7L10 35H16.2L18.7 28.8H25.5L28 35H34.2L22 7ZM20.4 24L22.1 19.2L23.8 24H20.4Z" fill="#22d3ee" />
+                      <ellipse cx="22" cy="23" rx="16" ry="6" transform="rotate(-24 22 23)" stroke="#3b82f6" stroke-width="2.2" />
+                    </svg>
+                    <span class="text-[11px] font-bold text-white tracking-tight truncate">AgyConnect</span>
+                  </div>
+
+                  <!-- Sidebar Nav Tabs -->
+                  <div class="space-y-1 text-[10px] sm:text-[11px] font-medium">
+                    <button type="button" onclick="selectMockupTab(this, 'Dashboard')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-gradient-to-r from-blue-600/35 to-cyan-500/20 border border-cyan-400/40 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.18)] text-left transition-all">
+                      <svg class="w-3.5 h-3.5 text-cyan-300 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z" />
+                      </svg>
+                      <span class="truncate">Dashboard</span>
+                    </button>
+
+                    <button type="button" onclick="selectMockupTab(this, 'VPN & Proxy')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
+                      <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                      </svg>
+                      <span class="truncate">VPN &amp; Proxy</span>
+                    </button>
+
+                    <button type="button" onclick="selectMockupTab(this, 'Accounts')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
+                      <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 7a4 4 0 100 8 4 4 0 000-8zm14 14v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
+                      </svg>
+                      <span class="truncate">Accounts</span>
+                    </button>
+
+                    <button type="button" onclick="selectMockupTab(this, 'Diagnostics & Tools')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
+                      <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
+                      </svg>
+                      <span class="truncate">Diagnostics &amp; Tools</span>
+                    </button>
+                  </div>
+                </div>
+
+                <!-- Sidebar Bottom Version Badge Card -->
+                <div class="mt-4 rounded-xl bg-gradient-to-b from-blue-950/60 to-[#071022] border border-cyan-500/25 p-2.5 text-center">
+                  <div class="w-7 h-7 mx-auto mb-1.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center shadow-[0_0_12px_rgba(34,211,238,0.3)]">
+                    <svg class="w-3.5 h-3.5 text-cyan-300" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z" />
+                    </svg>
+                  </div>
+                  <div class="text-[10px] font-semibold text-white">AgyConnect</div>
+                  <div class="text-[9px] text-cyan-400/80 font-mono">v2.2.2</div>
+                </div>
+              </aside>
+
+              <!-- DASHBOARD MAIN PANEL -->
+              <div class="col-span-8 sm:col-span-9 p-3 sm:p-3.5 flex flex-col gap-3 bg-[#081022]/90">
+                <!-- Window Controls Row -->
+                <div class="flex items-center justify-end gap-2.5 text-slate-400 pb-0.5">
+                  <span class="text-[10px] leading-none hover:text-white cursor-pointer">←</span>
+                  <span class="w-2.5 h-2.5 border border-slate-500 rounded-[2px] inline-block hover:border-white cursor-pointer"></span>
+                  <span class="text-[11px] leading-none hover:text-white cursor-pointer">×</span>
+                </div>
+
+                <!-- TOP CARDS ROW -->
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+
+                  <!-- Card 1: Local MITM Proxy -->
+                  <div class="sm:col-span-8 rounded-xl bg-[#0b152c]/95 border border-emerald-500/25 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] flex flex-col justify-between gap-2.5">
+                    <div class="flex items-center gap-2.5">
+                      <div class="w-8 h-8 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(16,185,129,0.3)]">
+                        <svg class="w-4 h-4 text-emerald-400" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1.06 13.54L7.4 12l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41-5.64 5.66z" />
+                        </svg>
+                      </div>
+                      <div class="min-w-0">
+                        <div class="text-[11px] sm:text-xs font-bold text-white leading-tight">Local MITM Proxy</div>
+                        <div id="proxySubtitle" class="text-[9px] text-slate-400">Your connection is protected</div>
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-3 gap-1.5 bg-[#070e1f]/80 rounded-lg px-2.5 py-1.5 border border-slate-800/80">
+                      <div>
+                        <div class="text-[8px] text-slate-500 uppercase">Port</div>
+                        <div class="text-xs font-bold text-emerald-300 font-mono">8899</div>
+                      </div>
+                      <div class="flex items-center gap-1.5">
+                        <span class="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_6px_#34d399]"></span>
+                        <div>
+                          <div id="proxyStateLabel" class="text-[9px] font-semibold text-emerald-300 leading-none">Active</div>
+                          <div class="text-[8px] text-slate-400">CA Ready</div>
+                        </div>
+                      </div>
+                      <div class="text-right">
+                        <div class="text-[8px] text-slate-500">Allowlist</div>
+                        <div class="text-[11px] font-bold text-slate-200 font-mono">3 Hosts</div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      id="launchAntigravityBtn"
+                      onclick="triggerLaunchAntigravity()"
+                      class="w-full py-1.5 px-3 rounded-lg bg-gradient-to-r from-emerald-500 via-emerald-400 to-green-400 hover:brightness-110 text-[#03140c] font-bold text-[10px] sm:text-[11px] flex items-center justify-center gap-1.5 shadow-[0_0_18px_rgba(16,185,129,0.45)] transition-all active:scale-[0.98]"
+                    >
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
+                        <path d="M12 2.5c3.5 2.5 5.5 6.5 5.5 11.5l2.5 2.5v2l-4-1.5-2 2.5h-4l-2-2.5-4 1.5v-2l2.5-2.5C6.5 9 8.5 5 12 2.5zm0 5.5a2 2 0 100 4 2 2 0 000-4z" />
+                      </svg>
+                      <span>Launch Antigravity</span>
+                    </button>
+
+                    <div class="flex items-center justify-between gap-2 pt-0.5 border-t border-slate-800/80">
+                      <div class="text-[9px] text-slate-400 truncate">
+                        System Proxy: <span id="switchProxyText" class="text-slate-500 font-medium">Optional</span>
+                      </div>
+                      <button
+                        type="button"
+                        onclick="resetProxyMockup()"
+                        class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[9px] font-medium text-slate-200 shrink-0 transition-colors"
+                      >
+                        Reset Proxy
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Card 2: Built-in VPN & Bypass -->
+                  <div class="sm:col-span-4 rounded-xl bg-[#0b152c]/95 border border-slate-700/60 p-3 flex flex-col justify-between gap-2">
+                    <div>
+                      <div class="text-[10px] font-bold text-white leading-snug mb-2">Built-in VPN &amp; Bypass</div>
+                      <button
+                        type="button"
+                        onclick="showToast('VPN tunnel synchronized — Anti-DPI enabled')"
+                        class="w-full py-1 px-2 rounded-md bg-[#070f21] hover:bg-blue-950/60 border border-slate-700/80 text-[9px] text-slate-300 flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <span class="text-cyan-400">⚡</span>
+                        <span>Launch / Connect</span>
+                      </button>
+                    </div>
+
+                    <div class="space-y-1.5">
+                      <button
+                        type="button"
+                        onclick="showToast('Setup Wizard launched in preview mode')"
+                        class="w-full py-1.5 px-2 rounded-md bg-gradient-to-r from-blue-600 to-sky-500 hover:brightness-110 text-white font-semibold text-[10px] shadow-[0_0_16px_rgba(37,99,235,0.5)] transition-all"
+                      >
+                        Setup Wizard
+                      </button>
+                      <div class="text-center text-[8px] text-slate-500">Auto-failover active</div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- BOTTOM CARDS ROW -->
+                <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 flex-1">
+
+                  <!-- Card 3: VPN Pool -->
+                  <div class="sm:col-span-8 rounded-xl bg-[#0b152c]/95 border border-slate-700/60 p-3 flex flex-col">
+                    <div class="flex items-center justify-between mb-2">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-[11px] font-bold text-white">VPN Pool</span>
+                        <span class="text-[9px] text-emerald-400 font-medium">• 5 ready</span>
+                      </div>
+                    </div>
+
+                    <div class="grid grid-cols-12 text-[8px] font-semibold text-slate-500 uppercase pb-1 border-b border-slate-800/80">
+                      <div class="col-span-5">Node</div>
+                      <div class="col-span-4 text-center">Ping</div>
+                      <div class="col-span-3 text-right">Status</div>
+                    </div>
+
+                    <div class="divide-y divide-slate-800/50 text-[10px] mt-0.5 flex-1">
+                      <div onclick="selectVpnNode(this, 'us1 (16ms)')" class="vpn-row grid grid-cols-12 items-center py-1.5 px-1 rounded hover:bg-white/[0.04] cursor-pointer transition-colors">
+                        <div class="col-span-5 flex items-center gap-1.5 font-mono text-slate-200">
+                          <svg class="w-3.5 h-2.5 rounded-[1px] shrink-0" viewBox="0 0 18 12">
+                            <rect width="18" height="12" fill="#b91c1c"/>
+                            <rect y="2" width="18" height="1.5" fill="#fff"/>
+                            <rect y="5" width="18" height="1.5" fill="#fff"/>
+                            <rect y="8" width="18" height="1.5" fill="#fff"/>
+                            <rect width="8" height="6.5" fill="#1d4ed8"/>
+                          </svg>
+                          <span>us1</span>
+                        </div>
+                        <div class="col-span-4 text-center font-mono text-cyan-300/90 text-[9px]">16ms</div>
+                        <div class="col-span-3 text-right">
+                          <span class="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-semibold border border-emerald-500/30">Ready</span>
+                        </div>
+                      </div>
+
+                      <div onclick="selectVpnNode(this, 'de1 (20ms)')" class="vpn-row grid grid-cols-12 items-center py-1.5 px-1 rounded hover:bg-white/[0.04] cursor-pointer transition-colors">
+                        <div class="col-span-5 flex items-center gap-1.5 font-mono text-slate-200">
+                          <svg class="w-3.5 h-2.5 rounded-[1px] shrink-0" viewBox="0 0 18 12">
+                            <rect width="18" height="4" fill="#111827"/>
+                            <rect y="4" width="18" height="4" fill="#dc2626"/>
+                            <rect y="8" width="18" height="4" fill="#facc15"/>
+                          </svg>
+                          <span>de1</span>
+                        </div>
+                        <div class="col-span-4 text-center font-mono text-cyan-300/90 text-[9px]">20ms</div>
+                        <div class="col-span-3 text-right">
+                          <span class="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-semibold border border-emerald-500/30">Ready</span>
+                        </div>
+                      </div>
+
+                      <div onclick="selectVpnNode(this, 'nl1 (23ms)')" class="vpn-row grid grid-cols-12 items-center py-1.5 px-1 rounded hover:bg-white/[0.04] cursor-pointer transition-colors">
+                        <div class="col-span-5 flex items-center gap-1.5 font-mono text-slate-200">
+                          <svg class="w-3.5 h-2.5 rounded-[1px] shrink-0" viewBox="0 0 18 12">
+                            <rect width="18" height="4" fill="#dc2626"/>
+                            <rect y="4" width="18" height="4" fill="#ffffff"/>
+                            <rect y="8" width="18" height="4" fill="#2563eb"/>
+                          </svg>
+                          <span>nl1</span>
+                        </div>
+                        <div class="col-span-4 text-center font-mono text-cyan-300/90 text-[9px]">23ms</div>
+                        <div class="col-span-3 text-right">
+                          <span class="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-semibold border border-emerald-500/30">Ready</span>
+                        </div>
+                      </div>
+
+                      <div onclick="selectVpnNode(this, 'fr1 (25ms)')" class="vpn-row grid grid-cols-12 items-center py-1.5 px-1 rounded hover:bg-white/[0.04] cursor-pointer transition-colors">
+                        <div class="col-span-5 flex items-center gap-1.5 font-mono text-slate-200">
+                          <svg class="w-3.5 h-2.5 rounded-[1px] shrink-0" viewBox="0 0 18 12">
+                            <rect width="6" height="12" fill="#2563eb"/>
+                            <rect x="6" width="6" height="12" fill="#ffffff"/>
+                            <rect x="12" width="6" height="12" fill="#dc2626"/>
+                          </svg>
+                          <span>fr1</span>
+                        </div>
+                        <div class="col-span-4 text-center font-mono text-cyan-300/90 text-[9px]">25ms</div>
+                        <div class="col-span-3 text-right">
+                          <span class="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-semibold border border-emerald-500/30">Ready</span>
+                        </div>
+                      </div>
+
+                      <div onclick="selectVpnNode(this, 'uk1 (28ms)')" class="vpn-row grid grid-cols-12 items-center py-1.5 px-1 rounded hover:bg-white/[0.04] cursor-pointer transition-colors">
+                        <div class="col-span-5 flex items-center gap-1.5 font-mono text-slate-200">
+                          <svg class="w-3.5 h-2.5 rounded-[1px] shrink-0" viewBox="0 0 18 12">
+                            <rect width="18" height="12" fill="#1e3a8a"/>
+                            <path d="M0 0L18 12M18 0L0 12" stroke="#fff" stroke-width="2"/>
+                            <path d="M9 0V12M0 6H18" stroke="#fff" stroke-width="3"/>
+                            <path d="M9 0V12M0 6H18" stroke="#dc2626" stroke-width="1.6"/>
+                          </svg>
+                          <span>uk1</span>
+                        </div>
+                        <div class="col-span-4 text-center font-mono text-cyan-300/90 text-[9px]">28ms</div>
+                        <div class="col-span-3 text-right">
+                          <span class="inline-block px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[8px] font-semibold border border-emerald-500/30">Ready</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Card 4: Accounts -->
+                  <div class="sm:col-span-4 rounded-xl bg-[#0b152c]/95 border border-slate-700/60 p-3 flex flex-col justify-between">
+                    <div>
+                      <div class="text-[11px] font-bold text-white mb-2.5">Accounts</div>
+                      <div class="space-y-2">
+                        <div onclick="showToast('Switched active workspace to Account M')" class="flex items-center gap-2 p-1 rounded-lg hover:bg-white/[0.05] cursor-pointer transition-colors">
+                          <div class="w-6 h-6 rounded-full bg-blue-600/30 border border-blue-400/50 text-blue-200 text-[10px] font-bold flex items-center justify-center shrink-0">M</div>
+                          <div class="flex-1 space-y-1">
+                            <div class="h-1.5 w-11 rounded bg-slate-700/80"></div>
+                            <div class="h-1 w-7 rounded bg-slate-800"></div>
+                          </div>
+                        </div>
+
+                        <div onclick="showToast('Switched active workspace to Account P')" class="flex items-center gap-2 p-1 rounded-lg hover:bg-white/[0.05] cursor-pointer transition-colors">
+                          <div class="w-6 h-6 rounded-full bg-cyan-600/30 border border-cyan-400/50 text-cyan-200 text-[10px] font-bold flex items-center justify-center shrink-0">P</div>
+                          <div class="flex-1 space-y-1">
+                            <div class="h-1.5 w-10 rounded bg-slate-700/80"></div>
+                            <div class="h-1 w-8 rounded bg-slate-800"></div>
+                          </div>
+                        </div>
+
+                        <div onclick="showToast('Switched active workspace to Account A')" class="flex items-center gap-2 p-1 rounded-lg hover:bg-white/[0.05] cursor-pointer transition-colors">
+                          <div class="w-6 h-6 rounded-full bg-indigo-600/30 border border-indigo-400/50 text-indigo-200 text-[10px] font-bold flex items-center justify-center shrink-0">A</div>
+                          <div class="flex-1 space-y-1">
+                            <div class="h-1.5 w-12 rounded bg-slate-700/80"></div>
+                            <div class="h-1 w-6 rounded bg-slate-800"></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onclick="showToast('4-Store Atomic Account Switcher Ready')"
+                      class="mt-2 text-center text-[9px] text-slate-400 hover:text-cyan-300 transition-colors"
+                    >
+                      Manage
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section>
-      <h2>Quick Install (macOS, Linux, VPS &amp; Windows)</h2>
-      <pre><code># macOS / Linux / Headless VPS (SHA-256 verified)
-curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
-agyconnect
+    <!-- ===================================================================== -->
+    <!-- PLATFORM & TRUST STRIP                                                -->
+    <!-- ===================================================================== -->
+    <section class="relative z-10 border-y border-slate-800/80 bg-[#050b18]/80 backdrop-blur-sm">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4 lg:gap-0 lg:divide-x lg:divide-slate-800/90 items-center">
 
-# Or install via Go 1.23+
-go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest</code></pre>
-      <p>Windows users can download <code>AgyConnect-Windows-PC.exe</code> (or <code>AgyConnect-Windows-Snapdragon.exe</code> for ARM64) from <a href="https://github.com/javadSharifi/AgyConnect/releases/latest">GitHub Releases</a> and double-click to launch.</p>
+          <!-- Windows -->
+          <div class="flex items-center justify-center gap-3 px-4 py-1">
+            <svg class="w-6 h-6 text-[#0ea5e9] shrink-0" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M3 5.557L10.355 4.55v7.09H3V5.557zm8.327-1.148L21 3v8.64h-9.673V4.41zM3 12.633h7.355v7.105L3 18.725v-6.092zm8.327 0H21V21l-9.673-1.39v-6.977z" />
+            </svg>
+            <div>
+              <div class="text-xs font-semibold text-white">Windows</div>
+              <div class="text-[11px] text-slate-400">x64 / ARM64</div>
+            </div>
+          </div>
+
+          <!-- macOS -->
+          <div class="flex items-center justify-center gap-3 px-4 py-1">
+            <svg class="w-6 h-6 text-slate-200 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.81-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M15.96 6.33c.67-.81 1.12-1.94.99-3.06-.96.04-2.13.64-2.82 1.45-.61.71-1.15 1.86-1 2.96 1.07.08 2.16-.54 2.83-1.35z" />
+            </svg>
+            <div>
+              <div class="text-xs font-semibold text-white">macOS</div>
+              <div class="text-[11px] text-slate-400">Intel / Apple Silicon</div>
+            </div>
+          </div>
+
+          <!-- Linux -->
+          <div class="flex items-center justify-center gap-3 px-4 py-1">
+            <svg class="w-6 h-6 shrink-0" viewBox="0 0 24 24" fill="none">
+              <ellipse cx="12" cy="14" rx="6" ry="7" fill="#1e293b" stroke="#cbd5e1" stroke-width="1.2"/>
+              <ellipse cx="12" cy="15" rx="3.8" ry="5" fill="#f8fafc"/>
+              <circle cx="12" cy="7.5" r="4" fill="#0f172a" stroke="#cbd5e1" stroke-width="1.1"/>
+              <circle cx="10.7" cy="6.8" r="0.8" fill="#fff"/>
+              <circle cx="13.3" cy="6.8" r="0.8" fill="#fff"/>
+              <path d="M10.5 8.5L12 10L13.5 8.5Z" fill="#f59e0b"/>
+              <ellipse cx="9" cy="20.5" rx="2.4" ry="1.1" fill="#f59e0b"/>
+              <ellipse cx="15" cy="20.5" rx="2.4" ry="1.1" fill="#f59e0b"/>
+            </svg>
+            <div>
+              <div class="text-xs font-semibold text-white">Linux &amp; VPS</div>
+              <div class="text-[11px] text-slate-400">x64 / ARM64</div>
+            </div>
+          </div>
+
+          <!-- Secure & Transparent -->
+          <div class="flex items-center justify-center gap-2.5 px-4 py-1">
+            <svg class="w-5 h-5 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 12l2 2 4-4" />
+            </svg>
+            <span class="text-xs font-medium text-slate-200">3-Host Strict MITM</span>
+          </div>
+
+          <!-- Regular Updates -->
+          <div class="col-span-2 sm:col-span-1 flex items-center justify-center gap-2.5 px-4 py-1">
+            <svg class="w-5 h-5 text-cyan-400 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+            </svg>
+            <span class="text-xs font-medium text-slate-200">SHA-256 Verified</span>
+          </div>
+
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN CONTENT SECTIONS                                                 -->
+  <!-- ===================================================================== -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+
+    <!-- =================================================================== -->
+    <!-- SECTION: THE PROBLEM                                                -->
+    <!-- =================================================================== -->
+    <section id="problem" class="py-14 lg:py-16 border-b border-slate-800/70">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+        <div class="lg:col-span-4 space-y-3.5">
+          <div class="text-[11px] font-bold tracking-[0.16em] text-blue-400 uppercase">
+            THE PROBLEM
+          </div>
+          <h2 class="text-2xl sm:text-[28px] font-bold text-white leading-tight tracking-tight">
+            Common Issues<br />with Google Antigravity
+          </h2>
+          <p class="text-sm text-slate-400 leading-relaxed">
+            From <code>UNSUPPORTED_LOCATION</code> and <em>"User location is not supported for the API use"</em> to <code>400 FAILED_PRECONDITION</code>, AgyConnect helps you overcome regional and proxy barriers.
+          </p>
+          <a
+            href="#how-it-works"
+            class="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors pt-1"
+          >
+            <span>Learn more</span>
+            <span>→</span>
+          </a>
+        </div>
+
+        <div class="lg:col-span-8 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-rose-500/35 p-5 sm:p-6 transition-all duration-300 hover:-translate-y-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+            <div class="w-10 h-10 rounded-xl bg-rose-500/10 border border-rose-500/20 flex items-center justify-center mb-4">
+              <svg class="w-6 h-6 text-rose-500" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="12" cy="12" r="9" />
+                <path stroke-linecap="round" d="M5.64 5.64l12.72 12.72" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-2 leading-snug">
+              UNSUPPORTED_LOCATION &amp; 403
+            </h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              Strips <code>ineligibleTiers</code> on CloudCode <code>loadCodeAssist</code> to resolve 403, Error 1008, and Not Eligible blocks.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-indigo-500/35 p-5 sm:p-6 transition-all duration-300 hover:-translate-y-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+            <div class="w-10 h-10 rounded-xl bg-indigo-500/10 border border-indigo-500/20 flex items-center justify-center mb-4">
+              <svg class="w-6 h-6 text-indigo-400" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm1 11h-2v-2h2v2zm0-4h-2V6h2v3z" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-2 leading-snug">
+              Proxy &amp; Datacenter IP Limits
+            </h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              Batch-scan <code>vless://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>ss://</code>, and Clean-IPs directly against Antigravity, Gemini &amp; AI Studio.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-emerald-500/35 p-5 sm:p-6 transition-all duration-300 hover:-translate-y-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+            <div class="w-10 h-10 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center mb-4">
+              <svg class="w-6 h-6 text-emerald-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
+                <circle cx="9" cy="7" r="4" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M23 21v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-2 leading-snug">
+              Multi-Account Access &amp; Quotas
+            </h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              4-store atomic account switcher (Keyring, <code>.gemini</code>, <code>app_storage.json</code>, SQLite) with 5h/weekly quota tracking.
+            </p>
+          </article>
+        </div>
+      </div>
     </section>
 
-    <section>
-      <h2>Key CLI Commands</h2>
-      <pre><code>agyconnect doctor                 # Check CA, ports, and Google/Antigravity reachability
-agyconnect install-xray           # Download SHA-256 verified Xray-core
-agyconnect scan --connect         # Benchmark free/custom proxies and connect fastest node
-agyconnect up --launch            # Start selective MITM proxy and launch Antigravity
-agyconnect exec -- agy            # Run agy CLI or any tool through AgyConnect proxy
-agyconnect account list           # List saved Google accounts and remaining quota
-agyconnect account switch &lt;name&gt;  # Switch account atomically across all 4 stores</code></pre>
+    <!-- =================================================================== -->
+    <!-- SECTION: POWERFUL FEATURES                                          -->
+    <!-- =================================================================== -->
+    <section id="features" class="py-14 lg:py-16 border-b border-slate-800/70">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+        <div class="lg:col-span-4 space-y-4">
+          <div class="text-[11px] font-bold tracking-[0.16em] text-blue-400 uppercase">
+            POWERFUL FEATURES
+          </div>
+          <h2 class="text-2xl sm:text-[28px] font-bold text-white leading-tight tracking-tight">
+            Everything You Need<br />in One Place
+          </h2>
+          <p class="text-sm text-slate-400 leading-relaxed">
+            A comprehensive pure-Go solution to make Google Antigravity, Gemini API, and AI Studio work reliably in any network.
+          </p>
+          <div class="pt-1">
+            <a
+              href="https://github.com/javadSharifi/AgyConnect#complete-cli-reference"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#0a1224] hover:bg-[#111e38] border border-slate-700/80 hover:border-cyan-400/50 text-xs sm:text-sm font-medium text-white transition-all"
+            >
+              <span>Explore Full CLI Reference</span>
+              <span>→</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="lg:col-span-8 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-blue-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-blue-400 drop-shadow-[0_0_8px_rgba(96,165,250,0.4)]" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2.5c3.5 2.5 5.5 6.5 5.5 11.5l2.5 2.5v2l-4-1.5-2 2.5h-4l-2-2.5-4 1.5v-2l2.5-2.5C6.5 9 8.5 5 12 2.5zm0 5.5a2 2 0 100 4 2 2 0 000-4z" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-1.5">One-Click Launch</h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              Start Antigravity Desktop or <code>agy</code> CLI via <code>agyconnect up --launch</code> or <code>exec -- agy</code>.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-emerald-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.4)]" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2L4 5v6.09c0 5.05 3.41 9.76 8 10.91 4.59-1.15 8-5.86 8-10.91V5l-8-3zm-1.06 13.54L7.4 12l1.41-1.41 2.12 2.12 4.24-4.24 1.41 1.41-5.64 5.66z" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-1.5">Built-in Xray VPN &amp; Anti-DPI</h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              uTLS fingerprint, TLS fragmentation, Clean-IP chaining, and automatic failover on drops.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-teal-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-teal-400 drop-shadow-[0_0_8px_rgba(45,212,191,0.4)]" viewBox="0 0 24 24" fill="currentColor">
+                <rect x="3" y="13" width="3.5" height="8" rx="1.2" />
+                <rect x="10.25" y="9" width="3.5" height="12" rx="1.2" />
+                <rect x="17.5" y="4" width="3.5" height="17" rx="1.2" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-1.5">Diagnostics &amp; Tools</h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              <code>doctor</code> and <code>check-ip</code> verify CA trust, TUN conflicts, Geo-IP, and CloudCode reachability.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-amber-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-amber-400 drop-shadow-[0_0_8px_rgba(251,191,36,0.35)]" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-1.5">DPAPI &amp; 0600 Credential Lock</h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              Account snapshots &amp; rollbacks are encrypted with Windows DPAPI or <code>0600</code> POSIX locks.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-indigo-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-indigo-400 drop-shadow-[0_0_8px_rgba(129,140,248,0.4)]" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M19.14 12.94c.04-.31.06-.63.06-.94 0-.31-.02-.63-.06-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.49.49 0 00-.59-.22l-2.39.96a7.03 7.03 0 00-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 00-.59.22L2.74 8.87a.48.48 0 00.12.61l2.03 1.58c-.05.31-.07.63-.07.94s.02.63.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 00-.12-.61l-2.01-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 010 7.2z" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-1.5">Desktop, Headless &amp; VPS</h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              Web UI (EN/FA/RU), live Terminal Dashboard, and SSH-friendly numbered CLI menu.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-yellow-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-yellow-400 drop-shadow-[0_0_8px_rgba(250,204,21,0.4)]" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M13 2L3 14h7l-1 8 10-12h-7l1-8z" />
+              </svg>
+            </div>
+            <h3 class="text-[15px] font-bold text-white mb-1.5">Zero Dependencies</h3>
+            <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
+              Pure Go static binary (<code>CGO_ENABLED=0</code>) — no Python, Node, or OpenSSL needed.
+            </p>
+          </article>
+        </div>
+      </div>
     </section>
 
-    <footer>
-      <p>
-        <a href="https://github.com/javadSharifi/AgyConnect">GitHub Repository</a> ·
-        <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.fa.md">راهنمای فارسی</a> ·
-        <a href="https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md">Security Policy</a> ·
-        <a href="https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2">pkg.go.dev</a> ·
-        <a href="https://t.me/+oaiLS5lL1bk3OTk0">Telegram Support</a>
-      </p>
+    <!-- =================================================================== -->
+    <!-- SECTION: HOW IT WORKS                                               -->
+    <!-- =================================================================== -->
+    <section id="how-it-works" class="py-14 lg:py-16">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+        <div class="lg:col-span-4 space-y-4">
+          <div class="text-[11px] font-bold tracking-[0.16em] text-blue-400 uppercase">
+            HOW IT WORKS
+          </div>
+          <h2 class="text-2xl sm:text-[28px] font-bold text-white leading-tight tracking-tight">
+            Simple. Powerful.<br />Effective.
+          </h2>
+          <p class="text-sm text-slate-400 leading-relaxed">
+            A selective 3-host MITM proxy paired with built-in Xray/V2Ray Anti-DPI routing and atomic CloudCode account switching.
+          </p>
+          <div class="pt-1">
+            <a
+              href="https://github.com/javadSharifi/AgyConnect#how-it-works-architecture"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#0a1224] hover:bg-[#111e38] border border-slate-700/80 hover:border-cyan-400/50 text-xs sm:text-sm font-medium text-white transition-all"
+            >
+              <span>Read Architecture Docs</span>
+              <span>→</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="lg:col-span-8">
+          <div class="rounded-2xl bg-[#081021]/90 border border-slate-800/90 p-6 sm:p-8 flex flex-col xl:flex-row items-center justify-between gap-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+
+            <div class="flex items-start sm:items-center justify-center gap-3 sm:gap-5 flex-wrap sm:flex-nowrap">
+              <div class="flex flex-col items-center text-center w-24">
+                <div class="w-16 h-16 rounded-2xl bg-[#0c162c] border border-blue-500/35 flex items-center justify-center shadow-[0_0_24px_rgba(59,130,246,0.16)] mb-3">
+                  <svg class="w-8 h-8 text-sky-400" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M12 12c2.76 0 5-2.24 5-5s-2.24-5-5-5-5 2.24-5 5 2.24 5 5 5zm0 2c-3.33 0-10 1.67-10 5v2h20v-2c0-3.33-6.67-5-10-5z" />
+                  </svg>
+                </div>
+                <div class="text-xs sm:text-[13px] font-bold text-white leading-tight">Your<br />Device</div>
+              </div>
+
+              <div class="pt-5 sm:pt-0 sm:-mt-8 text-cyan-400">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6l6 6-6 6" />
+                </svg>
+              </div>
+
+              <div class="flex flex-col items-center text-center w-28">
+                <div class="w-16 h-16 rounded-2xl bg-[#0b1831] border border-cyan-400/60 flex items-center justify-center shadow-[0_0_28px_rgba(34,211,238,0.28)] mb-3">
+                  <svg class="w-10 h-10" viewBox="0 0 44 44" fill="none">
+                    <defs>
+                      <linearGradient id="flowLogoGrad" x1="6" y1="6" x2="38" y2="38" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#22d3ee" />
+                        <stop offset="55%" stop-color="#3b82f6" />
+                        <stop offset="100%" stop-color="#a855f7" />
+                      </linearGradient>
+                    </defs>
+                    <path d="M22 7L10 35H16.2L18.7 28.8H25.5L28 35H34.2L22 7ZM20.4 24L22.1 19.2L23.8 24H20.4Z" fill="url(#flowLogoGrad)" />
+                    <ellipse cx="22" cy="23" rx="16.5" ry="6.2" transform="rotate(-24 22 23)" stroke="#38bdf8" stroke-width="2" />
+                    <circle cx="34" cy="14" r="2" fill="#22d3ee" />
+                  </svg>
+                </div>
+                <div class="text-xs sm:text-[13px] font-bold text-white leading-tight">AgyConnect</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">(Proxy + VPN)</div>
+              </div>
+
+              <div class="pt-5 sm:pt-0 sm:-mt-8 text-cyan-400">
+                <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6l6 6-6 6" />
+                </svg>
+              </div>
+
+              <div class="flex flex-col items-center text-center w-24">
+                <div class="w-16 h-16 rounded-2xl bg-[#0c162c] border border-slate-700/80 flex items-center justify-center shadow-[0_0_20px_rgba(15,23,42,0.5)] mb-3">
+                  <svg class="w-8 h-8" viewBox="0 0 24 24">
+                    <path fill="#4285F4" d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"/>
+                    <path fill="#FBBC05" d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62H1.29A11.996 11.996 0 000 12c0 1.94.46 3.77 1.29 5.38l3.98-3.09z"/>
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+                  </svg>
+                </div>
+                <div class="text-xs sm:text-[13px] font-bold text-white leading-tight">Google<br />Antigravity</div>
+              </div>
+            </div>
+
+            <ul class="space-y-3 text-xs sm:text-[13px] text-slate-300 shrink-0">
+              <li class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+                </svg>
+                <span>Strip <code>ineligibleTiers</code> on 3 CloudCode hosts</span>
+              </li>
+              <li class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+                </svg>
+                <span>Bypass DPI with uTLS &amp; TLS Fragmentation</span>
+              </li>
+              <li class="flex items-center gap-2.5">
+                <svg class="w-4 h-4 text-emerald-400 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/>
+                </svg>
+                <span>Raw TCP passthrough for all other traffic</span>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SECTION: SECURITY & PRIVACY                                         -->
+    <!-- =================================================================== -->
+    <section id="security" class="py-12 lg:py-16">
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
+        <div class="lg:col-span-6 flex flex-col sm:flex-row items-center sm:items-start gap-6 sm:gap-7">
+          <div class="relative w-36 h-40 shrink-0 flex items-center justify-center">
+            <div class="absolute inset-0 rounded-full bg-[radial-gradient(circle,rgba(34,211,238,0.28)_0%,rgba(37,99,235,0.12)_50%,transparent_75%)] blur-xl"></div>
+            <svg class="relative w-36 h-40 drop-shadow-[0_0_24px_rgba(34,211,238,0.45)]" viewBox="0 0 160 180" fill="none">
+              <defs>
+                <linearGradient id="shieldOuterStroke" x1="20" y1="15" x2="140" y2="165" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.7" />
+                  <stop offset="50%" stop-color="#2563eb" stop-opacity="0.3" />
+                  <stop offset="100%" stop-color="#22d3ee" stop-opacity="0.6" />
+                </linearGradient>
+                <linearGradient id="shieldFill" x1="80" y1="22" x2="80" y2="152" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.45" />
+                  <stop offset="60%" stop-color="#1d4ed8" stop-opacity="0.35" />
+                  <stop offset="100%" stop-color="#06b6d4" stop-opacity="0.18" />
+                </linearGradient>
+                <linearGradient id="shieldNeonBorder" x1="35" y1="22" x2="125" y2="152" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stop-color="#67e8f9" />
+                  <stop offset="50%" stop-color="#3b82f6" />
+                  <stop offset="100%" stop-color="#22d3ee" />
+                </linearGradient>
+              </defs>
+              <path d="M80 6L146 31V82C146 126 118 158 80 172C42 158 14 126 14 82V31L80 6Z" stroke="url(#shieldOuterStroke)" stroke-width="1.2" opacity="0.4" />
+              <path d="M80 16L136 37V82C136 120 112 148 80 160C48 148 24 120 24 82V37L80 16Z" stroke="url(#shieldOuterStroke)" stroke-width="1.5" opacity="0.7" />
+              <path d="M80 26L126 44V82C126 114 106 138 80 149C54 138 34 114 34 82V44L80 26Z" fill="url(#shieldFill)" stroke="url(#shieldNeonBorder)" stroke-width="2.6" />
+              <path d="M80 35L117 49.5V81C117 107.5 101 127.5 80 137C59 127.5 43 107.5 43 81V49.5L80 35Z" fill="rgba(6,182,212,0.12)" stroke="rgba(103,232,249,0.35)" stroke-width="1" />
+              <path d="M63 87L75 99L99 73" stroke="#67e8f9" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+
+          <div class="space-y-3 text-center sm:text-left">
+            <div class="text-[11px] font-bold tracking-[0.16em] text-blue-400 uppercase">
+              SECURITY &amp; PRIVACY
+            </div>
+            <h2 class="text-2xl sm:text-[28px] font-bold text-white leading-tight tracking-tight">
+              Your Privacy,<br />Our Priority
+            </h2>
+            <p class="text-sm text-slate-400 leading-relaxed max-w-sm">
+              AgyConnect enforces minimal privilege, local-only Root CA keys, loopback token auth, and strict 3-host MITM isolation.
+            </p>
+            <a
+              href="https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors pt-0.5"
+            >
+              <span>Read SECURITY.md</span>
+              <span>→</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="lg:col-span-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-cyan-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-sky-400" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z" />
+              </svg>
+            </div>
+            <h3 class="text-sm font-bold text-white mb-1.5">Limited Scope</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              Only 3 CloudCode hosts on port 443 are inspected; everything else is raw TCP.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-indigo-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M17.94 17.94A10.07 10.07 0 0112 20c-7 0-11-8-11-8a18.45 18.45 0 015.06-5.94M9.9 4.24A9.12 9.12 0 0112 4c7 0 11 8 11 8a18.5 18.5 0 01-2.16 3.19m-6.72-1.07a3 3 0 11-4.24-4.24" />
+                <line x1="1" y1="1" x2="23" y2="23" stroke-linecap="round" />
+              </svg>
+            </div>
+            <h3 class="text-sm font-bold text-white mb-1.5">No Data Collection</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              Local-only JWT decoding and local CA keys; zero telemetry or third-party tracking.
+            </p>
+          </article>
+
+          <article class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-blue-500/40 p-5 transition-all duration-300 hover:-translate-y-0.5">
+            <div class="mb-3.5">
+              <svg class="w-6 h-6 text-sky-400" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" />
+              </svg>
+            </div>
+            <h3 class="text-sm font-bold text-white mb-1.5">Verified Binaries</h3>
+            <p class="text-xs text-slate-400 leading-relaxed">
+              <code>install.sh</code>, <code>install-xray</code>, and self-updates verify SHA-256 digests.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- SECTION: FAQ & COMMUNITY BANNER CARDS                               -->
+    <!-- =================================================================== -->
+    <section id="faq" class="py-8 pb-16">
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+        <!-- FAQ Card -->
+        <div class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-slate-700 p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors">
+          <div class="flex items-center gap-4">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-blue-500/25 to-indigo-600/25 border border-blue-400/35 flex items-center justify-center shrink-0 shadow-[0_0_18px_rgba(59,130,246,0.2)]">
+              <svg class="w-6 h-6 text-blue-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="9" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="M9.09 9a3 3 0 015.83 1c0 2-3 3-3 3" />
+                <circle cx="12" cy="17" r="0.8" fill="currentColor" />
+              </svg>
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-white">Frequently Asked Questions</h3>
+              <p class="text-xs text-slate-400 mt-0.5">
+                Quick answers about UNSUPPORTED_LOCATION, 403, and account switching.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onclick="openFaqModal()"
+            class="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0e1930] hover:bg-[#162544] border border-slate-700 hover:border-cyan-400/50 text-xs font-semibold text-white transition-all"
+          >
+            <span>View FAQ</span>
+            <span>→</span>
+          </button>
+        </div>
+
+        <!-- Community Card -->
+        <div id="community" class="rounded-2xl bg-[#0a1224]/90 border border-slate-800/90 hover:border-slate-700 p-5 sm:p-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-colors">
+          <div class="flex items-center gap-4">
+            <div class="w-12 h-12 rounded-xl bg-gradient-to-br from-sky-500/25 to-blue-600/25 border border-sky-400/35 flex items-center justify-center shrink-0 shadow-[0_0_18px_rgba(56,189,248,0.2)]">
+              <svg class="w-6 h-6 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="9" />
+                <path stroke-linecap="round" d="M12 11v5M12 8h.01" />
+              </svg>
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-white">Join Our Community</h3>
+              <p class="text-xs text-slate-400 mt-0.5">
+                Get updates, share feedback, and get help on Telegram &amp; GitHub.
+              </p>
+            </div>
+          </div>
+
+          <!-- Social Icon Links -->
+          <div class="flex items-center gap-2.5 shrink-0">
+            <a
+              href="https://github.com/javadSharifi/AgyConnect/discussions"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="GitHub Discussions"
+              class="w-9 h-9 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-slate-700/80 flex items-center justify-center text-white transition-all hover:scale-105"
+            >
+              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
+                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+              </svg>
+            </a>
+
+            <a
+              href="https://t.me/+oaiLS5lL1bk3OTk0"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Telegram Support Group"
+              class="w-9 h-9 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/40 flex items-center justify-center text-sky-400 transition-all hover:scale-105"
+            >
+              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
+                <path d="M21.94 4.66c.29-1.23-.44-1.71-1.24-1.41L2.64 10.22c-1.23.48-1.21 1.18-.21 1.49l4.62 1.44 10.74-6.77c.51-.31.97-.14.59.2L9.7 14.43l-.33 4.86c.48 0 .69-.22.96-.48l2.31-2.24 4.8 3.55c.88.49 1.52.24 1.74-.82l2.76-14.64z" />
+              </svg>
+            </a>
+
+            <a
+              href="mailto:mohammadjavadsharifi98@gmail.com"
+              aria-label="Contact via Email"
+              class="w-9 h-9 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-slate-700/80 flex items-center justify-center text-slate-200 transition-all hover:scale-105"
+            >
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 8l7.89 5.26a2 2 0 002.22 0L21 8M5 19h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
+              </svg>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- BOTTOM AURORA GLOW WAVE & FOOTER                                      -->
+  <!-- ===================================================================== -->
+  <div class="relative overflow-hidden">
+    <div class="pointer-events-none relative h-12 w-full overflow-hidden" aria-hidden="true">
+      <div class="absolute inset-x-0 bottom-0 h-20 bg-[radial-gradient(ellipse_70%_80%_at_50%_100%,rgba(6,182,212,0.34)_0%,rgba(37,99,235,0.2)_45%,transparent_80%)]"></div>
+      <svg class="absolute bottom-0 left-0 w-full h-14" viewBox="0 0 1440 60" fill="none" preserveAspectRatio="none">
+        <defs>
+          <linearGradient id="footerWaveGrad" x1="0" y1="30" x2="1440" y2="30" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.1" />
+            <stop offset="35%" stop-color="#2563eb" stop-opacity="0.65" />
+            <stop offset="68%" stop-color="#06b6d4" stop-opacity="0.7" />
+            <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.15" />
+          </linearGradient>
+        </defs>
+        <path d="M0 45 C 340 12, 740 58, 1140 26 C 1290 14, 1380 28, 1440 34 L 1440 60 L 0 60 Z" fill="url(#footerWaveGrad)" opacity="0.28" />
+        <path d="M0 45 C 340 12, 740 58, 1140 26 C 1290 14, 1380 28, 1440 34" stroke="url(#footerWaveGrad)" stroke-width="1.5" />
+      </svg>
+    </div>
+
+    <footer class="relative z-10 border-t border-cyan-500/20 bg-[#030712]">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 flex flex-col md:flex-row items-center justify-between gap-6">
+        <div class="flex flex-col items-center md:items-start gap-1.5">
+          <div class="flex items-center gap-2.5">
+            <svg class="w-8 h-8 shrink-0" viewBox="0 0 44 44" fill="none">
+              <path d="M22 7L10 35H16.2L18.7 28.8H25.5L28 35H34.2L22 7ZM20.4 24L22.1 19.2L23.8 24H20.4Z" fill="url(#logoGradA)" />
+              <ellipse cx="22" cy="23" rx="17" ry="6.5" transform="rotate(-24 22 23)" stroke="url(#logoOrbit)" stroke-width="2" stroke-dasharray="62 18" />
+              <circle cx="34.5" cy="14" r="2.3" fill="#38bdf8" />
+            </svg>
+            <span class="text-white font-bold text-base tracking-tight">AgyConnect</span>
+            <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-blue-500/15 text-blue-400 border border-blue-400/30">v2.2</span>
+          </div>
+          <p class="text-[11px] text-slate-500">Connect. Access. Go Further.</p>
+        </div>
+
+        <nav class="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium text-slate-300" aria-label="Footer Navigation">
+          <a href="#features" class="hover:text-white transition-colors">Features</a>
+          <a href="#security" class="hover:text-white transition-colors">Security</a>
+          <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.fa.md" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">فارسی</a>
+          <button type="button" onclick="openFaqModal()" class="hover:text-white transition-colors">FAQ</button>
+          <a href="https://github.com/javadSharifi/AgyConnect/releases" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">Releases</a>
+          <a href="https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2" target="_blank" rel="noopener noreferrer" class="hover:text-white transition-colors">pkg.go.dev</a>
+          <a href="https://javadsharifi.github.io/AgyConnect/llms.txt" class="hover:text-white transition-colors">llms.txt</a>
+        </nav>
+
+        <div class="text-xs text-slate-400 flex items-center gap-1.5">
+          <span>Made with</span>
+          <span class="text-rose-500 text-sm leading-none" aria-label="love">❤️</span>
+          <span>for the community</span>
+        </div>
+      </div>
     </footer>
   </div>
+
+  <!-- ===================================================================== -->
+  <!-- INTERACTIVE DOWNLOAD MODAL (REAL RELEASE LINKS)                       -->
+  <!-- ===================================================================== -->
+  <div id="downloadModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-md rounded-2xl bg-[#0a1224] border border-cyan-500/30 shadow-[0_25px_70px_rgba(0,0,0,0.7)] p-6 relative max-h-[90vh] overflow-y-auto">
+      <button type="button" onclick="closeModal('downloadModal')" class="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/5">
+        ✕
+      </button>
+      <div class="flex items-center gap-2.5 mb-2">
+        <span class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-semibold">Latest Release</span>
+      </div>
+      <h3 class="text-xl font-bold text-white mb-1">Download AgyConnect v2</h3>
+      <p class="text-xs text-slate-400 mb-5">Select your operating system package below. Single static Go binaries (SHA-256 verified).</p>
+
+      <div class="space-y-2.5">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+          <div>
+            <div class="text-sm font-semibold text-white">Windows PC (64-bit)</div>
+            <div class="text-[11px] text-slate-400">Windows 10/11 (amd64) · Double-click .exe</div>
+          </div>
+          <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
+        </a>
+
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+          <div>
+            <div class="text-sm font-semibold text-white">Windows ARM64</div>
+            <div class="text-[11px] text-slate-400">Surface Pro X &amp; Snapdragon Copilot+ PCs</div>
+          </div>
+          <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
+        </a>
+
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.zip" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+          <div>
+            <div class="text-sm font-semibold text-white">macOS Apple Silicon</div>
+            <div class="text-[11px] text-slate-400">M1–M5+ (arm64) · Includes Install-Mac.command</div>
+          </div>
+          <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
+        </a>
+
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.zip" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+          <div>
+            <div class="text-sm font-semibold text-white">macOS Intel</div>
+            <div class="text-[11px] text-slate-400">Intel Macs (amd64) · Includes Install-Mac.command</div>
+          </div>
+          <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
+        </a>
+
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+          <div>
+            <div class="text-sm font-semibold text-white">Linux PC &amp; VPS (64-bit)</div>
+            <div class="text-[11px] text-slate-400">amd64 (.tar.gz) · Desktop &amp; Headless</div>
+          </div>
+          <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
+        </a>
+
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+          <div>
+            <div class="text-sm font-semibold text-white">Linux ARM64</div>
+            <div class="text-[11px] text-slate-400">Raspberry Pi &amp; ARM64 servers (.tar.gz)</div>
+          </div>
+          <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
+        </a>
+      </div>
+
+      <div class="mt-4 pt-3 border-t border-slate-800">
+        <div class="text-[11px] text-slate-400 mb-1.5">1-Line macOS / Linux / VPS Install:</div>
+        <code class="block text-[10px] bg-[#060b16] border border-slate-800 rounded-lg p-2.5 text-cyan-300 select-all break-all">
+          curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+        </code>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- INTERACTIVE FAQ MODAL                                                 -->
+  <!-- ===================================================================== -->
+  <div id="faqModal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+    <div class="w-full max-w-lg rounded-2xl bg-[#0a1224] border border-blue-500/30 shadow-[0_25px_70px_rgba(0,0,0,0.7)] p-6 relative max-h-[85vh] overflow-y-auto">
+      <button type="button" onclick="closeModal('faqModal')" class="absolute top-4 right-4 text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/5">
+        ✕
+      </button>
+      <h3 class="text-xl font-bold text-white mb-1">Frequently Asked Questions</h3>
+      <p class="text-xs text-slate-400 mb-5">Quick answers about how AgyConnect works safely on your machine.</p>
+
+      <div class="space-y-3 text-sm">
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">How does AgyConnect fix UNSUPPORTED_LOCATION, 403 &amp; Error 1008?</div>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            When Antigravity or <code>agy</code> CLI queries <code>/v1internal:loadCodeAssist</code>, AgyConnect's local selective MITM proxy strips <code>ineligibleTiers</code> and <code>ineligible_tiers</code> and routes traffic through a verified Clean-IP or Anti-DPI Xray/V2Ray node.
+          </p>
+        </div>
+
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">Does AgyConnect inspect my general browsing traffic?</div>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            No. Strict 3-host scope isolation ensures only <code>daily-cloudcode-pa.googleapis.com</code>, <code>cloudcode-pa.googleapis.com</code>, and <code>autopush-cloudcode-pa.googleapis.com</code> on port 443 are inspected. All other traffic passes through as raw TCP.
+          </p>
+        </div>
+
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">How does the 4-Store Multi-Account Switcher work?</div>
+          <p class="text-xs text-slate-400 leading-relaxed">
+            It snapshots and atomically syncs OS Keyring, <code>.gemini</code> files, <code>app_storage.json</code>, and SQLite <code>state.vscdb</code> under OS file locks with DPAPI/<code>0600</code> protection and automatic rollback.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- CUSTOM TOAST NOTIFICATION                                             -->
+  <!-- ===================================================================== -->
+  <div
+    id="toastContainer"
+    class="fixed bottom-5 right-5 z-50 pointer-events-none opacity-0 translate-y-3 transition-all duration-300"
+    role="status"
+    aria-live="polite"
+  >
+    <div class="flex items-center gap-2.5 px-4 py-3 rounded-xl bg-[#0b152c]/95 border border-cyan-400/40 shadow-[0_12px_35px_rgba(0,0,0,0.6)] text-xs sm:text-sm font-medium text-white backdrop-blur-md">
+      <span class="w-2 h-2 rounded-full bg-cyan-400 shadow-[0_0_8px_#22d3ee]"></span>
+      <span id="toastMessage">Ready</span>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- JAVASCRIPT INTERACTIVITY                                              -->
+  <!-- ===================================================================== -->
+  <script>
+    let toastTimer = null;
+
+    function showToast(message) {
+      try {
+        const container = document.getElementById('toastContainer');
+        const msgEl = document.getElementById('toastMessage');
+        if (!container || !msgEl) return;
+
+        msgEl.textContent = message;
+        container.classList.remove('opacity-0', 'translate-y-3');
+        container.classList.add('opacity-100', 'translate-y-0');
+
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          container.classList.remove('opacity-100', 'translate-y-0');
+          container.classList.add('opacity-0', 'translate-y-3');
+        }, 3000);
+      } catch (err) {
+        console.error('Toast error:', err);
+      }
+    }
+
+    function openDownloadModal() {
+      const modal = document.getElementById('downloadModal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function openFaqModal() {
+      const modal = document.getElementById('faqModal');
+      if (modal) {
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+      }
+    }
+
+    function closeModal(id) {
+      const modal = document.getElementById(id);
+      if (modal) {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+      }
+    }
+
+    function selectMockupTab(btn, tabName) {
+      try {
+        document.querySelectorAll('.mockup-tab').forEach((el) => {
+          el.className =
+            'mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all';
+        });
+        btn.className =
+          'mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-gradient-to-r from-blue-600/35 to-cyan-500/20 border border-cyan-400/40 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.18)] text-left transition-all';
+        showToast(`Dashboard preview: ${tabName}`);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function triggerLaunchAntigravity() {
+      const btn = document.getElementById('launchAntigravityBtn');
+      const subtitle = document.getElementById('proxySubtitle');
+      const stateLabel = document.getElementById('proxyStateLabel');
+      if (!btn) return;
+
+      btn.innerHTML = '<span>✓ Antigravity Connected</span>';
+      if (subtitle) subtitle.textContent = 'Google Antigravity tunnel active';
+      if (stateLabel) stateLabel.textContent = 'Live';
+      showToast('Google Antigravity launched securely via Local MITM Proxy');
+
+      setTimeout(() => {
+        btn.innerHTML =
+          '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c3.5 2.5 5.5 6.5 5.5 11.5l2.5 2.5v2l-4-1.5-2 2.5h-4l-2-2.5-4 1.5v-2l2.5-2.5C6.5 9 8.5 5 12 2.5zm0 5.5a2 2 0 100 4 2 2 0 000-4z"/></svg><span>Launch Antigravity</span>';
+        if (subtitle) subtitle.textContent = 'Your connection is protected';
+        if (stateLabel) stateLabel.textContent = 'Active';
+      }, 3200);
+    }
+
+    function resetProxyMockup() {
+      const switchText = document.getElementById('switchProxyText');
+      if (switchText) {
+        switchText.textContent = 'Resetting...';
+        switchText.className = 'text-cyan-400 font-medium';
+        setTimeout(() => {
+          switchText.textContent = 'Optional';
+          switchText.className = 'text-slate-500 font-medium';
+        }, 1200);
+      }
+      showToast('Local MITM Proxy settings reset cleanly');
+    }
+
+    function selectVpnNode(row, nodeLabel) {
+      document.querySelectorAll('.vpn-row').forEach((r) => {
+        r.classList.remove('bg-cyan-500/10');
+      });
+      row.classList.add('bg-cyan-500/10');
+      showToast(`Routed VPN Pool to ${nodeLabel}`);
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+      const mobileBtn = document.getElementById('mobileMenuBtn');
+      const mobileMenu = document.getElementById('mobileMenu');
+
+      if (mobileBtn && mobileMenu) {
+        mobileBtn.addEventListener('click', () => {
+          mobileMenu.classList.toggle('hidden');
+        });
+      }
+
+      ['downloadModal', 'faqModal'].forEach((id) => {
+        const modal = document.getElementById(id);
+        if (modal) {
+          modal.addEventListener('click', (e) => {
+            if (e.target === modal) closeModal(id);
+          });
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') {
+          closeModal('downloadModal');
+          closeModal('faqModal');
+        }
+      });
+    });
+  </script>
 </body>
 </html>
