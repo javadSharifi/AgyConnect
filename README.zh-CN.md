@@ -18,7 +18,12 @@
 
 **语言:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
+**项目文档:** [文档主页与 `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [Go 参考 (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+
 </div>
+
+> **什么是 AgyConnect v2？**  
+> **AgyConnect** 是一款基于 Go (`CGO_ENABLED=0`) 的单文件工具，支持 **macOS、Windows 与 Linux**，为 **Google Antigravity**（`agy` CLI 与桌面端）、**Gemini API** 及 **Google AI Studio** 提供选择性局部 MITM 代理、内置 **Xray/V2Ray Anti-DPI VPN** 与 **4 存储原子多账号切换器**，可解决 `UNSUPPORTED_LOCATION`、`"User location is not supported for the API use"`、`HTTP 403`、`400 FAILED_PRECONDITION` 与 `Error 1008` 等地区限制问题。
 
 ---
 
@@ -281,8 +286,8 @@ agyconnect account doctor                  # 检查 4 个凭证存储区是否�
 
 ## 常见问题 (FAQ)
 
-### AgyConnect v2 如何解决 Google Antigravity 的 `UNSUPPORTED_LOCATION`？
-当 Antigravity 或 `agy` CLI 请求 Google CloudCode 的 `/v1internal:loadCodeAssist` 接口时，AgyConnect 的本地选择性 MITM 代理会从 JSON 响应中移除 `ineligibleTiers` 和 `ineligible_tiers` 字段，并配合健康的代理/VPN 节点转发流量，从而使 Antigravity 正常识别会话资格。
+### AgyConnect v2 如何解决 Google Antigravity 的 `UNSUPPORTED_LOCATION` 与 `"User location is not supported for the API use"`？
+当 Antigravity 或 `agy` CLI 请求 Google CloudCode 的 `/v1internal:loadCodeAssist` 接口时，AgyConnect 的本地选择性 MITM 代理会从 JSON 响应中移除 `ineligibleTiers` 和 `ineligible_tiers` 字段，并配合健康的 Clean-IP / Anti-DPI 代理节点转发流量，从而绕过 `HTTP 403`、`400 FAILED_PRECONDITION` 和 `Error 1008` 等地区限制。
 
 ### AgyConnect 安全吗？它会解密我所有的 HTTPS 流量吗？
 不会。AgyConnect v2 强制执行**严格的 3 域名 MITM 白名单**：仅解密 `443` 端口上的 `daily-cloudcode-pa.googleapis.com`、`cloudcode-pa.googleapis.com` 和 `autopush-cloudcode-pa.googleapis.com`。所有其他域名和端口均通过原始 TCP 直接透传。本地根证书私钥永远不会离开您的设备。详情请参阅 [SECURITY.md](SECURITY.md)。
@@ -300,6 +305,10 @@ agyconnect account doctor                  # 检查 4 个凭证存储区是否�
 需要 **Go 1.23+**（CI 使用 **Go 1.25**）：
 
 ```bash
+# 使用 Go 直接安装
+go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest
+
+# 或从源码克隆构建
 git clone https://github.com/javadSharifi/AgyConnect.git
 cd AgyConnect
 

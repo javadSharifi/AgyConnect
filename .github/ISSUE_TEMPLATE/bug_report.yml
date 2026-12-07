@@ -22,9 +22,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: AgyConnect & Python Version
-      description: Output of `python3 --version` and your AgyConnect release/commit.
-      placeholder: "e.g., Python 3.12.1, AgyConnect main / v1.x"
+      label: AgyConnect Version & Commit
+      description: Output of `agyconnect version` (or your downloaded release tag).
+      placeholder: "e.g., v2.2.2 (abc1234)"
     validations:
       required: true
 
@@ -33,11 +33,12 @@ body:
     attributes:
       label: Affected Area
       options:
-        - Local Proxy / Region Fix
-        - Built-in V2Ray VPN / Scanner
-        - Account Switcher
-        - Control Center TUI / Classic Menu
-        - Installer / Launcher (Start-Mac / Start-Windows / Start-Linux)
+        - Local Selective MITM Proxy / Region Fix
+        - Built-in Xray/V2Ray VPN / Scanner / Anti-DPI
+        - Multi-Account Switcher / Quota Check
+        - Web Control Center / Terminal Dashboard / Interactive Menu
+        - Installer / Launcher / OS Service (Install-Mac / Install-Linux / Windows .exe)
+        - CLI (`up`, `down`, `scan`, `exec`, `doctor`, `update`, etc.)
         - Other
     validations:
       required: true
@@ -65,6 +66,6 @@ body:
   - type: textarea
     id: logs
     attributes:
-      label: Relevant Logs (Sanitized)
-      description: Paste any relevant terminal output or sanitized lines from `agy-kit.log`. Remove personal IPs, configs, or tokens.
+      label: Relevant Logs & Doctor Output (Sanitized)
+      description: Paste `agyconnect doctor` output or sanitized lines from `~/.config/agy-proxy/proxy.log` (or `%USERPROFILE%\.config\agy-proxy\proxy.log`). Remove personal IPs, configs, or tokens.
       render: shell

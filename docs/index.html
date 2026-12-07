@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgyConnect v2 — Fix Google Antigravity UNSUPPORTED_LOCATION, Anti-DPI V2Ray VPN &amp; Multi-Account Switcher</title>
+  <meta name="description" content="AgyConnect v2 is a single-binary Go (CGO_ENABLED=0) launcher, selective 3-host MITM proxy, built-in Xray/V2Ray Anti-DPI VPN scanner, and 4-store atomic multi-account switcher for Google Antigravity (agy CLI &amp; Desktop), Gemini API, and Google AI Studio on macOS, Windows, and Linux. Fixes UNSUPPORTED_LOCATION, User location is not supported for the API use, HTTP 403, 400 FAILED_PRECONDITION, and Error 1008." />
+  <meta name="keywords" content="AgyConnect, Google Antigravity proxy, UNSUPPORTED_LOCATION, User location is not supported for the API use, Error 1008, 400 FAILED_PRECONDITION, Antigravity region bypass, Antigravity account switcher, V2Ray Xray Anti-DPI, Gemini API proxy, Google AI Studio proxy" />
+  <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
+
+  <!-- Open Graph / Twitter -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/" />
+  <meta property="og:title" content="AgyConnect v2 — Google Antigravity Proxy, Anti-DPI VPN &amp; Account Switcher" />
+  <meta property="og:description" content="Fix UNSUPPORTED_LOCATION, 403, and 400 FAILED_PRECONDITION for Google Antigravity (agy CLI &amp; Desktop), Gemini API, and AI Studio on Windows, macOS, and Linux." />
+  <meta property="og:image" content="https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="AgyConnect v2 — Google Antigravity Proxy, Anti-DPI VPN &amp; Account Switcher" />
+  <meta name="twitter:description" content="1-click Go binary to fix UNSUPPORTED_LOCATION, scan V2Ray/Clean-IP/Anti-DPI proxies, and switch Google Antigravity accounts safely." />
+  <meta name="twitter:image" content="https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/assets/social-preview.png" />
+
+  <!-- Structured Data (Schema.org SoftwareApplication + FAQPage) -->
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "SoftwareApplication",
+        "name": "AgyConnect v2",
+        "operatingSystem": "Windows, macOS, Linux",
+        "applicationCategory": "DeveloperApplication",
+        "softwareVersion": "2.2.2",
+        "url": "https://javadsharifi.github.io/AgyConnect/",
+        "downloadUrl": "https://github.com/javadSharifi/AgyConnect/releases/latest",
+        "codeRepository": "https://github.com/javadSharifi/AgyConnect",
+        "programmingLanguage": "Go",
+        "description": "Selective 3-host MITM proxy, built-in Xray/V2Ray Anti-DPI VPN scanner, and 4-store atomic multi-account switcher for Google Antigravity (agy CLI & Desktop), Gemini API, and Google AI Studio.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        }
+      },
+      {
+        "@type": "FAQPage",
+        "mainEntity": [
+          {
+            "@type": "Question",
+            "name": "How does AgyConnect v2 fix UNSUPPORTED_LOCATION and User location is not supported for the API use in Google Antigravity?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "When Google Antigravity or agy CLI queries /v1internal:loadCodeAssist on Google CloudCode endpoints, AgyConnect's local selective MITM proxy strips ineligibleTiers and ineligible_tiers from the JSON response and routes traffic through a verified Clean-IP or Anti-DPI Xray/V2Ray node."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Does AgyConnect decrypt all my HTTPS traffic?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "No. AgyConnect enforces a strict 3-host MITM allowlist (daily-cloudcode-pa.googleapis.com, cloudcode-pa.googleapis.com, and autopush-cloudcode-pa.googleapis.com on port 443). All other domains pass through untouched as raw TCP."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I install AgyConnect on macOS, Linux, or Windows?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Download AgyConnect-Windows-PC.exe on Windows, or run curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash on macOS and Linux."
+            }
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+
+  <style>
+    :root {
+      --bg: #0b101c;
+      --card: #121a2d;
+      --border: #24304a;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #2ea44f;
+      --cyan: #00add8;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .wrap { max-width: 980px; margin: 0 auto; padding: 48px 20px; }
+    header { text-align: center; margin-bottom: 40px; }
+    h1 { font-size: 2.3rem; margin: 12px 0 8px; }
+    .sub { color: var(--muted); font-size: 1.1rem; max-width: 760px; margin: 0 auto 24px; }
+    .cta { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+    .btn {
+      display: inline-block; padding: 11px 20px; border-radius: 8px;
+      text-decoration: none; font-weight: 600; border: 1px solid var(--border); color: var(--text);
+    }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .hero-img { width: 100%; border-radius: 12px; border: 1px solid var(--border); margin: 28px 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; margin: 24px 0; }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px;
+    }
+    .card h3 { margin-top: 0; color: #fff; }
+    pre {
+      background: #070b14; border: 1px solid var(--border); border-radius: 8px;
+      padding: 14px; overflow-x: auto; font-size: 0.92rem; color: #e2e8f0;
+    }
+    code { color: #7dd3fc; }
+    a { color: #38bdf8; }
+    footer { margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--border); color: var(--muted); font-size: 0.92rem; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <img src="https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/assets/logo.jpg" alt="AgyConnect v2 Logo" width="96" style="border-radius:18px" />
+      <h1>AgyConnect v2</h1>
+      <p class="sub">
+        Single static Go (<code>CGO_ENABLED=0</code>) launcher, selective 3-host MITM proxy, built-in <strong>Xray/V2Ray Anti-DPI VPN</strong>, and <strong>4-store atomic multi-account switcher</strong> for <strong>Google Antigravity</strong> (<code>agy</code> CLI &amp; Desktop IDE), <strong>Gemini API</strong>, and <strong>Google AI Studio</strong>.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="https://github.com/javadSharifi/AgyConnect/releases/latest">Download Latest Release</a>
+        <a class="btn" href="https://github.com/javadSharifi/AgyConnect">View on GitHub</a>
+        <a class="btn" href="https://javadsharifi.github.io/AgyConnect/llms.txt">llms.txt (AI Spec)</a>
+      </div>
+    </header>
+
+    <img class="hero-img" src="https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/assets/dashboard.jpg" alt="AgyConnect v2 Web Control Center Dashboard" />
+
+    <section>
+      <h2>Errors &amp; Blocks Solved</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>UNSUPPORTED_LOCATION &amp; 403</h3>
+          <p>Strips <code>ineligibleTiers</code> / <code>ineligible_tiers</code> on <code>/v1internal:loadCodeAssist</code> to resolve <code>UNSUPPORTED_LOCATION</code>, <em>"User location is not supported for the API use"</em>, <code>Error 1008</code>, and <code>Not Eligible</code>.</p>
+        </div>
+        <div class="card">
+          <h3>400 FAILED_PRECONDITION &amp; DPI</h3>
+          <p>Built-in Xray-core batch scanner tests <code>vless://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>ss://</code>, and Clean-IP chains directly against Antigravity, Gemini API, and AI Studio with Anti-DPI TLS fragmentation.</p>
+        </div>
+        <div class="card">
+          <h3>Multi-Account Quota Switching</h3>
+          <p>Atomically snapshots and switches OS Keyring, <code>.gemini</code>, <code>app_storage.json</code>, and SQLite <code>state.vscdb</code> under OS locks with live 5h/weekly quota tracking and automatic rollback.</p>
+        </div>
+        <div class="card">
+          <h3>Strict 3-Host Privacy</h3>
+          <p>Decrypts only <code>daily-cloudcode-pa.googleapis.com</code>, <code>cloudcode-pa.googleapis.com</code>, and <code>autopush-cloudcode-pa.googleapis.com</code> on port 443. All other traffic passes through as raw TCP.</p>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Quick Install (macOS, Linux, VPS &amp; Windows)</h2>
+      <pre><code># macOS / Linux / Headless VPS (SHA-256 verified)
+curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+agyconnect
+
+# Or install via Go 1.23+
+go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest</code></pre>
+      <p>Windows users can download <code>AgyConnect-Windows-PC.exe</code> (or <code>AgyConnect-Windows-Snapdragon.exe</code> for ARM64) from <a href="https://github.com/javadSharifi/AgyConnect/releases/latest">GitHub Releases</a> and double-click to launch.</p>
+    </section>
+
+    <section>
+      <h2>Key CLI Commands</h2>
+      <pre><code>agyconnect doctor                 # Check CA, ports, and Google/Antigravity reachability
+agyconnect install-xray           # Download SHA-256 verified Xray-core
+agyconnect scan --connect         # Benchmark free/custom proxies and connect fastest node
+agyconnect up --launch            # Start selective MITM proxy and launch Antigravity
+agyconnect exec -- agy            # Run agy CLI or any tool through AgyConnect proxy
+agyconnect account list           # List saved Google accounts and remaining quota
+agyconnect account switch &lt;name&gt;  # Switch account atomically across all 4 stores</code></pre>
+    </section>
+
+    <footer>
+      <p>
+        <a href="https://github.com/javadSharifi/AgyConnect">GitHub Repository</a> ·
+        <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.fa.md">راهنمای فارسی</a> ·
+        <a href="https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md">Security Policy</a> ·
+        <a href="https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2">pkg.go.dev</a> ·
+        <a href="https://t.me/+oaiLS5lL1bk3OTk0">Telegram Support</a>
+      </p>
+    </footer>
+  </div>
+</body>
+</html>

@@ -1,0 +1,29 @@
+# AgyConnect v2
+
+> AgyConnect v2 is a single static Go (`CGO_ENABLED=0`) launcher, strict 3-host selective MITM proxy, built-in Xray/V2Ray Anti-DPI VPN scanner, and 4-store atomic multi-account switcher for Google Antigravity (`agy` CLI & Desktop IDE), Gemini API, and Google AI Studio on macOS, Windows, and Linux.
+
+## What Problems AgyConnect v2 Solves
+- Fixes `UNSUPPORTED_LOCATION`, `"User location is not supported for the API use"`, `"Your current account is not eligible"`, `HTTP 403`, and `Error 1008` in Google Antigravity by stripping `ineligibleTiers` and `ineligible_tiers` on `/v1internal:loadCodeAssist` responses.
+- Fixes `400 FAILED_PRECONDITION` and datacenter-IP blocks by batch-scanning `vless://`, `vmess://`, `trojan://`, `ss://`, `socks5://`, `http://`, Base64 subscriptions, and Clean-IP chains (`--base`) directly against Antigravity, Gemini API, and Google AI Studio with Anti-DPI (`chrome` uTLS + `FragProxy` TLS fragmentation).
+- Prevents corrupted sessions and handles model rate limits using a 4-store atomic account switcher (OS Keyring, `.gemini`, `app_storage.json`, SQLite `state.vscdb`) with DPAPI / `0600` protection, live 5h/weekly quota checks, and automatic rollback.
+- Works on both desktop OSes (embedded Web Control Center + live terminal dashboard) and headless Linux/SSH/VPS (`agyconnect menu` and full CLI).
+
+## Security & Privacy Model
+- Strict 3-host MITM allowlist on port `443`: `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `autopush-cloudcode-pa.googleapis.com`. All other hosts/ports use raw TCP passthrough.
+- Local-only Root CA generated on first run (`~/.config/agy-proxy/ca/`).
+- Loopback-only Web UI (`127.0.0.1:8990`) protected by a per-session 32-char hex bearer token (`--listen 0.0.0.0` requires `--password`).
+- SHA-256 verification on `install.sh`, `agyconnect install-xray`, and `agyconnect update --apply`.
+
+## Quick Install
+- macOS / Linux / VPS: `curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash`
+- Windows: Download `AgyConnect-Windows-PC.exe` or `AgyConnect-Windows-Snapdragon.exe` from Releases.
+- Go install: `go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest`
+
+## Key Links
+- GitHub Repository: https://github.com/javadSharifi/AgyConnect
+- Latest Releases: https://github.com/javadSharifi/AgyConnect/releases/latest
+- English README: https://github.com/javadSharifi/AgyConnect/blob/main/README.md
+- Persian README: https://github.com/javadSharifi/AgyConnect/blob/main/README.fa.md
+- Security Policy: https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md
+- Engineering Invariants: https://github.com/javadSharifi/AgyConnect/blob/main/INVARIANTS.md
+- Go Package Reference: https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2

@@ -18,7 +18,12 @@
 
 **زبان:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
+**مستندات پروژه:** [صفحه مستندات و `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [مرجع Go (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+
 </div>
+
+> **AgyConnect v2 چیست؟**  
+> **AgyConnect** یک ابزار تک‌فایل با زبان Go (`CGO_ENABLED=0`) شامل لانچر، پروکسی محلی انتخابی، **VPN داخلی Xray/V2Ray با Anti-DPI** و **سوئیچر امن چند اکانت** برای **Google Antigravity** (نسخه دسکتاپ و `agy` CLI)، **Gemini API** و **Google AI Studio** روی **macOS، Windows و Linux** است. این ابزار خطاهای تحریم و محدودیت منطقه‌ای از جمله `UNSUPPORTED_LOCATION`، `"User location is not supported for the API use"`، `HTTP 403`، `400 FAILED_PRECONDITION` و `Error 1008` را بدون رمزگشایی سایر ترافیک‌های HTTPS شما برطرف می‌کند.
 
 ---
 
@@ -281,8 +286,13 @@ agyconnect account doctor                  # بررسی سلامت ۴ مخزن �
 
 ## سوالات متداول (FAQ)
 
-### AgyConnect v2 چطور خطای `UNSUPPORTED_LOCATION` را در Google Antigravity رفع می‌کند؟
-هنگامی که Antigravity یا `agy` CLI درخواست `/v1internal:loadCodeAssist` را به سرورهای CloudCode گوگل می‌فرستد، پروکسی انتخابی AgyConnect فیلدهای `ineligibleTiers` و `ineligible_tiers` را از پاسخ JSON حذف می‌کند. در ترکیب با یک مسیر شبکه یا VPN سالم، دسترسی بدون محدودیت برقرار می‌شود.
+### AgyConnect v2 چطور خطاهای `UNSUPPORTED_LOCATION` و `"User location is not supported for the API use"` را در Google Antigravity رفع می‌کند؟
+هنگامی که Google Antigravity یا `agy` CLI درخواست `/v1internal:loadCodeAssist` را به سرورهای CloudCode گوگل می‌فرستد، پروکسی انتخابی AgyConnect فیلدهای `ineligibleTiers` و `ineligible_tiers` را از پاسخ JSON حذف می‌کند. در ترکیب با مسیردهی از طریق نود سالم Clean-IP / Anti-DPI (که خطاهای `HTTP 403`، `400 FAILED_PRECONDITION` و `Error 1008` ناشی از آی‌پی دیتاسنتر را رفع می‌کند)، دسترسی بدون محدودیت برقرار می‌شود.
+
+### AgyConnect v2 چه خطاها و مشکلاتی را در Google Antigravity حل می‌کند؟
+- **خطای `UNSUPPORTED_LOCATION` / `Not Eligible` / `Error 1008`:** رفع با بازنویسی انتخابی پاسخ `loadCodeAssist` و مسیردهی سالم.
+- **خطای `400 FAILED_PRECONDITION` / مسدود بودن آی‌پی VPN:** رفع با اسکنر دسته‌ای Xray روی Antigravity، Gemini API و AI Studio به همراه `--anti-dpi` و `--base` (Clean-IP).
+- **محدودیت مصرف مدل‌ها و خراب شدن سشن اکانت‌ها:** رفع با **سوئیچر اتمیک ۴ مخزن** همراه با مشاهده سهمیه ۵ ساعته و هفتگی و بازگشت خودکار.
 
 ### آیا استفاده از AgyConnect امن است؟ آیا تمام ترافیک من رمزگشایی می‌شود؟
 خیر. AgyConnect v2 تنها **۳ دامنه مجاز** (`daily-cloudcode-pa.googleapis.com`، `cloudcode-pa.googleapis.com` و `autopush-cloudcode-pa.googleapis.com`) روی پورت `443` را بررسی می‌کند. سایر ترافیک‌ها به‌صورت Raw TCP عبور می‌کنند و کلید خصوصی CA هرگز از سیستم شما خارج نمی‌شود. جزئیات بیشتر در [SECURITY.md](SECURITY.md) آمده است.
@@ -300,6 +310,10 @@ agyconnect account doctor                  # بررسی سلامت ۴ مخزن �
 نیازمند **Go 1.23+** (در CI از **Go 1.25** استفاده می‌شود):
 
 ```bash
+# روش ۱: نصب مستقیم با Go
+go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest
+
+# روش ۲: کلون و ساخت از سورس
 git clone https://github.com/javadSharifi/AgyConnect.git
 cd AgyConnect
 

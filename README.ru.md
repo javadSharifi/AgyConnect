@@ -18,7 +18,12 @@
 
 **Язык:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
+**Документация:** [Сайт проекта и `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [Справочник Go (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+
 </div>
+
+> **Что такое AgyConnect v2?**  
+> **AgyConnect** — это единый статический бинарник на Go (`CGO_ENABLED=0`) с выборочным локальным прокси, встроенным **Xray/V2Ray VPN с Anti-DPI** и **атомарным переключателем аккаунтов** для **Google Antigravity** (`agy` CLI и Desktop), **Gemini API** и **Google AI Studio** на **macOS, Windows и Linux**. Решает ошибки региональных ограничений `UNSUPPORTED_LOCATION`, `"User location is not supported for the API use"`, `HTTP 403`, `400 FAILED_PRECONDITION` и `Error 1008` без расшифровки остального HTTPS-трафика.
 
 ---
 
@@ -281,8 +286,8 @@ agyconnect account doctor                  # Проверить все 4 хра�
 
 ## Часто задаваемые вопросы (FAQ)
 
-### Как AgyConnect v2 исправляет `UNSUPPORTED_LOCATION` в Google Antigravity?
-Когда Antigravity или `agy` CLI отправляет запрос `/v1internal:loadCodeAssist` на серверы CloudCode, локальный выборочный MITM-прокси удаляет `ineligibleTiers` и `ineligible_tiers` из JSON-ответа. В сочетании с рабочим прокси или VPN-узлом доступ восстанавливается.
+### Как AgyConnect v2 исправляет `UNSUPPORTED_LOCATION` и `"User location is not supported for the API use"` в Google Antigravity?
+Когда Antigravity или `agy` CLI отправляет запрос `/v1internal:loadCodeAssist` на серверы CloudCode, локальный выборочный MITM-прокси удаляет `ineligibleTiers` и `ineligible_tiers` из JSON-ответа. В сочетании с маршрутизацией через рабочий Clean-IP / Anti-DPI узел (устраняющей `HTTP 403`, `400 FAILED_PRECONDITION` и `Error 1008`) доступ восстанавливается.
 
 ### Безопасен ли AgyConnect? Расшифровывает ли он весь мой трафик?
 Нет. AgyConnect v2 использует **строгий белый список из 3 хостов**: расшифровываются только `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com` и `autopush-cloudcode-pa.googleapis.com` на порту `443`. Остальной трафик проходит как Raw TCP. Приватный ключ CA никогда не покидает ваше устройство. Подробнее см. в [SECURITY.md](SECURITY.md).
@@ -300,6 +305,10 @@ agyconnect account doctor                  # Проверить все 4 хра�
 Требуется **Go 1.23+** (в CI используется **Go 1.25**):
 
 ```bash
+# Установка напрямую через Go
+go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest
+
+# Или сборка из исходников
 git clone https://github.com/javadSharifi/AgyConnect.git
 cd AgyConnect
 

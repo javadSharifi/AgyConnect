@@ -18,7 +18,12 @@
 
 **Language:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
+**Project Docs:** [Documentation & `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [Go Reference (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+
 </div>
+
+> **What is AgyConnect v2?**  
+> **AgyConnect** is a single static Go (`CGO_ENABLED=0`) launcher, selective local proxy, built-in **Xray/V2Ray Anti-DPI VPN**, and **multi-account switcher** for **Google Antigravity** (`agy` CLI & Desktop IDE), **Gemini API**, and **Google AI Studio** on **macOS, Windows, and Linux**. It resolves region & eligibility blocks including `UNSUPPORTED_LOCATION`, `"User location is not supported for the API use"`, `"Your current account is not eligible"`, `HTTP 403`, `400 FAILED_PRECONDITION`, and `Error 1008` without decrypting unrelated HTTPS traffic.
 
 ---
 
@@ -281,8 +286,13 @@ For full details and private vulnerability reporting, see [SECURITY.md](SECURITY
 
 ## Frequently Asked Questions (FAQ)
 
-### How does AgyConnect v2 fix `UNSUPPORTED_LOCATION` in Google Antigravity?
-When Antigravity or `agy` CLI queries `/v1internal:loadCodeAssist` on Google's CloudCode endpoints, AgyConnect's local selective MITM proxy strips `ineligibleTiers` and `ineligible_tiers` from the JSON response. Combined with routing through a healthy proxy/VPN node, Antigravity sees an eligible session.
+### How does AgyConnect v2 fix `UNSUPPORTED_LOCATION` and `"User location is not supported for the API use"` in Google Antigravity?
+When Google Antigravity or `agy` CLI queries `/v1internal:loadCodeAssist` on Google's CloudCode endpoints, AgyConnect's local selective MITM proxy strips `ineligibleTiers` and `ineligible_tiers` from the JSON response. Combined with routing through a healthy Clean-IP / Anti-DPI Xray/V2Ray node (preventing datacenter-IP `HTTP 403`, `400 FAILED_PRECONDITION`, and `Error 1008` region blocks), Antigravity sees an eligible session.
+
+### What Google Antigravity errors and workflows does AgyConnect v2 solve?
+- **`UNSUPPORTED_LOCATION` / `Not Eligible` / `Error 1008`:** Fixed via selective CloudCode `loadCodeAssist` response rewriting + healthy upstream routing.
+- **`400 FAILED_PRECONDITION` / blocked VPN or datacenter IPs:** Fixed via the built-in Xray batch scanner testing proxies directly against Antigravity, Gemini API, and Google AI Studio, plus `--anti-dpi` and `--base` Clean-IP chaining.
+- **Model rate limits & broken account sessions:** Fixed via the **4-Store Atomic Account Switcher** with live 5h & weekly quota inspection and automatic rollback.
 
 ### Is AgyConnect safe? Does it decrypt all my HTTPS traffic?
 No. AgyConnect v2 enforces a **strict 3-host MITM allowlist**: only `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `autopush-cloudcode-pa.googleapis.com` on port `443` are decrypted. All other domains and ports are forwarded via raw TCP passthrough. Your local CA private key never leaves your device. See [SECURITY.md](SECURITY.md) for full details.
@@ -300,6 +310,10 @@ Install via `curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnec
 Requires **Go 1.23+** (CI uses **Go 1.25**):
 
 ```bash
+# Option 1: Install directly with Go
+go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest
+
+# Option 2: Clone and build from source
 git clone https://github.com/javadSharifi/AgyConnect.git
 cd AgyConnect
 
