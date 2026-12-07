@@ -181,6 +181,22 @@ func TestTokenExtractionAndGoKeyringPrefix(t *testing.T) {
 	}
 }
 
+func TestNormalizeKeyringSecret(t *testing.T) {
+	plain := `{"token":{"access_token":"at","refresh_token":"rt"}}`
+	once := GoKeyringPrefix + base64.StdEncoding.EncodeToString([]byte(plain))
+	twice := GoKeyringPrefix + base64.StdEncoding.EncodeToString([]byte(once))
+
+	if got := normalizeKeyringSecret(plain); got != plain {
+		t.Fatalf("plain changed: %q", got)
+	}
+	if got := normalizeKeyringSecret(once); got != plain {
+		t.Fatalf("once = %q, want %q", got, plain)
+	}
+	if got := normalizeKeyringSecret(twice); got != plain {
+		t.Fatalf("twice = %q, want %q", got, plain)
+	}
+}
+
 func TestSaveSwitchRollbackAndClear(t *testing.T) {
 	kr := &memKeyring{available: true}
 	mgr, dbPath, appPath := setupTestEnv(t, kr)

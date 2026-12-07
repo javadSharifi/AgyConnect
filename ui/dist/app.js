@@ -2,6 +2,7 @@
   const params = new URLSearchParams(window.location.search);
   let apiToken = params.get("token") || "";
   if (apiToken) {
+    try { localStorage.setItem("agy_api_token", apiToken); } catch {}
     try { sessionStorage.setItem("agy_api_token", apiToken); } catch {}
     if (window.history?.replaceState) {
       params.delete("token");
@@ -9,7 +10,7 @@
       window.history.replaceState({}, "", window.location.pathname + (qs ? "?" + qs : "") + window.location.hash);
     }
   } else {
-    try { apiToken = sessionStorage.getItem("agy_api_token") || ""; } catch {}
+    try { apiToken = localStorage.getItem("agy_api_token") || sessionStorage.getItem("agy_api_token") || ""; } catch {}
   }
 
   function t(key, vars) {
@@ -974,14 +975,16 @@
     }
     evaluateIPAlerts(res);
     if (!res || res.error) {
-      const errMsg = (res && res.error) || t("probe.failed");
+      const rawErr = (res && res.error) || "";
+      const isUnauth = /^unauthorized$/i.test(rawErr.trim());
+      const errMsg = isUnauth ? t("auth.sessionExpired") : (rawErr || t("probe.failed"));
       if (el) el.innerHTML = `<span class="badge bad">${esc(t("probe.errorBadge"))}</span> ${esc(errMsg)}`;
       if (diagBadge) diagBadge.className = "diag-status-pill is-bad";
       if (diagBadgeText) diagBadgeText.textContent = t("probe.errorBadge");
       if (diagGeo) diagGeo.textContent = errMsg;
       if (diagPills) diagPills.innerHTML = "";
       if (dashHealthDot) dashHealthDot.className = "dash-health-dot is-err";
-      if (dashHealthText) dashHealthText.textContent = t("dash.health.failed", { err: errMsg });
+      if (dashHealthText) dashHealthText.textContent = isUnauth ? errMsg : t("dash.health.failed", { err: errMsg });
       if (wizardBtn) wizardBtn.classList.remove("hidden");
       updateAlertBanner();
       return;
@@ -2485,10 +2488,14 @@
     if (!res || res.error) {
       if (monitorState.online && monitorState.ipStatus === "ok" && !monitorState.ipAlerted) {
         monitorState.ipAlerted = true;
+        const rawErr = (res && res.error) ? String(res.error).trim() : "";
+        const body = /^unauthorized$/i.test(rawErr)
+          ? t("auth.sessionExpired")
+          : (rawErr ? t("notif.connLostBodyErr", { err: rawErr }) : t("notif.connLostBodyGeneric"));
         sendAlertNotification(
           "agy-ip-error",
           t("notif.connLostTitle"),
-          (res && res.error) ? t("notif.connLostBodyErr", { err: res.error }) : t("notif.connLostBodyGeneric")
+          body
         );
       }
       monitorState.ipStatus = "error";

@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -423,6 +424,10 @@ func replaceExecutable(targetExe string, newBin []byte) error {
 	if err := os.Rename(tmpPath, targetExe); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("replace binary: %w", err)
+	}
+	if runtime.GOOS == "darwin" {
+		_ = exec.Command("xattr", "-d", "com.apple.quarantine", targetExe).Run()
+		_ = exec.Command("codesign", "--force", "--sign", "-", targetExe).Run()
 	}
 	return nil
 }

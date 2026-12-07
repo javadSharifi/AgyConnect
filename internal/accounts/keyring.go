@@ -1,9 +1,11 @@
 package accounts
 
 import (
+	"encoding/base64"
 	"errors"
 	"os"
 	"runtime"
+	"strings"
 
 	"github.com/zalando/go-keyring"
 )
@@ -42,6 +44,22 @@ func (k *OSKeyring) Available() bool {
 	return true
 }
 
+// normalizeKeyringSecret strips any GoKeyringPrefix ("go-keyring-base64:") layers
+// because zalando/go-keyring on macOS automatically base64-encodes values on Set()
+// and decodes one layer on Get(). Passing an already-prefixed string to Set() would
+// double-encode it and break Antigravity's JSON parsing on launch.
+func normalizeKeyringSecret(secret string) string {
+	s := strings.TrimSpace(secret)
+	for i := 0; i < 3 && strings.HasPrefix(s, GoKeyringPrefix); i++ {
+		dec, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(s, GoKeyringPrefix))
+		if err != nil {
+			break
+		}
+		s = strings.TrimSpace(string(dec))
+	}
+	return s
+}
+
 // Read retrieves the secret from the OS keyring, returning ("", nil) if not found.
 func (k *OSKeyring) Read() (string, error) {
 	if !k.Available() {
@@ -54,7 +72,7 @@ func (k *OSKeyring) Read() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return val, nil
+	return normalizeKeyringSecret(val), nil
 }
 
 // Write stores secret in the OS keyring.
@@ -62,7 +80,7 @@ func (k *OSKeyring) Write(secret string) error {
 	if !k.Available() {
 		return errors.New("os keyring unavailable in headless session")
 	}
-	return keyring.Set(k.service(), k.account(), secret)
+	return keyring.Set(k.service(), k.account(), normalizeKeyringSecret(secret))
 }
 
 // Delete removes the secret from the OS keyring, ignoring not-found errors.
