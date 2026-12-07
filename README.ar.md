@@ -18,7 +18,12 @@
 
 **اللغة:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
+**التوثيق:** [صفحة التوثيق و `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [مرجع Go (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+
 </div>
+
+> **ما هو AgyConnect v2؟**  
+> **AgyConnect** هو أداة Go أحادية الملف (`CGO_ENABLED=0`) تجمع بين مشغّل ووكيل محلي انتقائي و**VPN مدمج Xray/V2Ray مع Anti-DPI** و**مبدّل حسابات ذري** لـ **Google Antigravity** (`agy` CLI وسطح المكتب) و**Gemini API** و**Google AI Studio** على **macOS وWindows وLinux**. يعالج أخطاء الحظر الجغرافي مثل `UNSUPPORTED_LOCATION` و`"User location is not supported for the API use"` و`HTTP 403` و`400 FAILED_PRECONDITION` و`Error 1008` دون فك تشفير حركة HTTPS الأخرى.
 
 ---
 
@@ -281,8 +286,8 @@ agyconnect account doctor                  # فحص مخازن الاعتماد 
 
 ## الأسئلة الشائعة (FAQ)
 
-### كيف يعالج AgyConnect v2 خطأ `UNSUPPORTED_LOCATION` في Google Antigravity؟
-عندما يستعلم Antigravity أو `agy` CLI عن `/v1internal:loadCodeAssist` على خوادم Google CloudCode، يقوم وكيل MITM الانتقائي المحلي بإزالة حقول `ineligibleTiers` و `ineligible_tiers` من استجابة JSON. ومع تمرير الاتصال عبر عقدة بروكسي/VPN سليمة، يرى Antigravity جلسة مؤهلة.
+### كيف يعالج AgyConnect v2 خطأ `UNSUPPORTED_LOCATION` و `"User location is not supported for the API use"` في Google Antigravity؟
+عندما يستعلم Antigravity أو `agy` CLI عن `/v1internal:loadCodeAssist` على خوادم Google CloudCode، يقوم وكيل MITM الانتقائي المحلي بإزالة حقول `ineligibleTiers` و `ineligible_tiers` من استجابة JSON، ومع التوجيه عبر عقدة Clean-IP / Anti-DPI سليمة يتم تجاوز أخطاء `HTTP 403` و`400 FAILED_PRECONDITION` و`Error 1008` بنجاح.
 
 ### هل AgyConnect آمن؟ وهل يفك تشفير كل حركة مرور HTTPS الخاصة بي؟
 لا. يفرض AgyConnect v2 **قائمة سماح صارمة من 3 نطاقات فقط**: يتم فك تشفير `daily-cloudcode-pa.googleapis.com` و `cloudcode-pa.googleapis.com` و `autopush-cloudcode-pa.googleapis.com` على المنفذ `443` فقط. جميع النطاقات والمنافذ الأخرى تمر عبر TCP خام. والمفتاح الخاص لشهادة CA المحلية لا يغادر جهازك أبدًا. راجع [SECURITY.md](SECURITY.md) للتفاصيل الكاملة.
@@ -300,6 +305,10 @@ agyconnect account doctor                  # فحص مخازن الاعتماد 
 يتطلب **Go 1.23+** (يستخدم CI الإصدار **Go 1.25**):
 
 ```bash
+# التثبيت المباشر عبر Go
+go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest
+
+# أو البناء من المصدر
 git clone https://github.com/javadSharifi/AgyConnect.git
 cd AgyConnect
 

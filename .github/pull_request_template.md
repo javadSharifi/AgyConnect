@@ -16,7 +16,9 @@ Fixes #
 Describe the tests you ran to verify your changes:
 
 ```bash
-python3 -m unittest discover -s core -p "test_*.py"
+go vet ./...
+go test -race -count=1 ./...
+CGO_ENABLED=0 go build ./cmd/agyconnect
 ```
 
 - [ ] Tested on macOS
@@ -25,7 +27,7 @@ python3 -m unittest discover -s core -p "test_*.py"
 
 ## Checklist
 
-- [ ] My code follows the project's style and cross-platform conventions
-- [ ] I have added or updated tests for my changes where applicable
-- [ ] I have updated relevant documentation (`README.md`, `README.fa.md`, `docs/`) if needed
-- [ ] I have verified no personal configs, tokens, or local logs (`agy-kit.log`) are included
+- [ ] I have read [INVARIANTS.md](INVARIANTS.md) and preserved all engineering invariants
+- [ ] I have added or updated Go unit tests for my changes where applicable
+- [ ] I have updated relevant documentation (`README.md`, `README.*.md`, `docs/`) if needed
+- [ ] I have verified no personal configs, tokens, or local logs (`proxy.log`, `agy-kit.log`, `healthy_configs.txt`) are included

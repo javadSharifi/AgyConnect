@@ -18,7 +18,12 @@
 
 **Dil:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
+**Belgeler:** [Proje Sitesi ve `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [Go Referansı (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+
 </div>
+
+> **AgyConnect v2 nedir?**  
+> **AgyConnect**, **macOS, Windows ve Linux** için **Google Antigravity** (`agy` CLI ve Masaüstü), **Gemini API** ve **Google AI Studio** üzerinde `UNSUPPORTED_LOCATION`, `"User location is not supported for the API use"`, `HTTP 403`, `400 FAILED_PRECONDITION` ve `Error 1008` bölge kısıtlamalarını çözen; seçici MITM proxy, dahili **Xray/V2Ray Anti-DPI VPN** ve **4-depolu atomik hesap değiştirici** içeren tek ikili Go (`CGO_ENABLED=0`) aracıdır.
 
 ---
 
@@ -281,8 +286,8 @@ Tam ayrıntılar ve gizli güvenlik açığı bildirimi için [SECURITY.md](SECU
 
 ## Sıkça Sorulan Sorular (SSS)
 
-### AgyConnect v2, Google Antigravity'deki `UNSUPPORTED_LOCATION` hatasını nasıl düzeltir?
-Antigravity veya `agy` CLI, Google'ın CloudCode uç noktalarındaki `/v1internal:loadCodeAssist` adresini sorguladığında, AgyConnect'in yerel seçici MITM proxy'si JSON yanıtından `ineligibleTiers` ve `ineligible_tiers` alanlarını kaldırır. Sağlıklı bir proxy/VPN düğümü üzerinden yönlendirme ile birleştiğinde Antigravity geçerli bir oturum görür.
+### AgyConnect v2, Google Antigravity'deki `UNSUPPORTED_LOCATION` ve `"User location is not supported for the API use"` hatalarını nasıl düzeltir?
+Antigravity veya `agy` CLI, Google'ın CloudCode uç noktalarındaki `/v1internal:loadCodeAssist` adresini sorguladığında, AgyConnect'in yerel seçici MITM proxy'si JSON yanıtından `ineligibleTiers` ve `ineligible_tiers` alanlarını kaldırır. Sağlıklı bir Clean-IP / Anti-DPI düğümü ile birleştiğinde `HTTP 403`, `400 FAILED_PRECONDITION` ve `Error 1008` engelleri aşılır.
 
 ### AgyConnect güvenli mi? Tüm HTTPS trafiğimin şifresini çözüyor mu?
 Hayır. AgyConnect v2 **katı 3 alan adı MITM izin listesi** uygular: yalnızca `443` portundaki `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com` ve `autopush-cloudcode-pa.googleapis.com` adreslerinin şifresi çözülür. Diğer tüm alan adları ve portlar ham TCP geçişi ile iletilir. Yerel CA özel anahtarınız asla cihazınızdan ayrılmaz. Ayrıntılar için [SECURITY.md](SECURITY.md) dosyasına bakın.
@@ -300,6 +305,10 @@ Tasarım gereği (bkz. [INVARIANTS.md](INVARIANTS.md)), AgyConnect v2 sisteminiz
 **Go 1.23+** gerektirir (CI **Go 1.25** kullanır):
 
 ```bash
+# Go ile doğrudan kurulum
+go install github.com/javadSharifi/AgyConnect/v2/cmd/agyconnect@latest
+
+# Veya kaynaktan derleme
 git clone https://github.com/javadSharifi/AgyConnect.git
 cd AgyConnect
 
