@@ -87,7 +87,20 @@ func EnsureDir(path string, perm os.FileMode) error {
 
 // AtomicWriteFile writes data to a temporary file in the same directory, sets perm, and renames it into place.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(path)
+	if strings.TrimSpace(path) == "" {
+		return fmt.Errorf("atomic write: empty path")
+	}
+	if strings.Contains(path, "..") {
+		return fmt.Errorf("atomic write: path traversal not allowed in %q", path)
+	}
+	absPath, err := filepath.Abs(path)
+	if err != nil {
+		return fmt.Errorf("resolve path %q: %w", path, err)
+	}
+	if strings.Contains(absPath, "..") {
+		return fmt.Errorf("atomic write: path traversal not allowed in %q", absPath)
+	}
+	dir := filepath.Dir(absPath)
 	if err := EnsureDir(dir, 0o700); err != nil {
 		return err
 	}
@@ -115,14 +128,17 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp file %q: %w", tmpName, err)
 	}
-	if err := replaceFile(tmpName, path); err != nil {
-		return fmt.Errorf("rename %q to %q: %w", tmpName, path, err)
+	if err := replaceFile(tmpName, absPath); err != nil {
+		return fmt.Errorf("rename %q to %q: %w", tmpName, absPath, err)
 	}
 	cleanup = false
 	return nil
 }
 
 func replaceFile(tmpName, destPath string) error {
+	if strings.Contains(destPath, "..") {
+		return fmt.Errorf("invalid destination path %q", destPath)
+	}
 	if runtime.GOOS != "windows" {
 		return os.Rename(tmpName, destPath)
 	}
@@ -147,15 +163,19 @@ func replaceFile(tmpName, destPath string) error {
 
 	if _, statErr := os.Stat(destPath); statErr == nil {
 		_ = os.Chmod(destPath, 0o666)
-		oldPath := destPath + ".old"
-		_ = os.Remove(oldPath)
-		if err := os.Rename(destPath, oldPath); err == nil {
-			if err := os.Rename(tmpName, destPath); err == nil {
-				_ = os.Remove(oldPath)
-				return nil
-			} else {
-				lastErr = err
-				_ = os.Rename(oldPath, destPath)
+		oldTmp, tmpErr := os.CreateTemp(filepath.Dir(destPath), ".old-*")
+		if tmpErr == nil {
+			oldPath := oldTmp.Name()
+			_ = oldTmp.Close()
+			_ = os.Remove(oldPath)
+			if err := os.Rename(destPath, oldPath); err == nil {
+				if err := os.Rename(tmpName, destPath); err == nil {
+					_ = os.Remove(oldPath)
+					return nil
+				} else {
+					lastErr = err
+					_ = os.Rename(oldPath, destPath)
+				}
 			}
 		}
 	}

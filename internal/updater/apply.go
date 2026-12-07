@@ -22,6 +22,25 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
 
+func safeArchiveTargetPath(cleanDest, prefix, entryName string) (string, error) {
+	if strings.Contains(entryName, "..") || filepath.IsAbs(entryName) {
+		return "", fmt.Errorf("archive path traversal blocked: %q", entryName)
+	}
+	cleanName := filepath.Clean(entryName)
+	if filepath.IsAbs(cleanName) || cleanName == ".." || strings.HasPrefix(cleanName, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("archive path traversal blocked: %q", entryName)
+	}
+	target := filepath.Join(cleanDest, cleanName)
+	rel, err := filepath.Rel(cleanDest, target)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("archive path traversal blocked: %q", entryName)
+	}
+	if target != cleanDest && !strings.HasPrefix(target, prefix) {
+		return "", fmt.Errorf("archive path traversal blocked: %q", entryName)
+	}
+	return target, nil
+}
+
 // SafeExtractZip extracts zipBytes into destDir while strictly blocking Zip Slip path traversal.
 func SafeExtractZip(zipBytes []byte, destDir string) error {
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
@@ -38,9 +57,9 @@ func SafeExtractZip(zipBytes []byte, destDir string) error {
 	prefix := cleanDest + string(filepath.Separator)
 
 	for _, f := range zr.File {
-		target := filepath.Clean(filepath.Join(cleanDest, f.Name))
-		if target != cleanDest && !strings.HasPrefix(target, prefix) {
-			return fmt.Errorf("zip slip path traversal blocked: %q", f.Name)
+		target, err := safeArchiveTargetPath(cleanDest, prefix, f.Name)
+		if err != nil {
+			return err
 		}
 		if f.Mode()&os.ModeSymlink != 0 {
 			return fmt.Errorf("zip symlink blocked: %q", f.Name)
@@ -50,6 +69,9 @@ func SafeExtractZip(zipBytes []byte, destDir string) error {
 				return err
 			}
 			continue
+		}
+		if target == cleanDest {
+			return fmt.Errorf("invalid zip file entry: %q", f.Name)
 		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
@@ -273,9 +295,9 @@ func SafeExtractTarGz(targzBytes []byte, destDir string) error {
 		if err != nil {
 			return fmt.Errorf("read tar: %w", err)
 		}
-		target := filepath.Clean(filepath.Join(cleanDest, hdr.Name))
-		if target != cleanDest && !strings.HasPrefix(target, prefix) {
-			return fmt.Errorf("tar path traversal blocked: %q", hdr.Name)
+		target, err := safeArchiveTargetPath(cleanDest, prefix, hdr.Name)
+		if err != nil {
+			return err
 		}
 		switch hdr.Typeflag {
 		case tar.TypeDir:
@@ -283,6 +305,9 @@ func SafeExtractTarGz(targzBytes []byte, destDir string) error {
 				return err
 			}
 		case tar.TypeReg:
+			if target == cleanDest {
+				return fmt.Errorf("invalid tar file entry: %q", hdr.Name)
+			}
 			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 				return err
 			}

@@ -24,14 +24,28 @@ type BenchmarkOptions struct {
 	Probes           *checker.ProbeConfig
 }
 
+const (
+	maxBenchmarkTopN = 100
+	maxBenchmarkPool = 500
+)
+
 // BenchmarkTopServers deduplicates candidates, benchmarks TopN sequentially for
 // uncontended bandwidth, ranks healthy fastest-first, and keeps the untested tail as backups.
 func BenchmarkTopServers(ctx context.Context, candidates []ServerEntry, opts BenchmarkOptions) []ServerEntry {
 	if opts.TopN <= 0 {
 		opts.TopN = DefaultTopSpeedCount
 	}
+	if opts.TopN > maxBenchmarkTopN {
+		opts.TopN = maxBenchmarkTopN
+	}
+	if opts.TopN > maxBenchmarkTopN {
+		opts.TopN = maxBenchmarkTopN
+	}
 	if opts.MaxPool <= 0 {
 		opts.MaxPool = DefaultMaxPool
+	}
+	if opts.MaxPool > maxBenchmarkPool {
+		opts.MaxPool = maxBenchmarkPool
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 10 * time.Second
@@ -56,6 +70,12 @@ func BenchmarkTopServers(ctx context.Context, candidates []ServerEntry, opts Ben
 	limit := opts.TopN
 	if limit > len(unique) {
 		limit = len(unique)
+	}
+	if limit < 0 {
+		limit = 0
+	}
+	if limit > maxBenchmarkTopN {
+		limit = maxBenchmarkTopN
 	}
 
 	tested := make([]ServerEntry, 0, limit)
@@ -140,6 +160,9 @@ func BenchmarkTopServers(ctx context.Context, candidates []ServerEntry, opts Ben
 func ApplySpeedTestToResults(ctx context.Context, results []checker.ConfigResult, opts BenchmarkOptions) []checker.ConfigResult {
 	if opts.TopN <= 0 {
 		opts.TopN = DefaultTopSpeedCount
+	}
+	if opts.TopN > maxBenchmarkTopN {
+		opts.TopN = maxBenchmarkTopN
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = 10 * time.Second

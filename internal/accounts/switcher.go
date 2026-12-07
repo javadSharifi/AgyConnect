@@ -546,7 +546,11 @@ func (m *Manager) SwitchAccount(ctx context.Context, name string, restart bool, 
 
 // DeleteAccount removes a saved profile JSON file.
 func (m *Manager) DeleteAccount(name string) error {
-	if err := ValidateProfileName(name); err != nil {
+	if strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "..") {
+		return fmt.Errorf("invalid profile name %q", name)
+	}
+	p, err := m.profilePath(name)
+	if err != nil {
 		return err
 	}
 	lockCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -556,7 +560,6 @@ func (m *Manager) DeleteAccount(name string) error {
 		return err
 	}
 	defer unlock()
-	p := filepath.Join(m.Paths.AccountsDir(), name+".json")
 	m.fileMu.Lock()
 	var removeErr error
 	for attempt := 0; attempt < 5; attempt++ {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net"
 	"strconv"
 	"strings"
@@ -296,7 +297,11 @@ func BuildTunnelOutbounds(ctx context.Context, link, baseText string, profile *A
 
 // BuildManagedXrayConfig builds a full Xray JSON config with classic outbounds and routing rules.
 func BuildManagedXrayConfig(outbounds []map[string]any, port int, logFile string) map[string]any {
-	classic := make([]map[string]any, 0, len(outbounds)+2)
+	capHint := len(outbounds)
+	if capHint <= math.MaxInt-2 {
+		capHint += 2
+	}
+	classic := make([]map[string]any, 0, capHint)
 	for i, o := range outbounds {
 		c := ToClassic(o)
 		if i == 0 {

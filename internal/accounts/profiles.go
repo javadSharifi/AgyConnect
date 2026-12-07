@@ -93,7 +93,33 @@ func parseFlexTimeStr(raw json.RawMessage) string {
 	return strings.Trim(string(raw), `"`)
 }
 
+func (m *Manager) profilePath(name string) (string, error) {
+	if strings.Contains(name, "/") || strings.Contains(name, "\\") || strings.Contains(name, "..") {
+		return "", fmt.Errorf("invalid profile name %q", name)
+	}
+	if err := ValidateProfileName(name); err != nil {
+		return "", err
+	}
+	baseDir, err := filepath.Abs(m.Paths.AccountsDir())
+	if err != nil {
+		return "", err
+	}
+	prefix := baseDir
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	target := filepath.Clean(filepath.Join(baseDir, name+".json"))
+	if !strings.HasPrefix(target, prefix) {
+		return "", fmt.Errorf("invalid profile path for %q", name)
+	}
+	return target, nil
+}
+
 func (m *Manager) saveProfile(prof *Profile) error {
+	p, err := m.profilePath(prof.Name)
+	if err != nil {
+		return err
+	}
 	if err := config.EnsureDir(m.Paths.AccountsDir(), 0o700); err != nil {
 		return err
 	}
@@ -109,7 +135,7 @@ func (m *Manager) saveProfile(prof *Profile) error {
 	}
 	m.fileMu.Lock()
 	defer m.fileMu.Unlock()
-	return config.AtomicWriteFile(filepath.Join(m.Paths.AccountsDir(), prof.Name+".json"), data, 0o600)
+	return config.AtomicWriteFile(p, data, 0o600)
 }
 
 func (m *Manager) loadProfile(name string) (*Profile, error) {
@@ -119,7 +145,11 @@ func (m *Manager) loadProfile(name string) (*Profile, error) {
 }
 
 func (m *Manager) loadProfileUnlocked(name string) (*Profile, error) {
-	raw, err := os.ReadFile(filepath.Join(m.Paths.AccountsDir(), name+".json"))
+	p, err := m.profilePath(name)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := os.ReadFile(p)
 	if err != nil {
 		return nil, err
 	}

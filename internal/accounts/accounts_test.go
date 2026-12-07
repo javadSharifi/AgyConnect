@@ -685,3 +685,24 @@ func TestRefreshStaleQuotas_ConcurrentSafe(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestProfilePath_RejectsTraversal(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, _, _ := setupTestEnv(t, kr)
+
+	badNames := []string{"", ".", "..", "../evil", "a/b", `a\b`, ".hidden"}
+	for _, name := range badNames {
+		if _, err := mgr.profilePath(name); err == nil {
+			t.Errorf("profilePath(%q) expected error, got nil", name)
+		}
+		if _, err := mgr.loadProfile(name); err == nil {
+			t.Errorf("loadProfile(%q) expected error, got nil", name)
+		}
+		if err := mgr.saveProfile(&Profile{Name: name}); err == nil {
+			t.Errorf("saveProfile(%q) expected error, got nil", name)
+		}
+		if err := mgr.DeleteAccount(name); err == nil {
+			t.Errorf("DeleteAccount(%q) expected error, got nil", name)
+		}
+	}
+}

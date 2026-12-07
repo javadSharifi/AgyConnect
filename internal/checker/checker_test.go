@@ -570,3 +570,26 @@ func TestLoadInputText_MultiLineSubFailurePropagatesError(t *testing.T) {
 		t.Fatal("expected HTTP connection error when subscription fails and no valid links exist in otherLines")
 	}
 }
+
+func TestLoadInputTextWithOptions_BlocksPrivateSubscriptions(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte("vless://11111111-1111-1111-1111-111111111111@1.2.3.4:443#ShouldNotFetch"))
+	}))
+	defer ts.Close()
+
+	blocked := []string{
+		ts.URL + "/sub",
+		"http://localhost:8080/sub",
+		"http://127.0.0.1/sub",
+		"http://[::1]/sub",
+		"http://169.254.169.254/latest/meta-data/",
+		"http://10.0.0.1/sub",
+		"http://metadata.internal/sub",
+	}
+	for _, u := range blocked {
+		_, err := LoadInputTextWithOptions(context.Background(), u, "", "", nil, "", nil, false, true)
+		if err == nil {
+			t.Fatalf("expected error for blocked private subscription URL %q", u)
+		}
+	}
+}

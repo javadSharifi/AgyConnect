@@ -51,6 +51,9 @@ func isBlockedSubscriptionIP(ip net.IP, blockPrivate bool) bool {
 	if ip == nil {
 		return false
 	}
+	if ip4 := ip.To4(); ip4 != nil {
+		ip = ip4
+	}
 	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
 		return true
 	}
@@ -60,53 +63,105 @@ func isBlockedSubscriptionIP(ip net.IP, blockPrivate bool) bool {
 	return false
 }
 
-func validateSubscriptionURL(ctx context.Context, rawURL string, blockPrivate bool) error {
-	u, err := url.Parse(rawURL)
+func validateSubscriptionURL(ctx context.Context, rawURL string, blockPrivate, hasProxy bool) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("invalid subscription URL")
+		return nil, fmt.Errorf("invalid subscription URL")
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
-		return fmt.Errorf("unsupported subscription scheme %q", u.Scheme)
+		return nil, fmt.Errorf("unsupported subscription scheme %q", u.Scheme)
 	}
 	host := u.Hostname()
+	if host == "" {
+		return nil, fmt.Errorf("invalid subscription host")
+	}
+	clean := &url.URL{
+		Scheme:   scheme,
+		User:     u.User,
+		Host:     u.Host,
+		Path:     u.Path,
+		RawPath:  u.RawPath,
+		RawQuery: u.RawQuery,
+	}
 	if ip := net.ParseIP(host); ip != nil {
 		if isBlockedSubscriptionIP(ip, blockPrivate) {
-			return fmt.Errorf("blocked subscription host %s", host)
+			return nil, fmt.Errorf("blocked subscription host %s", host)
 		}
-		return nil
+		return clean, nil
 	}
-	if blockPrivate && strings.EqualFold(host, "localhost") {
-		return fmt.Errorf("blocked subscription host %s", host)
+	if blockPrivate {
+		lowHost := strings.ToLower(strings.TrimSuffix(host, "."))
+		if lowHost == "localhost" || strings.HasSuffix(lowHost, ".localhost") ||
+			strings.HasSuffix(lowHost, ".local") || strings.HasSuffix(lowHost, ".internal") {
+			return nil, fmt.Errorf("blocked subscription host %s", host)
+		}
 	}
 	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err == nil {
-		for _, a := range addrs {
-			if isBlockedSubscriptionIP(a.IP, blockPrivate) {
-				return fmt.Errorf("blocked subscription IP %s for host %s", a.IP.String(), host)
-			}
+	if err != nil {
+		if blockPrivate && !hasProxy {
+			return nil, fmt.Errorf("resolve subscription host %s: %w", host, err)
+		}
+		return clean, nil
+	}
+	for _, a := range addrs {
+		if isBlockedSubscriptionIP(a.IP, blockPrivate) {
+			return nil, fmt.Errorf("blocked subscription IP %s for host %s", a.IP.String(), host)
 		}
 	}
-	return nil
+	return clean, nil
 }
 
 func fetchSubscriptionWithOptions(ctx context.Context, urls []string, proxy *netutil.ProxyConfig, _ string, _ *config.Paths, blockPrivate bool) (string, error) {
+	hasProxy := proxy != nil
 	client := netutil.NewHTTPClient(proxy, 20*time.Second, nil)
+	if !hasProxy {
+		if tr, ok := client.Transport.(*http.Transport); ok && tr.DialContext != nil {
+			baseDial := tr.DialContext
+			tr.DialContext = func(dialCtx context.Context, network, addr string) (net.Conn, error) {
+				host, port, err := net.SplitHostPort(addr)
+				if err != nil {
+					return nil, err
+				}
+				if ip := net.ParseIP(host); ip != nil {
+					if isBlockedSubscriptionIP(ip, blockPrivate) {
+						return nil, fmt.Errorf("blocked subscription IP %s", ip.String())
+					}
+					return baseDial(dialCtx, network, net.JoinHostPort(ip.String(), port))
+				}
+				addrs, err := net.DefaultResolver.LookupIPAddr(dialCtx, host)
+				if err != nil {
+					return nil, err
+				}
+				for _, a := range addrs {
+					if isBlockedSubscriptionIP(a.IP, blockPrivate) {
+						return nil, fmt.Errorf("blocked subscription IP %s for host %s", a.IP.String(), host)
+					}
+				}
+				if len(addrs) == 0 {
+					return nil, fmt.Errorf("no IP addresses resolved for %s", host)
+				}
+				return baseDial(dialCtx, network, net.JoinHostPort(addrs[0].IP.String(), port))
+			}
+		}
+	}
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 5 {
 			return fmt.Errorf("too many redirects")
 		}
-		return validateSubscriptionURL(req.Context(), req.URL.String(), blockPrivate)
+		_, err := validateSubscriptionURL(req.Context(), req.URL.String(), blockPrivate, hasProxy)
+		return err
 	}
 	defer client.CloseIdleConnections()
 	var parts []string
 	var lastErr error
 	for _, u := range urls {
-		if err := validateSubscriptionURL(ctx, u, blockPrivate); err != nil {
+		parsedURL, err := validateSubscriptionURL(ctx, u, blockPrivate, hasProxy)
+		if err != nil {
 			lastErr = err
 			continue
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsedURL.String(), nil)
 		if err != nil {
 			lastErr = err
 			continue

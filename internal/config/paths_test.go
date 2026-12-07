@@ -87,6 +87,13 @@ func TestAtomicWriteFile(t *testing.T) {
 	if len(entries2) != 2 {
 		t.Fatalf("expected 2 files (token.txt + xray.exe), got %d", len(entries2))
 	}
+
+	if err := AtomicWriteFile("", []byte("x"), 0o600); err == nil {
+		t.Fatal("expected error for empty path")
+	}
+	if err := AtomicWriteFile(filepath.Join("..", "escape.txt"), []byte("x"), 0o600); err == nil {
+		t.Fatal("expected error for path traversal")
+	}
 }
 
 func TestIsHeadless(t *testing.T) {
