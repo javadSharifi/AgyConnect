@@ -304,11 +304,20 @@ func newUpdateCmd(opts *rootOpts) *cobra.Command {
 			if apply && info.UpdateAvailable && info.AssetURL != "" {
 				exe, _ := os.Executable()
 				if err := updater.ApplyBinaryUpdate(cmd.Context(), updater.ApplyOptions{
-					AssetURL:    info.AssetURL,
-					ChecksumURL: info.ChecksumURL,
-					AssetName:   info.AssetName,
-					CurrentExe:  exe,
-					Proxy:       proxyCfg,
+					Paths:             paths,
+					AssetURL:          info.AssetURL,
+					ChecksumURL:       info.ChecksumURL,
+					AssetName:         info.AssetName,
+					CurrentExe:        exe,
+					TargetVersion:     info.Latest,
+					Channel:           info.Channel,
+					ExpectedSHA256:    info.ExpectedSHA256,
+					ExpectedSizeBytes: info.SizeBytes,
+					Format:            info.Format,
+					ManifestRaw:       info.ManifestRaw,
+					ManifestSig:       info.ManifestSig,
+					Proxy:             proxyCfg,
+					RunSelfTest:       true,
 				}); err != nil {
 					return err
 				}

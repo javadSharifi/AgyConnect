@@ -129,5 +129,5 @@ if command -v xattr >/dev/null 2>&1; then
   xattr -cr "$APP_OUT" 2>/dev/null || true
 fi
 if command -v codesign >/dev/null 2>&1; then
-  codesign --force --sign - "${APP_OUT}/Contents/MacOS/agyconnect" 2>/dev/null || true
+  codesign --force --deep --sign - "$APP_OUT" 2>/dev/null || true
 fi

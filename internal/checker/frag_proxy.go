@@ -107,19 +107,37 @@ func parseRange(primary, alt any, defMin, defMax int) (int, int) {
 type FragWriter struct {
 	dst       io.Writer
 	cfg       FragCfg
+	ctx       context.Context
 	wroteOnce bool
 }
 
 // ChainWriters wraps dst in one or more FragWriters.
 func ChainWriters(dst io.Writer, cfgs []FragCfg) io.Writer {
+	return ChainWritersContext(context.Background(), dst, cfgs)
+}
+
+// ChainWritersContext wraps dst in one or more FragWriters bound to ctx for cancellable delays.
+func ChainWritersContext(ctx context.Context, dst io.Writer, cfgs []FragCfg) io.Writer {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	w := dst
 	for i := len(cfgs) - 1; i >= 0; i-- {
-		w = &FragWriter{dst: w, cfg: cfgs[i]}
+		w = &FragWriter{dst: w, cfg: cfgs[i], ctx: ctx}
 	}
 	return w
 }
 
 func (f *FragWriter) Write(p []byte) (int, error) {
+	ctx := f.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return f.WriteContext(ctx, p)
+}
+
+// WriteContext writes p to dst with configured fragmentation and context-cancellable delays.
+func (f *FragWriter) WriteContext(ctx context.Context, p []byte) (int, error) {
 	if f.wroteOnce && f.cfg.Packets == "tlshello" {
 		return f.dst.Write(p)
 	}
@@ -152,7 +170,13 @@ func (f *FragWriter) Write(p []byte) (int, error) {
 				delay += rand.IntN(f.cfg.MaxDelayMs - f.cfg.MinDelayMs + 1)
 			}
 			if delay > 0 {
-				time.Sleep(time.Duration(delay) * time.Millisecond)
+				t := time.NewTimer(time.Duration(delay) * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					t.Stop()
+					return total, ctx.Err()
+				case <-t.C:
+				}
 			}
 		}
 	}
@@ -166,6 +190,8 @@ type FragProxy struct {
 
 	ln        net.Listener
 	port      int
+	ctx       context.Context
+	cancel    context.CancelFunc
 	sem       chan struct{}
 	quit      chan struct{}
 	closeOnce sync.Once
@@ -184,15 +210,19 @@ func NewFragProxy(targetAddr string, cfgs []FragCfg) *FragProxy {
 
 // Start binds 127.0.0.1:0 and begins forwarding connections.
 func (fp *FragProxy) Start(ctx context.Context) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
+	fp.ctx, fp.cancel = context.WithCancel(ctx)
 	fp.ln = ln
 	fp.port = ln.Addr().(*net.TCPAddr).Port
 
 	fp.wg.Add(1)
-	go fp.acceptLoop(ctx)
+	go fp.acceptLoop(fp.ctx)
 	return nil
 }
 
@@ -204,6 +234,9 @@ func (fp *FragProxy) Close() error {
 	var err error
 	fp.closeOnce.Do(func() {
 		close(fp.quit)
+		if fp.cancel != nil {
+			fp.cancel()
+		}
 		if fp.ln != nil {
 			err = fp.ln.Close()
 		}
@@ -230,6 +263,12 @@ func (fp *FragProxy) acceptLoop(ctx context.Context) {
 		case <-fp.quit:
 			_ = conn.Close()
 			return
+		case <-ctx.Done():
+			_ = conn.Close()
+			return
+		default:
+			// Reject immediately when at max concurrency instead of stalling acceptLoop.
+			_ = conn.Close()
 		}
 	}
 }
@@ -238,7 +277,7 @@ func (fp *FragProxy) handleConn(ctx context.Context, client net.Conn) {
 	defer client.Close()
 
 	dialCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	up, err := (&net.Dialer{}).DialContext(dialCtx, "tcp", fp.targetAddr)
+	up, err := (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext(dialCtx, "tcp", fp.targetAddr)
 	cancel()
 	if err != nil {
 		return
@@ -248,13 +287,23 @@ func (fp *FragProxy) handleConn(ctx context.Context, client net.Conn) {
 	// Critical invariant: clear dial deadline immediately so idle tunnels never drop.
 	_ = up.SetDeadline(time.Time{})
 
+	connCtx, connCancel := context.WithCancel(ctx)
+	defer connCancel()
+	go func() {
+		select {
+		case <-fp.quit:
+			connCancel()
+		case <-connCtx.Done():
+		}
+	}()
+
 	var wg sync.WaitGroup
 	wg.Add(2)
 
 	// Client -> Upstream (fragmented)
 	go func() {
 		defer wg.Done()
-		fp.copyFragmented(client, up)
+		fp.copyFragmented(connCtx, client, up)
 		if cw, ok := up.(interface{ CloseWrite() error }); ok {
 			_ = cw.CloseWrite()
 		}
@@ -288,11 +337,13 @@ func (fp *FragProxy) handleConn(ctx context.Context, client net.Conn) {
 	}
 }
 
-func (fp *FragProxy) copyFragmented(src net.Conn, dst net.Conn) {
-	fw := ChainWriters(dst, fp.cfgs)
+func (fp *FragProxy) copyFragmented(ctx context.Context, src net.Conn, dst net.Conn) {
+	fw := ChainWritersContext(ctx, dst, fp.cfgs)
 	var buf [16389]byte
+	_ = src.SetReadDeadline(time.Now().Add(5 * time.Second))
 	n, err := src.Read(buf[:])
 	if n == 0 {
+		_ = src.SetReadDeadline(time.Time{})
 		return
 	}
 	if n >= 5 && buf[0] == 0x16 && buf[1] == 0x03 {
@@ -304,6 +355,7 @@ func (fp *FragProxy) copyFragmented(src net.Conn, dst net.Conn) {
 					n = total
 				}
 			}
+			_ = src.SetReadDeadline(time.Time{})
 			if n >= total {
 				if _, wErr := fw.Write(buf[:total]); wErr != nil {
 					return
@@ -320,6 +372,7 @@ func (fp *FragProxy) copyFragmented(src net.Conn, dst net.Conn) {
 			}
 		}
 	}
+	_ = src.SetReadDeadline(time.Time{})
 	if _, wErr := fw.Write(buf[:n]); wErr != nil {
 		return
 	}

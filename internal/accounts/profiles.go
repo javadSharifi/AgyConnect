@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
@@ -112,6 +113,9 @@ func (m *Manager) profilePath(name string) (string, error) {
 	if !strings.HasPrefix(target, prefix) {
 		return "", fmt.Errorf("invalid profile path for %q", name)
 	}
+	if info, lerr := os.Lstat(target); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", fmt.Errorf("refusing symlink profile path %q", target)
+	}
 	return target, nil
 }
 
@@ -209,11 +213,15 @@ func (m *Manager) disambiguateName(base, email string) string {
 	if !taken[base] {
 		return base
 	}
+	baseRunes := []rune(base)
 	for i := 2; i < 1000; i++ {
-		cand := base + "-" + strconv.Itoa(i)
-		if len(cand) > 64 {
-			cand = fmt.Sprintf("%s-%d", base[:60], i)
+		suffix := "-" + strconv.Itoa(i)
+		maxBase := 64 - utf8.RuneCountInString(suffix)
+		prefix := base
+		if len(baseRunes) > maxBase {
+			prefix = strings.TrimRight(string(baseRunes[:maxBase]), "-_.")
 		}
+		cand := prefix + suffix
 		if !taken[cand] {
 			return cand
 		}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -73,11 +74,39 @@ func linkNeedsXray(link string) bool {
 		!strings.HasPrefix(low, "https://")
 }
 
+func scanLinkNeedsXray(link string) bool {
+	if linkNeedsXray(link) {
+		return true
+	}
+	low := strings.ToLower(strings.TrimSpace(link))
+	if strings.HasPrefix(low, "https://") {
+		return true
+	}
+	if strings.HasPrefix(low, "http://") {
+		if u, err := url.Parse(strings.TrimSpace(link)); err == nil {
+			if (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+				return true
+			}
+		} else {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) handleVPNConnect(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindVPN)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
+	s.vpnOpMu.Lock()
+	defer s.vpnOpMu.Unlock()
 	st, err := vpn.LoadVPNState(s.opts.Paths)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -102,10 +131,21 @@ func (s *Server) handleVPNConnect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	st.Enabled = true
-	st.ActiveIndex = 0
-	if err := vpn.SaveVPNState(s.opts.Paths, st); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	if err := vpn.UpdateVPNState(r.Context(), s.opts.Paths, func(st *vpn.VPNState) (bool, error) {
+		if len(st.Servers) == 0 {
+			return false, fmt.Errorf("no saved servers in pool")
+		}
+		st.Enabled = true
+		if st.ActiveIndex < 0 || st.ActiveIndex >= len(st.Servers) {
+			st.ActiveIndex = 0
+		}
+		return true, nil
+	}); err != nil {
+		if strings.Contains(err.Error(), "no saved servers") {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+		} else {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+		}
 		return
 	}
 	if _, err := vpn.SyncProxyDaemon(r.Context(), s.opts.Paths, s.daemonCtrl(), s.opts.PreferredPort); err != nil {
@@ -120,6 +160,14 @@ func (s *Server) handleVPNDisconnect(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindVPN)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
+	s.vpnOpMu.Lock()
+	defer s.vpnOpMu.Unlock()
 	if err := vpn.DisableBuiltinVPN(r.Context(), s.opts.Paths, s.daemonCtrl()); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -140,6 +188,14 @@ func (s *Server) handleVPNSwitch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindVPN)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
+	s.vpnOpMu.Lock()
+	defer s.vpnOpMu.Unlock()
 	if st, err := vpn.LoadVPNState(s.opts.Paths); err == nil && req.Index >= 0 && req.Index < len(st.Servers) {
 		if linkNeedsXray(st.Servers[req.Index].Link) {
 			if _, ok := s.requireXrayBinary(w); !ok {
@@ -161,6 +217,14 @@ func (s *Server) handleVPNClear(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindVPN)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
+	s.vpnOpMu.Lock()
+	defer s.vpnOpMu.Unlock()
 	if err := vpn.ClearSavedVPNPool(r.Context(), s.opts.Paths, s.daemonCtrl()); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -194,7 +258,7 @@ func (s *Server) handleVPNScan(w http.ResponseWriter, r *http.Request) {
 		if len(links) > 0 {
 			needsXray = false
 			for _, l := range links {
-				if linkNeedsXray(l) {
+				if scanLinkNeedsXray(l) {
 					needsXray = true
 					break
 				}
@@ -221,10 +285,17 @@ func (s *Server) handleVPNScan(w http.ResponseWriter, r *http.Request) {
 		req.Connect = true
 	}
 
+	releaseScan, err := s.opCoord.BeginOp(opKindVPNScan)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+
 	jobID := fmt.Sprintf("scan-%d", time.Now().UnixNano())
 	s.scanJob.mu.Lock()
 	if s.scanJob.State == "running" {
 		s.scanJob.mu.Unlock()
+		releaseScan()
 		writeJSONError(w, http.StatusConflict, "scan already running")
 		return
 	}
@@ -243,9 +314,21 @@ func (s *Server) handleVPNScan(w http.ResponseWriter, r *http.Request) {
 	s.scanJob.Results = nil
 	s.scanJob.mu.Unlock()
 
-	s.bgWG.Add(1)
+	if !s.tryAdmitBG() {
+		s.scanJob.mu.Lock()
+		if s.scanJob.JobID == jobID {
+			s.scanJob.State = "stopped"
+			s.scanJob.Phase = "stopped"
+		}
+		s.scanJob.mu.Unlock()
+		releaseScan()
+		cancel()
+		writeJSONError(w, http.StatusConflict, "server shutting down")
+		return
+	}
 	go func() {
 		defer s.bgWG.Done()
+		defer releaseScan()
 		defer cancel()
 		s.runBackgroundScan(scanCtx, jobID, req.Mode, req.Source, req.Input, req.AntiDPI, req.Connect, req.Wizard, req.MaxOK, req.BenchmarkTopN)
 	}()
@@ -299,8 +382,6 @@ func (s *Server) runBackgroundScan(ctx context.Context, jobID, mode, source, inp
 		prof = &checker.AntiDpiProfile{Fingerprint: "chrome", ALPN: []string{"h2", "http/1.1"}, Finalmask: checker.DefaultFinalmask}
 	}
 
-	var healthyMu sync.Mutex
-	var healthy []vpn.ServerEntry
 	results, err := checker.ScanConfigs(ctx, rawText, checker.ScanOptions{
 		Profile:     prof,
 		XrayBin:     checker.FindXrayBinary(s.opts.Paths),
@@ -308,11 +389,6 @@ func (s *Server) runBackgroundScan(ctx context.Context, jobID, mode, source, inp
 		Timeout:     10 * time.Second,
 		MaxOK:       maxOK,
 		OnProgress: func(done, total int, res checker.ConfigResult) {
-			if res.Status == "ok" {
-				healthyMu.Lock()
-				healthy = append(healthy, vpn.ResultToServerEntry(res))
-				healthyMu.Unlock()
-			}
 			s.scanJob.mu.Lock()
 			if s.scanJob.JobID == jobID {
 				s.scanJob.Done = done
@@ -365,25 +441,33 @@ func (s *Server) runBackgroundScan(ctx context.Context, jobID, mode, source, inp
 
 	var selected *vpn.ServerEntry
 	if len(entries) > 0 && ctx.Err() == nil {
-		if connect {
-			s.scanJob.mu.Lock()
-			if s.scanJob.JobID == jobID {
-				s.scanJob.Phase = "connecting"
-			}
-			s.scanJob.mu.Unlock()
+		s.vpnOpMu.Lock()
+		if ctx.Err() == nil {
+			if connect {
+				s.scanJob.mu.Lock()
+				if s.scanJob.JobID == jobID {
+					s.scanJob.Phase = "connecting"
+				}
+				s.scanJob.mu.Unlock()
 
-			if err := vpn.ActivateVPNPool(context.Background(), s.opts.Paths, entries, "", antiDPI, true, s.daemonCtrl()); err != nil {
-				s.setScanError(jobID, err.Error())
-				return
+				if err := vpn.ActivateVPNPool(ctx, s.opts.Paths, entries, "", antiDPI, true, s.daemonCtrl()); err != nil {
+					s.vpnOpMu.Unlock()
+					if ctx.Err() == nil {
+						s.setScanError(jobID, err.Error())
+					}
+					return
+				}
+				best := entries[0]
+				selected = &best
+			} else {
+				_ = vpn.UpdateVPNState(ctx, s.opts.Paths, func(st *vpn.VPNState) (bool, error) {
+					st.Servers = entries
+					st.AntiDPI = antiDPI
+					return true, nil
+				})
 			}
-			best := entries[0]
-			selected = &best
-		} else {
-			st, _ := vpn.LoadVPNState(s.opts.Paths)
-			st.Servers = entries
-			st.AntiDPI = antiDPI
-			_ = vpn.SaveVPNState(s.opts.Paths, st)
 		}
+		s.vpnOpMu.Unlock()
 	}
 
 	s.scanJob.mu.Lock()

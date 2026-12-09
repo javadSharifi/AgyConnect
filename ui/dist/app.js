@@ -2767,5 +2767,27 @@
     }
   });
 
+  document.getElementById("btn-run-google-diag")?.addEventListener("click", async () => {
+    const out = document.getElementById("google-diag-output");
+    const tsEl = document.getElementById("google-diag-checked-at");
+    if (out) out.textContent = "Running Google diagnostics...";
+    try {
+      const res = await api("/api/diagnostics/google/run", { method: "POST" });
+      if (tsEl && res.checked_at) tsEl.textContent = res.checked_at;
+      const lines = (res.steps || []).map((s) => {
+        const icon = s.ok ? "[OK]" : "[FAIL]";
+        let line = `${icon} ${s.layer} (${s.target || "-"}) — ${s.summary} (${s.latency_ms || 0}ms)`;
+        if (s.error_detail) {
+          line += `\n     Code: ${s.error_detail.code} | ${s.error_detail.explanation}`;
+          if (s.error_detail.suggestion) line += `\n     Tip: ${s.error_detail.suggestion}`;
+        }
+        return line;
+      });
+      if (out) out.textContent = lines.length ? lines.join("\n") : "No diagnostic steps returned.";
+    } catch (e) {
+      if (out) out.textContent = `Diagnostics failed: ${e.message}`;
+    }
+  });
+
   runStartupChecks();
 })();

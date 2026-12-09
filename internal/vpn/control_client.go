@@ -147,25 +147,28 @@ func ActivateVPNPool(ctx context.Context, paths *config.Paths, servers []ServerE
 		CheckAntigravity: checkAG,
 		Servers:          servers,
 	}
-	if err := SaveVPNState(paths, st); err != nil {
+	err := UpdateVPNState(ctx, paths, func(dst *VPNState) (bool, error) {
+		*dst = st
+		return true, nil
+	})
+	if err != nil {
 		return err
 	}
-	_, err := SyncProxyDaemon(ctx, paths, ctrl, ctrlPreferredPort(ctrl))
+	_, err = SyncProxyDaemon(ctx, paths, ctrl, ctrlPreferredPort(ctrl))
 	return err
 }
 
 // SwitchVPNServer switches the active index in vpn.state.json and reloads the proxy daemon.
 func SwitchVPNServer(ctx context.Context, paths *config.Paths, index int, ctrl ProxyDaemonController) error {
-	st, err := LoadVPNState(paths)
+	err := UpdateVPNState(ctx, paths, func(st *VPNState) (bool, error) {
+		if index < 0 || index >= len(st.Servers) {
+			return false, fmt.Errorf("server index %d out of range [0..%d)", index, len(st.Servers))
+		}
+		st.ActiveIndex = index
+		st.Enabled = true
+		return true, nil
+	})
 	if err != nil {
-		return err
-	}
-	if index < 0 || index >= len(st.Servers) {
-		return fmt.Errorf("server index %d out of range [0..%d)", index, len(st.Servers))
-	}
-	st.ActiveIndex = index
-	st.Enabled = true
-	if err := SaveVPNState(paths, st); err != nil {
 		return err
 	}
 	_, err = SyncProxyDaemon(ctx, paths, ctrl, ctrlPreferredPort(ctrl))
@@ -191,12 +194,11 @@ func FailoverNextServer(ctx context.Context, paths *config.Paths, ctrl ProxyDaem
 
 // DisableBuiltinVPN disables the built-in VPN in vpn.state.json and reloads the proxy daemon if running.
 func DisableBuiltinVPN(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController) error {
-	st, err := LoadVPNState(paths)
+	err := UpdateVPNState(ctx, paths, func(st *VPNState) (bool, error) {
+		st.Enabled = false
+		return true, nil
+	})
 	if err != nil {
-		return err
-	}
-	st.Enabled = false
-	if err := SaveVPNState(paths, st); err != nil {
 		return err
 	}
 	rt := DefaultVPNRuntime()
@@ -212,8 +214,11 @@ func DisableBuiltinVPN(ctx context.Context, paths *config.Paths, ctrl ProxyDaemo
 
 // ClearSavedVPNPool disables the VPN and clears all saved servers.
 func ClearSavedVPNPool(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController) error {
-	st := DefaultVPNState()
-	if err := SaveVPNState(paths, st); err != nil {
+	err := UpdateVPNState(ctx, paths, func(st *VPNState) (bool, error) {
+		*st = DefaultVPNState()
+		return true, nil
+	})
+	if err != nil {
 		return err
 	}
 	rt := DefaultVPNRuntime()

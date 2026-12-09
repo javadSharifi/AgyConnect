@@ -1,6 +1,8 @@
 package ca
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -105,9 +107,9 @@ func normalizeLeafHost(host string) (string, error) {
 }
 
 func generateLeafCert(host string, caCert *x509.Certificate, caKey *rsa.PrivateKey, now time.Time) (tls.Certificate, error) {
-	leafKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	leafKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("generate leaf RSA key: %w", err)
+		return tls.Certificate{}, fmt.Errorf("generate leaf ECDSA key: %w", err)
 	}
 
 	serial, err := randomSerial()
@@ -126,7 +128,7 @@ func generateLeafCert(host string, caCert *x509.Certificate, caKey *rsa.PrivateK
 		},
 		NotBefore:   now.Add(-1 * time.Hour),
 		NotAfter:    notAfter,
-		KeyUsage:    x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		KeyUsage:    x509.KeyUsageDigitalSignature,
 		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 

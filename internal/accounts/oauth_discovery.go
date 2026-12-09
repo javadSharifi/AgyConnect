@@ -13,7 +13,7 @@ import (
 
 var (
 	googleClientIDRe     = regexp.MustCompile(`[0-9]{10,}-[a-z0-9]+\.apps\.googleusercontent\.com`)
-	googleClientSecretRe = regexp.MustCompile(`GOCSPX-[A-Za-z0-9_-]{28}`)
+	googleClientSecretRe = regexp.MustCompile(`GOCSPX-[A-Za-z0-9_-]{20,64}`)
 )
 
 type oauthClientPair struct {

@@ -103,5 +103,7 @@ func UnprotectSecret(val string) (string, error) {
 	}()
 
 	plain := unsafe.Slice(outBlob.pbData, outBlob.cbData)
-	return string(plain), nil
+	res := string(plain)
+	clear(plain)
+	return res, nil
 }

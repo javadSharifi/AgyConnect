@@ -392,8 +392,8 @@ type mockProxyCtrl struct {
 	port int
 }
 
-func (m *mockProxyCtrl) FindHealthyPort(int) int         { return m.port }
-func (m *mockProxyCtrl) RestartProxy(int) (int, error)   { return m.port, nil }
+func (m *mockProxyCtrl) FindHealthyPort(int) int       { return m.port }
+func (m *mockProxyCtrl) RestartProxy(int) (int, error) { return m.port, nil }
 
 func TestNoteBlockedGenIgnoresStaleGeneration(t *testing.T) {
 	paths, _ := config.ResolvePaths(t.TempDir())
@@ -538,5 +538,36 @@ func TestSupervisorPreservesFallbackUpstream(t *testing.T) {
 	cur := upStore.Get()
 	if cur == nil || cur.Port != 9999 {
 		t.Fatalf("expected fallback upstream port 9999 to be preserved on disable, got %+v", cur)
+	}
+}
+
+func TestUpdateVPNState_ConcurrentSerialized(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	if err := SaveVPNState(paths, VPNState{Enabled: true, ActiveIndex: 0}); err != nil {
+		t.Fatal(err)
+	}
+
+	const workers = 12
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := UpdateVPNState(context.Background(), paths, func(st *VPNState) (bool, error) {
+				st.ActiveIndex++
+				return true, nil
+			}); err != nil {
+				t.Errorf("UpdateVPNState failed: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+
+	st, err := LoadVPNState(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.ActiveIndex != workers {
+		t.Fatalf("ActiveIndex = %d, want %d (lost update)", st.ActiveIndex, workers)
 	}
 }

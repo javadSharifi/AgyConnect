@@ -32,11 +32,29 @@ func (s *Server) handleAccountsList(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func profileToSummary(p *accounts.Profile, active bool) accounts.AccountSummary {
+	return accounts.AccountSummary{
+		Name:           p.Name,
+		Email:          p.Email,
+		Fingerprint:    p.Fingerprint,
+		SavedAt:        p.SavedAt,
+		LastSwitchedAt: p.LastSwitchedAt,
+		Active:         active,
+		Quota:          p.Quota,
+	}
+}
+
 func (s *Server) handleAccountsSave(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindAccount)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
 	var req struct {
 		Name string `json:"name"`
 	}
@@ -48,7 +66,7 @@ func (s *Server) handleAccountsSave(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateAccountsCache()
-	writeJSON(w, http.StatusOK, prof)
+	writeJSON(w, http.StatusOK, profileToSummary(prof, true))
 }
 
 func (s *Server) handleAccountsSwitch(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +74,12 @@ func (s *Server) handleAccountsSwitch(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindAccount)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
 	var req struct {
 		Name    string `json:"name"`
 		Restart bool   `json:"restart"`
@@ -79,6 +103,12 @@ func (s *Server) handleAccountsDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindAccount)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
 	var req struct {
 		Name string `json:"name"`
 	}
@@ -100,6 +130,12 @@ func (s *Server) handleAccountsAddBegin(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindAccount)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
 	if err := s.accounts.BeginAddAccount(r.Context(), true); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -113,6 +149,12 @@ func (s *Server) handleAccountsAddFinish(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindAccount)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
 	var req struct {
 		Name string `json:"name"`
 	}
@@ -124,7 +166,7 @@ func (s *Server) handleAccountsAddFinish(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.invalidateAccountsCache()
-	writeJSON(w, http.StatusOK, prof)
+	writeJSON(w, http.StatusOK, profileToSummary(prof, true))
 }
 
 func (s *Server) handleAccountsAddCancel(w http.ResponseWriter, r *http.Request) {
@@ -132,6 +174,12 @@ func (s *Server) handleAccountsAddCancel(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindAccount)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
 	if err := s.accounts.CancelAddAccount(r.Context(), true, true); err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
@@ -176,6 +224,7 @@ func (s *Server) handleAccountsQuota(w http.ResponseWriter, r *http.Request) {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		s.invalidateAccountsCache()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"name":  name,
 			"quota": snap,
@@ -197,6 +246,7 @@ func (s *Server) handleAccountsQuota(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"active":   active,
 		"accounts": list,

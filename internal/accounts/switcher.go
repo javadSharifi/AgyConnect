@@ -62,9 +62,13 @@ func (m *Manager) recoverPendingRollback() {
 		return
 	}
 	defer unlock()
+	if _, err := os.Stat(rbPath); err != nil {
+		return
+	}
 	prev, err := m.readEncryptedState(rbPath)
 	if err != nil {
-		_ = os.Remove(rbPath)
+		quarantine := fmt.Sprintf("%s.corrupt.%d", rbPath, time.Now().Unix())
+		_ = os.Rename(rbPath, quarantine)
 		return
 	}
 	if err := m.ApplyLiveState(prev, true); err == nil {
@@ -112,13 +116,13 @@ func (m *Manager) CaptureLiveStateWithErrors() (LiveState, error) {
 		DBs:        make(map[string]map[string]string),
 		AppStorage: make(map[string]map[string]any),
 	}
+	var errs []error
 
 	if m.Keyring != nil && m.Keyring.Available() {
 		secret, err := m.Keyring.Read()
 		if err != nil {
-			return st, fmt.Errorf("read keyring: %w", err)
-		}
-		if secret != "" {
+			errs = append(errs, fmt.Errorf("read keyring: %w", err))
+		} else if secret != "" {
 			st.Keyring = secret
 		}
 	}
@@ -129,7 +133,8 @@ func (m *Manager) CaptureLiveStateWithErrors() (LiveState, error) {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return st, fmt.Errorf("read token file %s: %w", name, err)
+			errs = append(errs, fmt.Errorf("read token file %s: %w", name, err))
+			continue
 		}
 		if len(data) > 0 {
 			st.Files[name] = string(data)
@@ -142,7 +147,8 @@ func (m *Manager) CaptureLiveStateWithErrors() (LiveState, error) {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return st, fmt.Errorf("read db %s: %w", filepath.Base(dbPath), err)
+			errs = append(errs, fmt.Errorf("read db %s: %w", filepath.Base(dbPath), err))
+			continue
 		}
 		if len(kvs) > 0 {
 			st.DBs[logicalDBKey(dbPath)] = kvs
@@ -155,13 +161,14 @@ func (m *Manager) CaptureLiveStateWithErrors() (LiveState, error) {
 			if os.IsNotExist(err) {
 				continue
 			}
-			return st, fmt.Errorf("read app storage %s: %w", filepath.Base(appPath), err)
+			errs = append(errs, fmt.Errorf("read app storage %s: %w", filepath.Base(appPath), err))
+			continue
 		}
 		if len(kvs) > 0 {
 			st.AppStorage[logicalAppStorageKey(appPath)] = kvs
 		}
 	}
-	return st, nil
+	return st, errors.Join(errs...)
 }
 
 // CaptureLiveState reads the current credentials across all 4 stores.
@@ -219,28 +226,36 @@ func (m *Manager) ClearActiveSession() error {
 
 // VerifyLiveState checks that the live stores match expectedEmail and expectedFP without conflicts.
 func (m *Manager) VerifyLiveState(expectedEmail, expectedFP string) error {
-	st := m.CaptureLiveState()
+	st, err := m.CaptureLiveStateWithErrors()
+	if err != nil {
+		return fmt.Errorf("verify live state capture failed: %w", err)
+	}
 	identities, _, _, _ := inspectLiveState(st)
 
-	var matchedFP, matchedEmail bool
+	var matchedFP, matchedEmail, hasAnyToken bool
+	normExpected := NormalizeEmail(expectedEmail)
 	for _, id := range identities {
-		if expectedFP != "" && id.Fingerprint != "" {
-			if id.Fingerprint != expectedFP {
-				return fmt.Errorf("store %s has conflicting token fingerprint %s (want %s)", id.Store, id.Fingerprint, expectedFP)
+		if id.HasToken {
+			hasAnyToken = true
+			if expectedFP != "" && id.Fingerprint != "" {
+				if id.Fingerprint == expectedFP {
+					matchedFP = true
+				} else if normExpected == "" || (id.Email != "" && id.Email != normExpected) {
+					return fmt.Errorf("store %s has conflicting token fingerprint %s (want %s)", id.Store, id.Fingerprint, expectedFP)
+				}
 			}
-			matchedFP = true
 		}
-		if expectedEmail != "" && id.Email != "" {
-			if id.Email != NormalizeEmail(expectedEmail) {
+		if normExpected != "" && id.Email != "" {
+			if id.Email != normExpected {
 				return fmt.Errorf("store %s has conflicting email %q (want %q)", id.Store, id.Email, expectedEmail)
 			}
 			matchedEmail = true
 		}
 	}
-	if expectedFP != "" && !matchedFP {
+	if expectedFP != "" && !matchedFP && !(normExpected != "" && matchedEmail && hasAnyToken) {
 		return fmt.Errorf("expected token fingerprint %s not found in live stores", expectedFP)
 	}
-	if expectedEmail != "" && !matchedEmail {
+	if normExpected != "" && !matchedEmail {
 		return fmt.Errorf("expected email %q not found in live stores", expectedEmail)
 	}
 	return nil
@@ -250,7 +265,7 @@ func (m *Manager) VerifyLiveState(expectedEmail, expectedFP string) error {
 func (m *Manager) GetActiveStatus() (ActiveStatus, error) {
 	st := m.CaptureLiveState()
 	_, email, fp, source := inspectLiveState(st)
-	if fp == "" && email == "" {
+	if fp == "" {
 		return ActiveStatus{SignedIn: false}, nil
 	}
 
@@ -326,7 +341,10 @@ func (m *Manager) SaveCurrentAccount(ctx context.Context, name string) (*Profile
 }
 
 func (m *Manager) saveCurrentLocked(name string) (*Profile, error) {
-	st := m.CaptureLiveState()
+	st, err := m.CaptureLiveStateWithErrors()
+	if err != nil {
+		return nil, fmt.Errorf("capture live state: %w", err)
+	}
 	return m.saveStateAsProfileLocked(st, name, false)
 }
 
@@ -433,11 +451,6 @@ func (m *Manager) syncStateToProfileLocked(st LiveState) (string, string, error)
 
 // AutoSaveActiveAccount captures and saves/updates the currently logged-in account if not already pending add.
 func (m *Manager) AutoSaveActiveAccount(ctx context.Context) (string, string, error) {
-	pendingPath := filepath.Join(m.Paths.AccountsDir(), pendingAddRollbackFileName)
-	if _, err := os.Stat(pendingPath); err == nil {
-		return "skipped", "", nil
-	}
-
 	lockCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
 	defer cancel()
 	unlock, err := AcquireSwitchLock(lockCtx, m.Paths.AccountsDir())
@@ -446,7 +459,14 @@ func (m *Manager) AutoSaveActiveAccount(ctx context.Context) (string, string, er
 	}
 	defer unlock()
 
-	st := m.CaptureLiveState()
+	if m.HasPendingAdd() {
+		return "skipped", "", nil
+	}
+
+	st, err := m.CaptureLiveStateWithErrors()
+	if err != nil {
+		return "skipped", "", err
+	}
 	return m.syncStateToProfileLocked(st)
 }
 
@@ -501,15 +521,19 @@ func (m *Manager) SwitchAccount(ctx context.Context, name string, restart bool, 
 	rollback := func(cause error) (*SwitchResult, error) {
 		rbErr := m.ApplyLiveState(previous, true)
 		if rbErr == nil {
+			if _, prevEmail, prevFP, _ := inspectLiveState(previous); prevFP != "" {
+				rbErr = m.VerifyLiveState(prevEmail, prevFP)
+			}
+		}
+		if rbErr == nil {
 			_ = os.Remove(rbPath)
+			if wasRunning && m.App != nil {
+				_ = m.App.Relaunch(attachProxy)
+			}
+			return &SwitchResult{RolledBack: true}, fmt.Errorf("switch failed and rolled back: %w", cause)
 		}
-		if wasRunning && m.App != nil {
-			_ = m.App.Relaunch(attachProxy)
-		}
-		if rbErr != nil {
-			return &SwitchResult{RolledBack: false}, fmt.Errorf("switch failed (%v) and rollback failed (%w)", cause, rbErr)
-		}
-		return &SwitchResult{RolledBack: true}, fmt.Errorf("switch failed and rolled back: %w", cause)
+		// Do NOT relaunch Antigravity on failed rollback to prevent corrupting split-brain stores.
+		return &SwitchResult{RolledBack: false}, fmt.Errorf("switch failed (%v) and rollback failed (%w); Antigravity kept stopped for recovery", cause, rbErr)
 	}
 
 	if err := m.ApplyLiveState(target.State, true); err != nil {
@@ -606,6 +630,9 @@ func (m *Manager) mergeAndSaveQuotaLocked(ctx context.Context, name, oldFP strin
 
 // RefreshAccountQuota fetches live remaining quota for a saved profile (or the active session if name is empty).
 func (m *Manager) RefreshAccountQuota(ctx context.Context, client *QuotaClient, name string) (*QuotaSnapshot, error) {
+	m.quotaRefreshMu.Lock()
+	defer m.quotaRefreshMu.Unlock()
+
 	if client == nil {
 		client = NewQuotaClient(nil)
 	}
@@ -632,9 +659,11 @@ func (m *Manager) RefreshAccountQuota(ctx context.Context, client *QuotaClient, 
 	}
 	oldFP := prof.Fingerprint
 	stCopy := prof.State
+	isActive := false
 	var liveCaptured *LiveState
 	if active, aErr := m.GetActiveStatus(); aErr == nil && active.SignedIn &&
 		(active.ProfileName == name || (active.Email != "" && NormalizeEmail(active.Email) == NormalizeEmail(prof.Email))) {
+		isActive = true
 		live := m.CaptureLiveState()
 		if _, _, fp, _ := inspectLiveState(live); fp != "" {
 			stCopy = live
@@ -645,6 +674,9 @@ func (m *Manager) RefreshAccountQuota(ctx context.Context, client *QuotaClient, 
 	var updatedState *LiveState
 	if updated {
 		updatedState = &stCopy
+		if isActive {
+			_ = m.ApplyLiveState(stCopy, false)
+		}
 	} else if liveCaptured != nil && snap != nil && snap.Error == "" {
 		updatedState = liveCaptured
 	}
@@ -713,6 +745,9 @@ func (m *Manager) RefreshStaleQuotas(ctx context.Context, client *QuotaClient, m
 			var updatedState *LiveState
 			if updated {
 				updatedState = &stCopy
+				if usedLive {
+					_ = m.ApplyLiveState(stCopy, false)
+				}
 			} else if usedLive && snap != nil && snap.Error == "" {
 				updatedState = &stCopy
 			}

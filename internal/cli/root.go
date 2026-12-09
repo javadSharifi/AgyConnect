@@ -2,9 +2,11 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -27,6 +29,19 @@ type rootOpts struct {
 
 // Execute runs the Cobra root command and returns the process exit code.
 func Execute() int {
+	for _, arg := range os.Args[1:] {
+		if arg == "--self-test" {
+			b, _ := json.Marshal(map[string]any{
+				"ok":      true,
+				"version": config.Version,
+				"os":      runtime.GOOS,
+				"arch":    runtime.GOARCH,
+			})
+			fmt.Println(string(b))
+			return 0
+		}
+	}
+
 	opts := &rootOpts{
 		port: defaultPortFromEnv(),
 	}
@@ -47,7 +62,11 @@ func Execute() int {
 						}
 					}
 				}
-				updater.CleanupOldBinary(exe)
+				if _, recErr := updater.RecoverInterruptedUpdate(p, exe); recErr != nil {
+					config.LogInfo("cli", "update recovery error: %v", recErr)
+				} else if !updater.HasPendingUpdateTx(p) {
+					updater.CleanupOldBinary(exe)
+				}
 				config.InitAppLogger(p, exe)
 				config.LogInfo("cli", "agyconnect %s started", config.Version)
 			}
@@ -137,7 +156,9 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 		return false, err
 	}
 	defer launcher.ReleaseSingleInstance()
+	proxyHealthy := true
 	if _, err := launcher.StartProxyDaemon(ctx, paths, opts.port, exe); err != nil {
+		proxyHealthy = false
 		fmt.Fprintf(os.Stderr, "Warning: proxy daemon did not start (%v); opening Web UI for diagnostics.\n", err)
 	}
 
@@ -190,6 +211,16 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 		if err != nil {
 			return false, err
 		}
+	}
+	if err := srv.VerifyReady(ctx, 3*time.Second); err != nil {
+		config.LogError("cli", "startup HTTP health probe failed; keeping rollback backup: %v", err)
+	} else if !proxyHealthy {
+		config.LogError("cli", "mandatory proxy daemon failed to start; deferring update commit and keeping rollback backup")
+	} else {
+		if _, cErr := updater.CommitUpdate(paths, exe, config.Version); cErr != nil {
+			config.LogInfo("cli", "update commit deferred/skipped: %v", cErr)
+		}
+		signalStartupReady()
 	}
 	defer func() {
 		_ = sysproxy.DisableIfActive(paths)

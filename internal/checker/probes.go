@@ -49,6 +49,10 @@ func ProbeReach(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Du
 	pc := resolveProbeConfig(cfgs)
 	client := netutil.NewHTTPClient(proxy, timeout, nil)
 	defer client.CloseIdleConnections()
+	return probeReachWithClient(ctx, client, pc)
+}
+
+func probeReachWithClient(ctx context.Context, client *http.Client, pc *ProbeConfig) (int, int64, string) {
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pc.ReachURL, nil)
 	if err != nil {
@@ -62,11 +66,19 @@ func ProbeReach(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Du
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 
-	if resp.StatusCode == http.StatusBadRequest {
+	switch resp.StatusCode {
+	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusMethodNotAllowed:
 		return resp.StatusCode, ms, ""
-	}
-	if resp.StatusCode == http.StatusForbidden {
+	case http.StatusForbidden:
 		return resp.StatusCode, ms, "blocked (403)"
+	case http.StatusTooManyRequests:
+		return resp.StatusCode, ms, "rate limited (429)"
+	}
+	if resp.StatusCode >= 500 && resp.StatusCode < 600 {
+		return resp.StatusCode, ms, fmt.Sprintf("google upstream error (%d)", resp.StatusCode)
+	}
+	if resp.StatusCode == http.StatusOK || (resp.StatusCode >= 300 && resp.StatusCode < 400) {
+		return resp.StatusCode, ms, fmt.Sprintf("captive portal or redirect (%d)", resp.StatusCode)
 	}
 	return resp.StatusCode, ms, fmt.Sprintf("unexpected status %d", resp.StatusCode)
 }
@@ -76,6 +88,10 @@ func ProbeAntigravity(ctx context.Context, proxy *netutil.ProxyConfig, timeout t
 	pc := resolveProbeConfig(cfgs)
 	client := netutil.NewHTTPClient(proxy, timeout, nil)
 	defer client.CloseIdleConnections()
+	return probeAntigravityWithClient(ctx, client, pc)
+}
+
+func probeAntigravityWithClient(ctx context.Context, client *http.Client, pc *ProbeConfig) (string, map[string]int, string) {
 	results := make(map[string]int, len(pc.AntigravityProbes))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
@@ -163,6 +179,10 @@ func ProbeGeo(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Dura
 	}
 	client := netutil.NewHTTPClient(proxy, perURLTimeout, nil)
 	defer client.CloseIdleConnections()
+	return probeGeoWithClient(ctx, client, perURLTimeout, pc)
+}
+
+func probeGeoWithClient(ctx context.Context, client *http.Client, perURLTimeout time.Duration, pc *ProbeConfig) (*GeoInfo, error) {
 
 	var lastErr error
 	for _, rawURL := range pc.GeoURLs {
@@ -324,15 +344,23 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
+	pc := resolveProbeConfig([]*ProbeConfig{opts.Probes})
+	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	defer client.CloseIdleConnections()
+
+	geoTimeout := 4 * time.Second
+	if timeout < geoTimeout {
+		geoTimeout = timeout
+	}
 
 	res := ConfigResult{Status: "error"}
-	reachCode, ms, rErr := ProbeReach(ctx, proxy, timeout, opts.Probes)
+	reachCode, ms, rErr := probeReachWithClient(ctx, client, pc)
 	res.ReachStatus = reachCode
 	res.LatencyMs = ms
 	if reachCode == http.StatusForbidden {
 		res.Status = "blocked"
 		res.Err = rErr
-		if geo, err := ProbeGeo(ctx, proxy, timeout, opts.Probes); err == nil {
+		if geo, err := probeGeoWithClient(ctx, client, geoTimeout, pc); err == nil {
 			res.Geo = geo
 		}
 		return res
@@ -353,11 +381,11 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		verdict, probeRes, agErr = ProbeAntigravity(ctx, proxy, timeout, opts.Probes)
+		verdict, probeRes, agErr = probeAntigravityWithClient(ctx, client, pc)
 	}()
 	go func() {
 		defer wg.Done()
-		geo, geoErr = ProbeGeo(ctx, proxy, timeout, opts.Probes)
+		geo, geoErr = probeGeoWithClient(ctx, client, geoTimeout, pc)
 	}()
 	wg.Wait()
 

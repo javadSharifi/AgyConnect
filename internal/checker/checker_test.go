@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -591,5 +592,66 @@ func TestLoadInputTextWithOptions_BlocksPrivateSubscriptions(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected error for blocked private subscription URL %q", u)
 		}
+	}
+}
+
+func TestCDPWS_RejectsOversizedFrame(t *testing.T) {
+	var ws cdpWS
+	// Frame header: FIN=1, opcode=1, masked=0, plen=127, 64-bit length = 0xFFFFFFFF00000000
+	hdr := []byte{0x81, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00}
+	ws.rxBuf.Write(hdr)
+	_, _, _, err := ws.readOneFrame()
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("expected oversized frame error, got %v", err)
+	}
+}
+
+func TestProbeReach_CategorizedStatuses(t *testing.T) {
+	var status atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(status.Load()))
+	}))
+	defer srv.Close()
+
+	pc := &ProbeConfig{ReachURL: srv.URL}
+	ctx := context.Background()
+
+	status.Store(http.StatusTooManyRequests)
+	if _, _, msg := ProbeReach(ctx, nil, 2*time.Second, pc); !strings.Contains(msg, "429") {
+		t.Fatalf("expected 429 message, got %q", msg)
+	}
+
+	status.Store(http.StatusServiceUnavailable)
+	if _, _, msg := ProbeReach(ctx, nil, 2*time.Second, pc); !strings.Contains(msg, "503") {
+		t.Fatalf("expected 503 message, got %q", msg)
+	}
+
+	status.Store(http.StatusOK)
+	if _, _, msg := ProbeReach(ctx, nil, 2*time.Second, pc); !strings.Contains(msg, "captive portal") {
+		t.Fatalf("expected captive portal message, got %q", msg)
+	}
+}
+
+func TestFragProxy_CloseAbortsImmediately(t *testing.T) {
+	// Use a TEST-NET-1 unroutable address so DialContext blocks until cancelled.
+	fp := NewFragProxy("192.0.2.1:443", []FragCfg{{MinLen: 1, MaxLen: 5}})
+	if err := fp.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", fp.Port()), time.Second)
+	if err != nil {
+		_ = fp.Close()
+		t.Fatal(err)
+	}
+	defer c.Close()
+	time.Sleep(40 * time.Millisecond)
+
+	start := time.Now()
+	if err := fp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("FragProxy.Close took %v, expected immediate abort", elapsed)
 	}
 }
