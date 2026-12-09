@@ -848,7 +848,7 @@ func TestCorruptedAndUnreadableTxPreservesBackup(t *testing.T) {
 	// 2. Unreadable update_tx.json (non-root Unix)
 	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
 		_ = os.Chmod(txPath, 0o000)
-		defer os.Chmod(txPath, 0o600)
+		defer func() { _ = os.Chmod(txPath, 0o600) }()
 		if !HasPendingUpdateTx(paths) {
 			t.Fatal("expected HasPendingUpdateTx to return true for unreadable update_tx.json")
 		}

@@ -791,7 +791,7 @@ func TestAccountsSaveAndAddFinishDoNotLeakTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	baseURL := strings.Split(rawURL, "/?")[0]
+	baseURL := strings.TrimRight(strings.Split(rawURL, "/?")[0], "/")
 
 	for _, endpoint := range []string{"/api/accounts/save", "/api/accounts/add/finish"} {
 		req, _ := http.NewRequest(http.MethodPost, baseURL+endpoint, strings.NewReader(`{"name":"leak-check"}`))
@@ -831,7 +831,7 @@ func TestUploadXrayBlockedInRemoteMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	baseURL := strings.Split(rawURL, "/?")[0]
+	baseURL := strings.TrimRight(strings.Split(rawURL, "/?")[0], "/")
 
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/xray/upload", nil)
 	req.Header.Set("X-Agy-Token", srv.Token())
@@ -908,7 +908,7 @@ func TestScanLinkNeedsXray_MultiLineAndDirectHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	baseURL := strings.Split(rawURL, "/?")[0]
+	baseURL := strings.TrimRight(strings.Split(rawURL, "/?")[0], "/")
 
 	body := `{"mode":"paste","input":"socks5://1.2.3.4:1080\nhttps://sub.example.com/sub"}`
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/vpn/scan", strings.NewReader(body))

@@ -116,7 +116,11 @@ func (l *StoreLocator) DBPaths() []string {
 }
 
 func openSQLite(dbPath string, readOnly bool) (*sql.DB, error) {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(dbPath)}
+	p := filepath.ToSlash(dbPath)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	u := url.URL{Scheme: "file", Path: p}
 	q := u.Query()
 	q.Add("_pragma", "busy_timeout(5000)")
 	if readOnly {
