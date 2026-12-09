@@ -12,6 +12,7 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 	"github.com/javadSharifi/AgyConnect/v2/internal/sysproxy"
+	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
 	"github.com/spf13/cobra"
 )
 
@@ -83,6 +84,14 @@ func runWebSession(
 	}
 	if err != nil {
 		return false, err
+	}
+	if err := srv.VerifyReady(ctx, 3*time.Second); err != nil {
+		config.LogError("cli", "web startup HTTP health probe failed; keeping rollback backup: %v", err)
+	} else {
+		if _, cErr := updater.CommitUpdate(paths, exe, config.Version); cErr != nil {
+			config.LogInfo("cli", "update commit deferred/skipped: %v", cErr)
+		}
+		signalStartupReady()
 	}
 	defer func() {
 		_ = sysproxy.DisableIfActive(paths)

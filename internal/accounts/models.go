@@ -166,10 +166,23 @@ func NormalizeProfileNameInput(raw string) string {
 	return strings.Trim(b.String(), "-_.")
 }
 
+var winReservedNames = map[string]bool{
+	"CON": true, "PRN": true, "AUX": true, "NUL": true,
+	"COM1": true, "COM2": true, "COM3": true, "COM4": true, "COM5": true, "COM6": true, "COM7": true, "COM8": true, "COM9": true,
+	"LPT1": true, "LPT2": true, "LPT3": true, "LPT4": true, "LPT5": true, "LPT6": true, "LPT7": true, "LPT8": true, "LPT9": true,
+}
+
 // ValidateProfileName checks that name is safe for use as a profile filename.
 func ValidateProfileName(name string) error {
 	if name == "" || name == "." || name == ".." || utf8.RuneCountInString(name) > 64 {
 		return fmt.Errorf("invalid profile name %q", name)
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return fmt.Errorf("invalid profile name %q", name)
+	}
+	baseUpper := strings.ToUpper(strings.SplitN(name, ".", 2)[0])
+	if winReservedNames[baseUpper] {
+		return fmt.Errorf("invalid reserved profile name %q", name)
 	}
 	first := true
 	for _, r := range name {

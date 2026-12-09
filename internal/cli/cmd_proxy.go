@@ -97,7 +97,8 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			exe, _ := os.Executable()
-			acctMgr, _ := accounts.NewManager(paths, nil, nil, nil)
+			appCtrl := &launcher.AppControllerAdapter{Paths: paths, PreferredPort: opts.port, ExePath: exe}
+			acctMgr, _ := accounts.NewManager(paths, nil, nil, appCtrl)
 			return launcher.RunWatch(cmd.Context(), launcher.WatchOptions{
 				Paths:         paths,
 				PreferredPort: opts.port,
@@ -107,6 +108,26 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 					if acctMgr != nil {
 						_, _, _ = acctMgr.AutoSaveActiveAccount(c)
 					}
+				},
+				OnWebChannelRecovery: func(c context.Context) error {
+					if acctMgr == nil {
+						return fmt.Errorf("accounts manager unavailable")
+					}
+					active, _, err := acctMgr.ListAccounts()
+					if err != nil {
+						return err
+					}
+					if !active.SignedIn || active.ProfileName == "" {
+						return fmt.Errorf("no active account profile to re-apply")
+					}
+					res, err := acctMgr.SwitchAccount(c, active.ProfileName, true, true)
+					if err != nil {
+						return err
+					}
+					if res.Warning != "" {
+						return fmt.Errorf("%s", res.Warning)
+					}
+					return nil
 				},
 			})
 		},
@@ -304,11 +325,20 @@ func newUpdateCmd(opts *rootOpts) *cobra.Command {
 			if apply && info.UpdateAvailable && info.AssetURL != "" {
 				exe, _ := os.Executable()
 				if err := updater.ApplyBinaryUpdate(cmd.Context(), updater.ApplyOptions{
-					AssetURL:    info.AssetURL,
-					ChecksumURL: info.ChecksumURL,
-					AssetName:   info.AssetName,
-					CurrentExe:  exe,
-					Proxy:       proxyCfg,
+					Paths:             paths,
+					AssetURL:          info.AssetURL,
+					ChecksumURL:       info.ChecksumURL,
+					AssetName:         info.AssetName,
+					CurrentExe:        exe,
+					TargetVersion:     info.Latest,
+					Channel:           info.Channel,
+					ExpectedSHA256:    info.ExpectedSHA256,
+					ExpectedSizeBytes: info.SizeBytes,
+					Format:            info.Format,
+					ManifestRaw:       info.ManifestRaw,
+					ManifestSig:       info.ManifestSig,
+					Proxy:             proxyCfg,
+					RunSelfTest:       true,
 				}); err != nil {
 					return err
 				}

@@ -2,7 +2,9 @@ package updater
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -24,37 +26,64 @@ const (
 
 // UpdateInfo describes the result of CheckForUpdates.
 type UpdateInfo struct {
-	Status          string `json:"status"`
-	Current         string `json:"current"`
-	Latest          string `json:"latest,omitempty"`
-	Repo            string `json:"repo"`
-	ReleaseURL      string `json:"release_url,omitempty"`
-	AssetURL        string `json:"asset_url,omitempty"`
-	AssetName       string `json:"asset_name,omitempty"`
-	ChecksumURL     string `json:"checksum_url,omitempty"`
-	UpdateAvailable bool   `json:"update_available"`
-	Staged          bool   `json:"staged,omitempty"`
-	Error           string `json:"error,omitempty"`
-	CheckedAt       string `json:"checked_at,omitempty"`
+	Status            string `json:"status"`
+	Current           string `json:"current"`
+	Latest            string `json:"latest,omitempty"`
+	Channel           string `json:"channel,omitempty"`
+	Repo              string `json:"repo"`
+	ReleaseURL        string `json:"release_url,omitempty"`
+	AssetURL          string `json:"asset_url,omitempty"`
+	AssetName         string `json:"asset_name,omitempty"`
+	ChecksumURL       string `json:"checksum_url,omitempty"`
+	ExpectedSHA256    string `json:"expected_sha256,omitempty"`
+	SizeBytes         int64  `json:"size_bytes,omitempty"`
+	Format            string `json:"format,omitempty"`
+	ManifestRaw       []byte `json:"manifest_raw,omitempty"`
+	ManifestSig       string `json:"manifest_sig,omitempty"`
+	SignatureVerified bool   `json:"signature_verified,omitempty"`
+	UpdateAvailable   bool   `json:"update_available"`
+	Staged            bool   `json:"staged,omitempty"`
+	Error             string `json:"error,omitempty"`
+	CheckedAt         string `json:"checked_at,omitempty"`
 }
 
 // CheckOptions configures CheckForUpdates.
 type CheckOptions struct {
-	Paths          *config.Paths
-	Repo           string
-	CurrentVersion string
-	Proxy          *netutil.ProxyConfig
-	Force          bool
-	BaseAPIURL     string
+	Paths            *config.Paths
+	Repo             string
+	CurrentVersion   string
+	Channel          string
+	AllowDowngrade   bool
+	Proxy            *netutil.ProxyConfig
+	Force            bool
+	BaseAPIURL       string
+	PublicKeys       []ed25519.PublicKey
+	AllowedHosts     map[string]bool
+	allowHTTPForTest bool
 }
 
-// ApplyOptions configures ApplyBinaryUpdate.
+// ApplyOptions configures ApplyBinaryUpdate and InstallStagedOrDownload.
 type ApplyOptions struct {
-	AssetURL    string
-	ChecksumURL string
-	AssetName   string
-	CurrentExe  string
-	Proxy       *netutil.ProxyConfig
+	Paths             *config.Paths
+	AssetURL          string
+	ChecksumURL       string
+	AssetName         string
+	CurrentExe        string
+	TargetVersion     string
+	Channel           string
+	ExpectedSHA256    string
+	ExpectedSizeBytes int64
+	Format            string
+	ManifestRaw       []byte
+	ManifestSig       string
+	PublicKeys        []ed25519.PublicKey
+	Proxy             *netutil.ProxyConfig
+	AllowedHosts      map[string]bool
+	RunSelfTest       bool
+	SelfTestFn        func(ctx context.Context, binaryPath, expectedVersion string) error
+	PostSwapFn        func(ctx context.Context, targetExe string) error
+	ProgressFn        func(stage string, downloaded, total int64)
+	allowHTTPForTest  bool
 }
 
 // ParseVersion extracts numeric major.minor.patch components from a tag string.
@@ -79,34 +108,21 @@ func ParseVersion(tag string) []int {
 	return out
 }
 
-// IsNewer reports whether latest represents a strictly newer version than current.
+// IsNewer reports whether latest represents a strictly newer valid SemVer than current.
 func IsNewer(latest, current string) bool {
-	a := ParseVersion(latest)
-	b := ParseVersion(current)
-	if len(a) == 0 {
+	a, err := ParseSemVer(latest)
+	if err != nil {
 		return false
 	}
-	maxLen := len(a)
-	if len(b) > maxLen {
-		maxLen = len(b)
+	b, err := ParseSemVer(current)
+	if err != nil {
+		return false
 	}
-	for i := 0; i < maxLen; i++ {
-		var va, vb int
-		if i < len(a) {
-			va = a[i]
-		}
-		if i < len(b) {
-			vb = b[i]
-		}
-		if va != vb {
-			return va > vb
-		}
-	}
-	// If numeric parts are equal, a stable tag is newer than a -dev pre-release.
-	return strings.Contains(current, "-") && !strings.Contains(latest, "-")
+	return CompareSemVer(a, b) > 0
 }
 
-// CheckForUpdates checks GitHub releases (with 6h cache unless Force is true).
+// CheckForUpdates checks GitHub releases and verifies the signed release-manifest.json + .sig
+// against trusted Ed25519 public keys.
 func CheckForUpdates(ctx context.Context, opts CheckOptions) UpdateInfo {
 	repo := strings.TrimSpace(opts.Repo)
 	if repo == "" {
@@ -116,9 +132,14 @@ func CheckForUpdates(ctx context.Context, opts CheckOptions) UpdateInfo {
 	if cur == "" {
 		cur = config.Version
 	}
+	channel := strings.TrimSpace(opts.Channel)
+	if channel == "" {
+		channel = ChannelStable
+	}
 	info := UpdateInfo{
 		Status:  "ok",
 		Current: cur,
+		Channel: channel,
 		Repo:    repo,
 	}
 
@@ -137,8 +158,17 @@ func CheckForUpdates(ctx context.Context, opts CheckOptions) UpdateInfo {
 		apiBase = defaultGitHubAPI
 	}
 
+	allowedHosts := opts.AllowedHosts
+	if len(allowedHosts) == 0 {
+		allowedHosts = DefaultAllowedHosts()
+	}
+
 	client := netutil.NewHTTPClient(opts.Proxy, 15*time.Second, nil)
+	if !opts.allowHTTPForTest {
+		client.CheckRedirect = NewRedirectValidator(allowedHosts)
+	}
 	defer client.CloseIdleConnections()
+
 	tag, relURL, assets, err := fetchLatestRelease(ctx, client, apiBase, repo)
 	if err != nil {
 		info.Status = "error"
@@ -149,39 +179,86 @@ func CheckForUpdates(ctx context.Context, opts CheckOptions) UpdateInfo {
 
 	info.Latest = tag
 	info.ReleaseURL = relURL
-	info.UpdateAvailable = IsNewer(tag, cur)
 	info.CheckedAt = time.Now().UTC().Format(time.RFC3339)
 
-	wantPrefix := fmt.Sprintf("agyconnect-%s-%s", runtime.GOOS, runtime.GOARCH)
-	var checksumsTxtURL, exactSha256URL string
+	var manifestURL, sigURL string
 	for _, a := range assets {
-		lower := strings.ToLower(a.Name)
-		if lower == "checksums.txt" {
-			checksumsTxtURL = a.BrowserDownloadURL
-		}
-		if matchesPlatformAsset(lower, wantPrefix) {
-			info.AssetURL = a.BrowserDownloadURL
-			info.AssetName = a.Name
+		switch strings.ToLower(a.Name) {
+		case "release-manifest.json":
+			manifestURL = a.BrowserDownloadURL
+		case "release-manifest.json.sig":
+			sigURL = a.BrowserDownloadURL
 		}
 	}
-	if info.AssetName != "" {
-		wantSha := strings.ToLower(info.AssetName) + ".sha256"
-		for _, a := range assets {
-			if strings.ToLower(a.Name) == wantSha {
-				exactSha256URL = a.BrowserDownloadURL
-				break
-			}
+	if manifestURL == "" || sigURL == "" {
+		info.Status = "error"
+		info.Error = "release missing signed release-manifest.json or release-manifest.json.sig"
+		return info
+	}
+
+	if !opts.allowHTTPForTest {
+		if err := ValidateDownloadURL(manifestURL, allowedHosts); err != nil {
+			info.Status = "error"
+			info.Error = err.Error()
+			return info
+		}
+		if err := ValidateDownloadURL(sigURL, allowedHosts); err != nil {
+			info.Status = "error"
+			info.Error = err.Error()
+			return info
 		}
 	}
-	if checksumsTxtURL != "" {
-		info.ChecksumURL = checksumsTxtURL
-	} else if exactSha256URL != "" {
-		info.ChecksumURL = exactSha256URL
+
+	rawManifest, err := fetchURLBytes(ctx, client, manifestURL, MaxManifestBytes)
+	if err != nil {
+		info.Status = "error"
+		info.Error = fmt.Sprintf("fetch release-manifest.json: %v", err)
+		return info
 	}
+	sigBytes, err := fetchURLBytes(ctx, client, sigURL, 8192)
+	if err != nil {
+		info.Status = "error"
+		info.Error = fmt.Sprintf("fetch release-manifest.json.sig: %v", err)
+		return info
+	}
+
+	pubKeys := opts.PublicKeys
+	if len(pubKeys) == 0 {
+		pubKeys = DefaultReleasePublicKeys()
+	}
+	manifest, err := VerifyManifest(rawManifest, string(sigBytes), pubKeys...)
+	if err != nil {
+		info.Status = "error"
+		info.Error = err.Error()
+		return info
+	}
+
+	info.Latest = manifest.Version
+	info.SignatureVerified = true
+
+	art, err := SelectArtifact(manifest, cur, channel, runtime.GOOS, runtime.GOARCH, opts.AllowDowngrade)
+	if err != nil {
+		if errors.Is(err, ErrNoUpdate) {
+			info.UpdateAvailable = false
+		} else {
+			info.Status = "error"
+			info.Error = err.Error()
+		}
+		return info
+	}
+
+	info.UpdateAvailable = true
+	info.AssetURL = art.URL
+	info.AssetName = filepath.Base(art.URL)
+	info.ExpectedSHA256 = art.SHA256
+	info.SizeBytes = art.SizeBytes
+	info.Format = art.Format
+	info.ManifestRaw = rawManifest
+	info.ManifestSig = strings.TrimSpace(string(sigBytes))
 
 	if cachePath != "" {
 		if b, mErr := json.MarshalIndent(info, "", "  "); mErr == nil {
-			_ = config.AtomicWriteFile(cachePath, b, 0o644)
+			_ = config.AtomicWriteFile(cachePath, b, 0o600)
 		}
 	}
 	return info
@@ -208,29 +285,6 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, apiBase, repo 
 	if rErr != nil {
 		return "", "", nil, rErr
 	}
-
-	if resp.StatusCode == http.StatusNotFound {
-		// Fallback to /tags?per_page=1
-		tURL := fmt.Sprintf("%s/repos/%s/tags?per_page=1", apiBase, repo)
-		tReq, _ := http.NewRequestWithContext(ctx, http.MethodGet, tURL, nil)
-		tResp, tErr := client.Do(tReq)
-		if tErr != nil {
-			return "", "", nil, tErr
-		}
-		tBody, _ := io.ReadAll(io.LimitReader(tResp.Body, 512*1024))
-		_ = tResp.Body.Close()
-		if tResp.StatusCode != http.StatusOK {
-			return "", "", nil, fmt.Errorf("github tags HTTP %d", tResp.StatusCode)
-		}
-		var tags []struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(tBody, &tags) != nil || len(tags) == 0 {
-			return "", "", nil, fmt.Errorf("no releases or tags found")
-		}
-		return tags[0].Name, fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, tags[0].Name), nil, nil
-	}
-
 	if resp.StatusCode != http.StatusOK {
 		return "", "", nil, fmt.Errorf("github release HTTP %d", resp.StatusCode)
 	}
@@ -245,14 +299,6 @@ func fetchLatestRelease(ctx context.Context, client *http.Client, apiBase, repo 
 	return rel.TagName, rel.HTMLURL, rel.Assets, nil
 }
 
-func matchesPlatformAsset(lower, wantPrefix string) bool {
-	switch lower {
-	case wantPrefix, wantPrefix + ".exe", wantPrefix + ".zip", wantPrefix + ".tar.gz", wantPrefix + ".tgz":
-		return true
-	}
-	return strings.HasPrefix(lower, wantPrefix+"-") && (strings.HasSuffix(lower, ".exe") || strings.HasSuffix(lower, ".zip") || strings.HasSuffix(lower, ".tar.gz"))
-}
-
 func readCachedUpdate(path, cur, repo string) (UpdateInfo, bool) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -262,7 +308,7 @@ func readCachedUpdate(path, cur, repo string) (UpdateInfo, bool) {
 	if json.Unmarshal(raw, &info) != nil || info.CheckedAt == "" {
 		return UpdateInfo{}, false
 	}
-	if info.Current != cur || info.Repo != repo {
+	if info.Current != cur || info.Repo != repo || !info.SignatureVerified {
 		return UpdateInfo{}, false
 	}
 	ts, err := time.Parse(time.RFC3339, info.CheckedAt)

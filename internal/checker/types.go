@@ -26,6 +26,24 @@ var AntigravityProbes = []ProbeEndpoint{
 	{Name: "ag-updater", Method: "GET", URL: "https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/", ExpectedStatus: 200},
 }
 
+// GeminiAndAIStudioHosts lists Gemini Web, Gemini Desktop, AI Studio, and NotebookLM hosts
+// required for full regional bypass routing.
+var GeminiAndAIStudioHosts = []string{
+	"gemini.google.com",
+	"gemini.google",
+	"gemini.gstatic.com",
+	"aistudio.google.com",
+	"makersuite.google.com",
+	"alkalimakersuite-pa.clients6.google.com",
+	"aisandbox-pa.googleapis.com",
+	"waa-pa.clients6.google.com",
+	"generativelanguage.googleapis.com",
+	"notebooklm.google.com",
+	"ogads-pa.clients6.google.com",
+	"signaler-pa.clients6.google.com",
+	"geminiweb-pa.clients6.google.com",
+}
+
 // UnsupportedCountries are ISO-3166-1 alpha-2 codes where Antigravity/Gemini is restricted.
 var UnsupportedCountries = map[string]bool{
 	"IR": true, "CU": true, "KP": true, "SY": true,
@@ -130,20 +148,33 @@ type SpeedResult struct {
 	Err       string  `json:"err,omitempty"`
 }
 
+// ProbeDetail captures per-endpoint diagnostic metadata for an Antigravity probe.
+type ProbeDetail struct {
+	Status      int    `json:"status"`
+	Expected    int    `json:"expected"`
+	OK          bool   `json:"ok"`
+	LatencyMs   int64  `json:"latency_ms,omitempty"`
+	ContentType string `json:"content_type,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	BodySnippet string `json:"body_snippet,omitempty"`
+	Err         string `json:"err,omitempty"`
+}
+
 // ConfigResult represents the check outcome for a single proxy/link/clean-IP entry.
 type ConfigResult struct {
-	Index        int          `json:"index"`
-	Name         string       `json:"name"`
-	Protocol     string       `json:"protocol"`
-	Link         string       `json:"link"`
-	Status       string       `json:"status"` // ok, reachable, blocked, error
-	LatencyMs    int64        `json:"latency_ms"`
-	ReachStatus  int          `json:"reach_status,omitempty"`
-	ProbeResults map[string]int `json:"probe_results,omitempty"`
-	Geo          *GeoInfo     `json:"geo,omitempty"`
-	Speed        *SpeedResult `json:"speed,omitempty"`
-	BrowserVerdict string     `json:"browser_verdict,omitempty"`
-	Err          string       `json:"err,omitempty"`
+	Index          int                    `json:"index"`
+	Name           string                 `json:"name"`
+	Protocol       string                 `json:"protocol"`
+	Link           string                 `json:"link"`
+	Status         string                 `json:"status"` // ok, reachable, blocked, error
+	LatencyMs      int64                  `json:"latency_ms"`
+	ReachStatus    int                    `json:"reach_status,omitempty"`
+	ProbeResults   map[string]int         `json:"probe_results,omitempty"`
+	ProbeDetails   map[string]ProbeDetail `json:"probe_details,omitempty"`
+	Geo            *GeoInfo               `json:"geo,omitempty"`
+	Speed          *SpeedResult           `json:"speed,omitempty"`
+	BrowserVerdict string                 `json:"browser_verdict,omitempty"`
+	Err            string                 `json:"err,omitempty"`
 }
 
 // BaseConfig holds a parsed base/entry configuration for chained or clean-IP scans.

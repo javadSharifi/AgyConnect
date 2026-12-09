@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -48,6 +50,7 @@ func (m *memKeyring) Delete() error {
 }
 
 type mockApp struct {
+	mu           sync.Mutex
 	running      bool
 	failQuit     bool
 	failRelaunch bool
@@ -55,8 +58,14 @@ type mockApp struct {
 	relaunches   int
 }
 
-func (a *mockApp) IsRunning() bool { return a.running }
+func (a *mockApp) IsRunning() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.running
+}
 func (a *mockApp) Quit(time.Duration) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	a.quits++
 	if a.failQuit {
 		return false
@@ -65,6 +74,8 @@ func (a *mockApp) Quit(time.Duration) bool {
 	return true
 }
 func (a *mockApp) Relaunch(bool) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.failRelaunch {
 		return os.ErrInvalid
 	}
@@ -685,12 +696,23 @@ func TestSaveCurrentAccount_UnicodeAndSpaceTrimming(t *testing.T) {
 func TestRefreshStaleQuotas_ConcurrentSafe(t *testing.T) {
 	kr := &memKeyring{available: true}
 	mgr, dbPath, appPath := setupTestEnv(t, kr)
-	ctx := context.Background()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	seedLiveCreds(t, mgr, dbPath, appPath, "c@example.com", "rt-c")
 	if _, err := mgr.SaveCurrentAccount(ctx, "conc"); err != nil {
 		t.Fatal(err)
 	}
-	qc := NewQuotaClient(nil)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant"}`))
+	}))
+	defer srv.Close()
+	qc := &QuotaClient{
+		HTTP:         srv.Client(),
+		OAuthURL:     srv.URL,
+		CloudCodeURL: srv.URL + "/v1internal:",
+		GCPCloudURL:  srv.URL + "/v1internal:",
+	}
 	var wg sync.WaitGroup
 	for i := 0; i < 3; i++ {
 		wg.Add(1)

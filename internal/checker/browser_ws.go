@@ -194,6 +194,10 @@ func (w *cdpWS) readOneFrame() (fin bool, opcode byte, payload []byte, err error
 				}
 			}
 			if haveHdr {
+				const maxWSFrameBytes = 16 << 20 // 16 MiB
+				if plen > maxWSFrameBytes {
+					return false, 0, nil, fmt.Errorf("websocket frame too large (%d bytes)", plen)
+				}
 				maskLen := 0
 				if masked {
 					maskLen = 4

@@ -33,22 +33,32 @@ else
 fi
 
 TMP_DIR="$(mktemp -d)"
-trap 'rm -rf "$TMP_DIR"' EXIT
+TMP_DEST=""
+cleanup() {
+  rm -rf "$TMP_DIR"
+  if [ -n "$TMP_DEST" ] && [ -e "$TMP_DEST" ]; then
+    rm -f "$TMP_DEST"
+  fi
+}
+trap cleanup EXIT
 
 echo "Downloading ${ASSET} from ${BASE_URL}..."
 curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}"
 curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
 
-EXPECTED="$(awk -v name="$ASSET" '{ f=$2; sub(/^(\*|\.\/)+/, "", f); if (f == name) { print $1; exit } }' "${TMP_DIR}/checksums.txt")"
-if [ -z "$EXPECTED" ]; then
-  echo "Checksum entry for ${ASSET} not found in checksums.txt" >&2
-  exit 1
-fi
+EXPECTED="$(awk -v name="$ASSET" '{ f=$2; sub(/^\*/, "", f); sub(/^\.\//, "", f); if (f == name) { print tolower($1); exit } }' "${TMP_DIR}/checksums.txt")"
+case "$EXPECTED" in
+  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
+  *)
+    echo "Valid SHA-256 entry for ${ASSET} not found in checksums.txt" >&2
+    exit 1
+    ;;
+esac
 
 if command -v sha256sum >/dev/null 2>&1; then
-  ACTUAL="$(sha256sum "${TMP_DIR}/${ASSET}" | awk '{print $1}')"
+  ACTUAL="$(sha256sum "${TMP_DIR}/${ASSET}" | awk '{print tolower($1)}')"
 elif command -v shasum >/dev/null 2>&1; then
-  ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ASSET}" | awk '{print $1}')"
+  ACTUAL="$(shasum -a 256 "${TMP_DIR}/${ASSET}" | awk '{print tolower($1)}')"
 else
   echo "Neither sha256sum nor shasum found" >&2
   exit 1
@@ -60,25 +70,57 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
 fi
 
 mkdir -p "$AGY_INSTALL_DIR"
-chmod +x "${TMP_DIR}/${ASSET}"
-if [ "$OS" = "darwin" ] && command -v xattr >/dev/null 2>&1; then
-  xattr -d com.apple.quarantine "${TMP_DIR}/${ASSET}" >/dev/null 2>&1 || true
+
+# Stage into the target filesystem before atomic rename so mv is always a rename(2).
+install_atomic() {
+  local src="$1"
+  local dst="$2"
+  local dst_dir
+  dst_dir="$(dirname "$dst")"
+  TMP_DEST="$(mktemp "${dst_dir}/.agyconnect-install.XXXXXX")"
+  cp -f "$src" "$TMP_DEST"
+  chmod 0755 "$TMP_DEST"
+  if [ "$OS" = "darwin" ]; then
+    if command -v xattr >/dev/null 2>&1; then
+      xattr -d com.apple.quarantine "$TMP_DEST" >/dev/null 2>&1 || true
+    fi
+    if command -v codesign >/dev/null 2>&1; then
+      codesign --force --sign - "$TMP_DEST" >/dev/null 2>&1 || true
+    fi
+  fi
+  mv -f "$TMP_DEST" "$dst"
+  TMP_DEST=""
+}
+
+APP_BUNDLE=""
+if [ "$OS" = "darwin" ]; then
+  for candidate in "/Applications/AgyConnect.app" "${HOME}/Applications/AgyConnect.app"; do
+    if [ -d "${candidate}/Contents/MacOS" ] && [ -w "${candidate}/Contents/MacOS" ]; then
+      APP_BUNDLE="$candidate"
+      break
+    fi
+  done
 fi
-if [ "$OS" = "darwin" ] && [ -d "/Applications/AgyConnect.app/Contents/MacOS" ] && [ -w "/Applications/AgyConnect.app/Contents/MacOS" ]; then
-  APP_BIN="/Applications/AgyConnect.app/Contents/MacOS/agyconnect"
-  mv -f "${TMP_DIR}/${ASSET}" "$APP_BIN"
+
+if [ -n "$APP_BUNDLE" ]; then
+  APP_BIN="${APP_BUNDLE}/Contents/MacOS/agyconnect"
+  if pgrep -x agyconnect >/dev/null 2>&1; then
+    pkill -x agyconnect >/dev/null 2>&1 || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      pgrep -x agyconnect >/dev/null 2>&1 || break
+      sleep 0.1
+    done
+  fi
+  install_atomic "${TMP_DIR}/${ASSET}" "$APP_BIN"
   if command -v codesign >/dev/null 2>&1; then
-    codesign --force --sign - "$APP_BIN" >/dev/null 2>&1 || true
+    codesign --force --deep --sign - "$APP_BUNDLE" >/dev/null 2>&1 || true
   fi
   rm -f "${AGY_INSTALL_DIR}/agyconnect"
   ln -sf "$APP_BIN" "${AGY_INSTALL_DIR}/agyconnect"
   rm -f "${HOME}/.config/agy-proxy/app.stamp"
-  echo "Updated /Applications/AgyConnect.app and linked ${AGY_INSTALL_DIR}/agyconnect"
+  echo "Updated ${APP_BUNDLE} and linked ${AGY_INSTALL_DIR}/agyconnect"
 else
-  mv -f "${TMP_DIR}/${ASSET}" "${AGY_INSTALL_DIR}/agyconnect"
-  if [ "$OS" = "darwin" ] && command -v codesign >/dev/null 2>&1; then
-    codesign --force --sign - "${AGY_INSTALL_DIR}/agyconnect" >/dev/null 2>&1 || true
-  fi
+  install_atomic "${TMP_DIR}/${ASSET}" "${AGY_INSTALL_DIR}/agyconnect"
   echo "Installed agyconnect to ${AGY_INSTALL_DIR}/agyconnect"
 fi
 case ":${PATH}:" in

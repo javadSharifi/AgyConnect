@@ -1,6 +1,7 @@
 package vpn
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -139,13 +140,16 @@ func DisableForMaintenance(paths *config.Paths) bool {
 	if !MaintenanceMode() || paths == nil {
 		return false
 	}
-	st, err := LoadVPNState(paths)
-	if err != nil || !st.Enabled {
-		return false
-	}
-	st.Enabled = false
-	_ = SaveVPNState(paths, st)
-	return true
+	changed := false
+	_ = UpdateVPNState(context.Background(), paths, func(st *VPNState) (bool, error) {
+		if !st.Enabled {
+			return false, nil
+		}
+		st.Enabled = false
+		changed = true
+		return true, nil
+	})
+	return changed
 }
 
 // IsStateFromPreviousBoot reports whether state was enabled during an earlier OS boot.
@@ -165,21 +169,48 @@ func DisableIfPreviousBoot(paths *config.Paths) bool {
 	if paths == nil {
 		return false
 	}
-	st, err := LoadVPNState(paths)
-	if err != nil || !st.Enabled {
-		return false
-	}
 	boot, ok := GetBootEpoch()
 	if !ok {
 		return false
 	}
-	if !IsStateFromPreviousBoot(st, boot) {
-		return false
+	changed := false
+	_ = UpdateVPNState(context.Background(), paths, func(st *VPNState) (bool, error) {
+		if !st.Enabled || !IsStateFromPreviousBoot(*st, boot) {
+			return false, nil
+		}
+		st.Enabled = false
+		st.BootTime = 0
+		changed = true
+		return true, nil
+	})
+	return changed
+}
+
+// UpdateVPNState performs a cross-process locked read-modify-write of vpn_state.json.
+func UpdateVPNState(ctx context.Context, paths *config.Paths, fn func(*VPNState) (bool, error)) error {
+	if paths == nil {
+		return fmt.Errorf("nil paths")
 	}
-	st.Enabled = false
-	st.BootTime = 0
-	_ = SaveVPNState(paths, st)
-	return true
+	lockCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	unlock, err := acquireVPNStateLock(lockCtx, paths)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	st, err := LoadVPNState(paths)
+	if err != nil {
+		return err
+	}
+	save, err := fn(&st)
+	if err != nil {
+		return err
+	}
+	if !save {
+		return nil
+	}
+	return SaveVPNState(paths, st)
 }
 
 // LoadVPNState reads vpn.state.json, returning DefaultVPNState if missing.

@@ -3,7 +3,10 @@ package api
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -19,8 +22,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
 )
 
 func seedDummyXray(t *testing.T, paths *config.Paths) {
@@ -364,31 +369,87 @@ func TestVPNRequiresXrayAndUpload(t *testing.T) {
 }
 
 func TestUpdateApplySignalsRestart(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	paths, _ := config.ResolvePaths(t.TempDir())
 	targetExe := filepath.Join(t.TempDir(), "agyconnect")
 	if err := os.WriteFile(targetExe, []byte("old-binary"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	var hdr []byte
+	switch runtime.GOOS {
+	case "windows":
+		hdr = []byte{'M', 'Z', 0x90, 0x00}
+	case "darwin":
+		hdr = []byte{0xcf, 0xfa, 0xed, 0xfe}
+	default:
+		hdr = []byte{0x7f, 'E', 'L', 'F'}
+	}
+	newBin := append(hdr, []byte("new-binary")...)
 	stagedDir := filepath.Join(paths.BaseDir, "staged_update")
 	stagedBin := filepath.Join(stagedDir, "agyconnect")
-	if err := config.AtomicWriteFile(stagedBin, []byte("new-binary"), 0o755); err != nil {
+	if err := config.AtomicWriteFile(stagedBin, newBin, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256([]byte("new-binary"))
-	manifest := `{"version":"v9.9.9","asset_url":"https://example.com/agyconnect","binary_sha256":"` + hex.EncodeToString(sum[:]) + `","staged_path":` + `"` + filepath.ToSlash(stagedBin) + `"` + `}`
-	if err := config.AtomicWriteFile(filepath.Join(stagedDir, "staged_update.json"), []byte(manifest), 0o600); err != nil {
+	sum := sha256.Sum256(newBin)
+	sumHex := hex.EncodeToString(sum[:])
+
+	relManifest := updater.ReleaseManifest{
+		SchemaVersion: 1,
+		Channel:       updater.ChannelStable,
+		Version:       "v9.9.9",
+		PublishedAt:   time.Now().UTC().Format(time.RFC3339),
+		Artifacts: map[string]updater.ArtifactMeta{
+			runtime.GOOS + "/" + runtime.GOARCH: {
+				URL:       "https://github.com/javadSharifi/AgyConnect/releases/download/v9.9.9/agyconnect",
+				SizeBytes: int64(len(newBin)),
+				SHA256:    sumHex,
+				Format:    "bin",
+			},
+		},
+	}
+	rawRel, _ := json.Marshal(relManifest)
+	sigRel := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, rawRel))
+	sm := updater.StageManifest{
+		Version:      "v9.9.9",
+		AssetURL:     "https://github.com/javadSharifi/AgyConnect/releases/download/v9.9.9/agyconnect",
+		BinarySHA256: sumHex,
+		StagedPath:   stagedBin,
+		ManifestRaw:  rawRel,
+		ManifestSig:  sigRel,
+	}
+	manifestBytes, _ := json.Marshal(sm)
+	if err := config.AtomicWriteFile(filepath.Join(stagedDir, "staged_update.json"), manifestBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	restartCh := make(chan struct{}, 1)
 	srv, err := NewServer(Options{
-		Paths:      paths,
-		ListenAddr: "127.0.0.1:0",
-		ExePath:    targetExe,
-		RestartCh:  restartCh,
+		Paths:            paths,
+		ListenAddr:       "127.0.0.1:0",
+		ExePath:          targetExe,
+		RestartCh:        restartCh,
+		UpdatePublicKeys: []ed25519.PublicKey{pub},
+		UpdateSelfTestFn: func(context.Context, string, string) error { return nil },
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	srv.latestUpdate = &updater.UpdateInfo{
+		Status:            "ok",
+		Current:           "v2.0.0",
+		Latest:            "v9.9.9",
+		Channel:           updater.ChannelStable,
+		AssetURL:          sm.AssetURL,
+		ExpectedSHA256:    sumHex,
+		SizeBytes:         int64(len(newBin)),
+		Format:            "bin",
+		ManifestRaw:       rawRel,
+		ManifestSig:       sigRel,
+		SignatureVerified: true,
+		UpdateAvailable:   true,
 	}
 	ctx := context.Background()
 	rawURL, err := srv.Start(ctx)
@@ -417,8 +478,8 @@ func TestUpdateApplySignalsRestart(t *testing.T) {
 		t.Fatalf("unexpected response: %+v", out)
 	}
 	gotBin, err := os.ReadFile(targetExe)
-	if err != nil || string(gotBin) != "new-binary" {
-		t.Fatalf("targetExe content = %q (err=%v), want new-binary", string(gotBin), err)
+	if err != nil || !bytes.Equal(gotBin, newBin) {
+		t.Fatalf("targetExe content = %q (err=%v), want %q", string(gotBin), err, string(newBin))
 	}
 	select {
 	case <-restartCh:
@@ -454,6 +515,139 @@ func TestHandleUpdateApply_RejectsUntrustedURL(t *testing.T) {
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("/api/update/apply with evil URL = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestServerVerifyReady_SuccessAndFailure(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{
+		Paths:      paths,
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := srv.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.VerifyReady(ctx, 2*time.Second); err != nil {
+		t.Fatalf("VerifyReady on live server failed: %v", err)
+	}
+	if err := srv.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.VerifyReady(ctx, 300*time.Millisecond); err == nil {
+		t.Fatal("expected VerifyReady to fail after server Close")
+	}
+}
+
+func TestHandleUpdateApply_RejectsWithoutServerCheckAndMismatches(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, _ := config.ResolvePaths(t.TempDir())
+	targetExe := filepath.Join(t.TempDir(), "agyconnect")
+	_ = os.WriteFile(targetExe, []byte("old-binary"), 0o755)
+
+	// Even with a valid signed staged_update.json on disk, /api/update/apply must fail 403
+	// if /api/update/check has not established a trusted server-side latestUpdate.
+	stagedDir := filepath.Join(paths.BaseDir, "staged_update")
+	stagedBin := filepath.Join(stagedDir, "agyconnect")
+	newBin := []byte{0x7f, 'E', 'L', 'F', 'n', 'e', 'w'}
+	_ = config.AtomicWriteFile(stagedBin, newBin, 0o755)
+	sum := sha256.Sum256(newBin)
+	sumHex := hex.EncodeToString(sum[:])
+	relManifest := updater.ReleaseManifest{
+		SchemaVersion: 1,
+		Channel:       updater.ChannelStable,
+		Version:       "v9.9.9",
+		PublishedAt:   time.Now().UTC().Format(time.RFC3339),
+		Artifacts: map[string]updater.ArtifactMeta{
+			runtime.GOOS + "/" + runtime.GOARCH: {
+				URL:       "https://github.com/javadSharifi/AgyConnect/releases/download/v9.9.9/agyconnect",
+				SizeBytes: int64(len(newBin)),
+				SHA256:    sumHex,
+				Format:    "bin",
+			},
+		},
+	}
+	rawRel, _ := json.Marshal(relManifest)
+	sigRel := base64.StdEncoding.EncodeToString(ed25519.Sign(priv, rawRel))
+	smBytes, _ := json.Marshal(updater.StageManifest{
+		Version:      "v9.9.9",
+		AssetURL:     "https://github.com/javadSharifi/AgyConnect/releases/download/v9.9.9/agyconnect",
+		BinarySHA256: sumHex,
+		StagedPath:   stagedBin,
+		ManifestRaw:  rawRel,
+		ManifestSig:  sigRel,
+	})
+	_ = config.AtomicWriteFile(filepath.Join(stagedDir, "staged_update.json"), smBytes, 0o600)
+
+	srv, err := NewServer(Options{
+		Paths:            paths,
+		ListenAddr:       "127.0.0.1:0",
+		ExePath:          targetExe,
+		UpdatePublicKeys: []ed25519.PublicKey{pub},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+
+	base := strings.Split(rawURL, "/?")[0]
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	// 1. No latestUpdate -> 403 Forbidden
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/update/apply", strings.NewReader(`{"latest":"v9.9.9"}`))
+	req.Header.Set("X-Agy-Token", srv.Token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("/api/update/apply without check = %d, want 403", resp.StatusCode)
+	}
+
+	// 2. With latestUpdate set, mismatched version or sha256 -> 403 Forbidden
+	srv.updateMu.Lock()
+	srv.latestUpdate = &updater.UpdateInfo{
+		Status:            "ok",
+		Current:           "v2.0.0",
+		Latest:            "v9.9.9",
+		AssetURL:          "https://github.com/javadSharifi/AgyConnect/releases/download/v9.9.9/agyconnect",
+		ExpectedSHA256:    sumHex,
+		ManifestRaw:       rawRel,
+		ManifestSig:       sigRel,
+		SignatureVerified: true,
+		UpdateAvailable:   true,
+	}
+	srv.updateMu.Unlock()
+
+	for _, body := range []string{
+		`{"latest":"v9.9.8"}`,
+		`{"latest":"v9.9.9","expected_sha256":"` + strings.Repeat("0", 64) + `"}`,
+		`{"latest":"v9.9.9","manifest_sig":"tampered"}`,
+	} {
+		req2, _ := http.NewRequest(http.MethodPost, base+"/api/update/apply", strings.NewReader(body))
+		req2.Header.Set("X-Agy-Token", srv.Token())
+		req2.Header.Set("Content-Type", "application/json")
+		resp2, err := client.Do(req2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp2.Body.Close()
+		if resp2.StatusCode != http.StatusForbidden {
+			t.Fatalf("/api/update/apply with %s = %d, want 403", body, resp2.StatusCode)
+		}
 	}
 }
 
@@ -557,5 +751,211 @@ func TestVPNScanRejectsEmptyPasteAndDoesNotReadLocalFile(t *testing.T) {
 	}
 	if strings.Contains(got, "vless://") {
 		t.Fatalf("expected allowFilePath=false not to read %s, got %q", secretFile, got)
+	}
+}
+
+func TestAccountsSaveAndAddFinishDoNotLeakTokens(t *testing.T) {
+	base := t.TempDir()
+	home := filepath.Join(base, "home")
+	paths, err := config.ResolvePaths(filepath.Join(base, "agy-proxy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	locator := accounts.NewStoreLocator(home)
+	mgr, err := accounts.NewManager(paths, locator, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secretRefresh := "rt-secret-must-not-leak"
+	cred := `{"refresh_token":"` + secretRefresh + `","email":"leaktest@example.com"}`
+	if err := mgr.ApplyLiveState(accounts.LiveState{
+		Files: map[string]string{
+			"cliToken": cred,
+		},
+	}, true); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(Options{
+		Paths:       paths,
+		AccountsMgr: mgr,
+		ListenAddr:  "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+	baseURL := strings.Split(rawURL, "/?")[0]
+
+	for _, endpoint := range []string{"/api/accounts/save", "/api/accounts/add/finish"} {
+		req, _ := http.NewRequest(http.MethodPost, baseURL+endpoint, strings.NewReader(`{"name":"leak-check"}`))
+		req.Header.Set("X-Agy-Token", srv.Token())
+		req.Header.Set("X-Agy-Requested-With", "1")
+		resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200 (%s)", endpoint, resp.StatusCode, string(bodyBytes))
+		}
+		body := string(bodyBytes)
+		for _, forbidden := range []string{secretRefresh, `"refresh_token"`, `"keyring"`, `"dbs"`, `"app_storage"`} {
+			if strings.Contains(body, forbidden) {
+				t.Fatalf("BUG-01 regression: %s leaked %s in response: %s", endpoint, forbidden, body)
+			}
+		}
+	}
+}
+
+func TestUploadXrayBlockedInRemoteMode(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{
+		Paths:      paths,
+		ListenAddr: "0.0.0.0:0",
+		Password:   "supersecret",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+	baseURL := strings.Split(rawURL, "/?")[0]
+
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/xray/upload", nil)
+	req.Header.Set("X-Agy-Token", srv.Token())
+	req.Header.Set("X-Agy-Requested-With", "1")
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("/api/xray/upload in remote mode = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestRootHandlerSecurityHeaders(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{
+		Paths:      paths,
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Get(rawURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("X-Frame-Options") != "DENY" {
+		t.Fatalf("missing X-Frame-Options: DENY, got %q", resp.Header.Get("X-Frame-Options"))
+	}
+	if resp.Header.Get("Referrer-Policy") != "no-referrer" {
+		t.Fatalf("missing Referrer-Policy: no-referrer, got %q", resp.Header.Get("Referrer-Policy"))
+	}
+	if resp.Header.Get("Content-Security-Policy") == "" {
+		t.Fatal("missing Content-Security-Policy header")
+	}
+}
+
+func TestScanLinkNeedsXray_MultiLineAndDirectHTTP(t *testing.T) {
+	if scanLinkNeedsXray("socks5://1.2.3.4:1080") {
+		t.Fatal("direct socks5 should not need xray")
+	}
+	if scanLinkNeedsXray("http://1.2.3.4:8080") {
+		t.Fatal("direct http proxy should not need xray")
+	}
+	if !scanLinkNeedsXray("https://sub.example.com/sub") {
+		t.Fatal("https subscription URL should need xray")
+	}
+	if !scanLinkNeedsXray("http://sub.example.com/api/v1/sub?token=abc") {
+		t.Fatal("http subscription URL with path/query should need xray")
+	}
+
+	// Verify /api/vpn/scan rejects multi-line paste containing socks5 + https subscription when xray is missing.
+	paths, _ := config.ResolvePaths(t.TempDir())
+	t.Setenv("PATH", "")
+	srv, err := NewServer(Options{
+		Paths:      paths,
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+	baseURL := strings.Split(rawURL, "/?")[0]
+
+	body := `{"mode":"paste","input":"socks5://1.2.3.4:1080\nhttps://sub.example.com/sub"}`
+	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/vpn/scan", strings.NewReader(body))
+	req.Header.Set("X-Agy-Token", srv.Token())
+	req.Header.Set("X-Agy-Requested-With", "1")
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusPreconditionFailed {
+		t.Fatalf("/api/vpn/scan with multi-line subscription and no xray = %d, want 412", resp.StatusCode)
+	}
+}
+
+func TestServerClose_DoesNotClobberOverwrittenUIURL(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{
+		Paths:      paths,
+		ListenAddr: "127.0.0.1:0",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uiPath := filepath.Join(paths.BaseDir, "ui.url")
+	if b, err := os.ReadFile(uiPath); err != nil || strings.TrimSpace(string(b)) != rawURL {
+		t.Fatalf("expected ui.url=%q, got %q (err=%v)", rawURL, string(b), err)
+	}
+
+	// Simulate a newer instance overwriting ui.url before the old server closes.
+	newerURL := "http://127.0.0.1:9999/?token=newer"
+	if err := os.WriteFile(uiPath, []byte(newerURL), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := srv.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(uiPath)
+	if err != nil {
+		t.Fatalf("ui.url should be preserved when overwritten by newer instance: %v", err)
+	}
+	if strings.TrimSpace(string(b)) != newerURL {
+		t.Fatalf("ui.url content = %q, want %q", string(b), newerURL)
 	}
 }

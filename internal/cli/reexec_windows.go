@@ -3,10 +3,12 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 )
@@ -26,10 +28,16 @@ func reexecSelf(exe string) error {
 	if len(os.Args) > 1 {
 		args = os.Args[1:]
 	}
+
+	readyFile := filepath.Join(os.TempDir(), fmt.Sprintf("agy-ready-%d-%d.flag", os.Getpid(), time.Now().UnixNano()))
+	_ = os.Remove(readyFile)
+	defer os.Remove(readyFile)
+
 	cmd := exec.Command(exe, args...)
 	cmd.Env = append(os.Environ(),
 		launcher.RestartParentPIDEnvKey+"="+strconv.Itoa(os.Getpid()),
 		"AGY_RESTART_PARENT_WAITING=1",
+		startupReadyEnvKey+"="+readyFile,
 	)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
@@ -37,5 +45,11 @@ func reexecSelf(exe string) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
-	return cmd.Wait()
+
+	waitCh := make(chan error, 1)
+	go func() {
+		waitCh <- cmd.Wait()
+	}()
+
+	return monitorChildStartup(waitCh, cmd.Process.Kill, readyFile, exe, 15*time.Second)
 }

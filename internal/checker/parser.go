@@ -101,6 +101,9 @@ func parseTrojan(raw string) (string, map[string]any, string, error) {
 		return "", nil, "", fmt.Errorf("invalid trojan host/port")
 	}
 	pw := u.User.Username()
+	if pass, hasPass := u.User.Password(); hasPass {
+		pw = pw + ":" + pass
+	}
 	if pw == "" {
 		return "", nil, "", fmt.Errorf("trojan missing password")
 	}
@@ -151,14 +154,18 @@ func parseVMess(raw string) (string, map[string]any, string, error) {
 			q.Set(k, v)
 		}
 	}
+	settings := map[string]any{
+		"address": host,
+		"port":    port,
+		"id":      id,
+		"alterId": anyToInt(m["aid"]),
+	}
+	if scy, _ := m["scy"].(string); scy != "" {
+		settings["security"] = scy
+	}
 	out := map[string]any{
-		"protocol": "vmess",
-		"settings": map[string]any{
-			"address": host,
-			"port":    port,
-			"id":      id,
-			"alterId": anyToInt(m["aid"]),
-		},
+		"protocol":       "vmess",
+		"settings":       settings,
 		"streamSettings": buildStreamSettings(q, host),
 	}
 	ps, _ := m["ps"].(string)
@@ -173,6 +180,12 @@ func parseShadowsocks(raw string) (string, map[string]any, string, error) {
 		rest = rest[:idx]
 	}
 	if idx := strings.IndexByte(rest, '?'); idx >= 0 {
+		rawQuery := rest[idx+1:]
+		if q, qErr := url.ParseQuery(rawQuery); qErr == nil {
+			if plugin := strings.TrimSpace(q.Get("plugin")); plugin != "" {
+				return "", nil, "", fmt.Errorf("shadowsocks SIP003 plugin %q is not supported", plugin)
+			}
+		}
 		rest = rest[:idx]
 	}
 
@@ -285,9 +298,13 @@ func buildStreamSettings(q url.Values, defaultHost string) map[string]any {
 		}
 		ss["tlsSettings"] = tlsCfg
 	case "reality":
+		fp := q.Get("fp")
+		if fp == "" {
+			fp = "chrome"
+		}
 		ss["realitySettings"] = map[string]any{
 			"serverName":  sni,
-			"fingerprint": q.Get("fp"),
+			"fingerprint": fp,
 			"publicKey":   q.Get("pbk"),
 			"shortId":     q.Get("sid"),
 			"spiderX":     q.Get("spx"),

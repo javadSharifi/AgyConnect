@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -308,6 +309,72 @@ func TestProbesAgainstLocalServer(t *testing.T) {
 	}
 }
 
+func TestProbeAntigravityDetailed_CapturesMismatchReasonAndSnippet(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok401":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/sandbox200":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"sandbox-unauth-200"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	pc := &ProbeConfig{
+		AntigravityProbes: []ProbeEndpoint{
+			{Name: "cloudcode-pa", Method: "POST", URL: srv.URL + "/ok401", Body: "{}", ExpectedStatus: 401},
+			{Name: "daily-sandbox", Method: "POST", URL: srv.URL + "/sandbox200", Body: "{}", ExpectedStatus: 401},
+		},
+	}
+	verdict, res, details, errMsg := probeAntigravityDetailedWithClient(context.Background(), srv.Client(), pc, false)
+	if verdict != "reachable" {
+		t.Fatalf("verdict = %q, want reachable", verdict)
+	}
+	if res["daily-sandbox"] != 200 {
+		t.Fatalf("status = %d, want 200", res["daily-sandbox"])
+	}
+	d, ok := details["daily-sandbox"]
+	if !ok {
+		t.Fatal("missing ProbeDetail for daily-sandbox")
+	}
+	if d.OK || d.Status != 200 || d.Expected != 401 {
+		t.Fatalf("unexpected detail: %+v", d)
+	}
+	if !strings.Contains(d.BodySnippet, "sandbox-unauth-200") || !strings.Contains(d.Reason, "200") {
+		t.Fatalf("expected reason and body snippet, got reason=%q snippet=%q", d.Reason, d.BodySnippet)
+	}
+	if !strings.Contains(errMsg, "daily-sandbox:") {
+		t.Fatalf("expected detailed errMsg, got %q", errMsg)
+	}
+
+	// Google's Sign-In redirect/HTML on daily-sandbox should pass as reachable/OK.
+	signInSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok401":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/sandbox-signin":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<!doctype html><html><head><base href="https://accounts.google.com/v3/signin/"></head></html>`))
+		}
+	}))
+	defer signInSrv.Close()
+	pc2 := &ProbeConfig{
+		AntigravityProbes: []ProbeEndpoint{
+			{Name: "cloudcode-pa", Method: "POST", URL: signInSrv.URL + "/ok401", Body: "{}", ExpectedStatus: 401},
+			{Name: "daily-sandbox", Method: "POST", URL: signInSrv.URL + "/sandbox-signin", Body: "{}", ExpectedStatus: 401},
+		},
+	}
+	verdict2, _, details2, errMsg2 := probeAntigravityDetailedWithClient(context.Background(), signInSrv.Client(), pc2, false)
+	if verdict2 != "ok" || errMsg2 != "" || !details2["daily-sandbox"].OK {
+		t.Fatalf("expected Google Sign-In on daily-sandbox to be OK, got verdict=%q err=%q detail=%+v", verdict2, errMsg2, details2["daily-sandbox"])
+	}
+}
+
 func TestBrowserArgsVerdictsAndPartialWSFrame(t *testing.T) {
 	args := BuildBrowserArgs(9222, "/tmp/prof", "socks5://127.0.0.1:1080", true)
 	joined := strings.Join(args, " ")
@@ -591,5 +658,66 @@ func TestLoadInputTextWithOptions_BlocksPrivateSubscriptions(t *testing.T) {
 		if err == nil {
 			t.Fatalf("expected error for blocked private subscription URL %q", u)
 		}
+	}
+}
+
+func TestCDPWS_RejectsOversizedFrame(t *testing.T) {
+	var ws cdpWS
+	// Frame header: FIN=1, opcode=1, masked=0, plen=127, 64-bit length = 0xFFFFFFFF00000000
+	hdr := []byte{0x81, 0x7F, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00}
+	ws.rxBuf.Write(hdr)
+	_, _, _, err := ws.readOneFrame()
+	if err == nil || !strings.Contains(err.Error(), "too large") {
+		t.Fatalf("expected oversized frame error, got %v", err)
+	}
+}
+
+func TestProbeReach_CategorizedStatuses(t *testing.T) {
+	var status atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(status.Load()))
+	}))
+	defer srv.Close()
+
+	pc := &ProbeConfig{ReachURL: srv.URL}
+	ctx := context.Background()
+
+	status.Store(http.StatusTooManyRequests)
+	if _, _, msg := ProbeReach(ctx, nil, 2*time.Second, pc); !strings.Contains(msg, "429") {
+		t.Fatalf("expected 429 message, got %q", msg)
+	}
+
+	status.Store(http.StatusServiceUnavailable)
+	if _, _, msg := ProbeReach(ctx, nil, 2*time.Second, pc); !strings.Contains(msg, "503") {
+		t.Fatalf("expected 503 message, got %q", msg)
+	}
+
+	status.Store(http.StatusOK)
+	if _, _, msg := ProbeReach(ctx, nil, 2*time.Second, pc); !strings.Contains(msg, "captive portal") {
+		t.Fatalf("expected captive portal message, got %q", msg)
+	}
+}
+
+func TestFragProxy_CloseAbortsImmediately(t *testing.T) {
+	// Use a TEST-NET-1 unroutable address so DialContext blocks until cancelled.
+	fp := NewFragProxy("192.0.2.1:443", []FragCfg{{MinLen: 1, MaxLen: 5}})
+	if err := fp.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", fp.Port()), time.Second)
+	if err != nil {
+		_ = fp.Close()
+		t.Fatal(err)
+	}
+	defer c.Close()
+	time.Sleep(40 * time.Millisecond)
+
+	start := time.Now()
+	if err := fp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("FragProxy.Close took %v, expected immediate abort", elapsed)
 	}
 }

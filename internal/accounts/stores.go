@@ -1,9 +1,11 @@
 package accounts
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -113,14 +115,32 @@ func (l *StoreLocator) DBPaths() []string {
 	return out
 }
 
-// ReadDBAuth reads all DBAuthKeys present in ItemTable of dbPath.
-func ReadDBAuth(dbPath string) (map[string]string, error) {
-	db, err := sql.Open("sqlite", dbPath)
+func openSQLite(dbPath string, readOnly bool) (*sql.DB, error) {
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(dbPath)}
+	q := u.Query()
+	q.Add("_pragma", "busy_timeout(5000)")
+	if readOnly {
+		q.Set("mode", "ro")
+	}
+	u.RawQuery = q.Encode()
+
+	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", dbPath, err)
 	}
+	// Pin to 1 connection so PRAGMAs and transactions apply deterministically.
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	return db, nil
+}
+
+// ReadDBAuth reads all DBAuthKeys present in ItemTable of dbPath.
+func ReadDBAuth(dbPath string) (map[string]string, error) {
+	db, err := openSQLite(dbPath, true)
+	if err != nil {
+		return nil, err
+	}
 	defer db.Close()
-	_, _ = db.Exec("PRAGMA busy_timeout = 5000;")
 
 	placeholders := make([]string, len(DBAuthKeys))
 	args := make([]any, len(DBAuthKeys))
@@ -148,31 +168,51 @@ func ReadDBAuth(dbPath string) (map[string]string, error) {
 
 // WriteDBAuth transactionally updates or deletes DBAuthKeys in ItemTable of dbPath.
 func WriteDBAuth(dbPath string, values map[string]string, clearMissing bool) error {
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := openSQLite(dbPath, false)
 	if err != nil {
-		return fmt.Errorf("open sqlite %q: %w", dbPath, err)
+		return err
 	}
 	defer db.Close()
-	_, _ = db.Exec("PRAGMA busy_timeout = 5000;")
 
-	tx, err := db.Begin()
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
 	if err != nil {
-		return fmt.Errorf("begin sqlite tx %q: %w", dbPath, err)
+		return fmt.Errorf("sqlite conn %q: %w", dbPath, err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer conn.Close()
+
+	if _, err := conn.ExecContext(ctx, "BEGIN IMMEDIATE"); err != nil {
+		return fmt.Errorf("begin immediate sqlite tx %q: %w", dbPath, err)
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(ctx, "ROLLBACK")
+		}
+	}()
+
+	if _, err := conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS ItemTable (key TEXT PRIMARY KEY, value TEXT)"); err != nil {
+		return fmt.Errorf("ensure ItemTable in %q: %w", dbPath, err)
+	}
 
 	for _, k := range DBAuthKeys {
 		if val, ok := values[k]; ok && val != "" {
-			if _, err := tx.Exec("INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)", k, val); err != nil {
+			if _, err := conn.ExecContext(ctx, "INSERT OR REPLACE INTO ItemTable (key, value) VALUES (?, ?)", k, val); err != nil {
 				return fmt.Errorf("upsert key %q: %w", k, err)
 			}
 		} else if clearMissing {
-			if _, err := tx.Exec("DELETE FROM ItemTable WHERE key = ?", k); err != nil {
+			if _, err := conn.ExecContext(ctx, "DELETE FROM ItemTable WHERE key = ?", k); err != nil {
 				return fmt.Errorf("delete key %q: %w", k, err)
 			}
 		}
 	}
-	return tx.Commit()
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
+		return fmt.Errorf("commit sqlite tx %q: %w", dbPath, err)
+	}
+	committed = true
+	// Flush WAL back into main state.vscdb so snapshots/restarts see durable state.
+	_, _ = conn.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)")
+	return nil
 }
 
 // ReadAppStorageKeys reads AppStorageKeys from app_storage.json.
@@ -267,6 +307,17 @@ func (m *Manager) CheckStoreAccess() StoreAccessReport {
 		for _, dbPath := range m.Locator.DBPaths() {
 			if err := checkFileReadWrite(dbPath); err != nil {
 				issues = append(issues, StoreAccessIssue{Path: dbPath, Error: err.Error()})
+			}
+			if err := checkDirWritable(filepath.Dir(dbPath)); err != nil {
+				issues = append(issues, StoreAccessIssue{Path: filepath.Dir(dbPath), Error: err.Error()})
+			}
+			for _, suffix := range []string{"-wal", "-shm"} {
+				sidecar := dbPath + suffix
+				if _, err := os.Stat(sidecar); err == nil {
+					if rwErr := checkFileReadWrite(sidecar); rwErr != nil {
+						issues = append(issues, StoreAccessIssue{Path: sidecar, Error: rwErr.Error()})
+					}
+				}
 			}
 		}
 		for _, appPath := range m.Locator.AppStoragePaths() {

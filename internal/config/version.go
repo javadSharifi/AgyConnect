@@ -2,9 +2,10 @@ package config
 
 // Build-time and default application metadata.
 var (
-	Version     = "2.0.0-dev"
-	Commit      = "none"
-	DefaultRepo = "javadSharifi/AgyConnect"
+	Version           = "2.0.0-dev"
+	Commit            = "none"
+	DefaultRepo       = "javadSharifi/AgyConnect"
+	ReleasePublicKeys = "" // Comma-separated base64 Ed25519 public keys injected via -ldflags
 )
 
 const (

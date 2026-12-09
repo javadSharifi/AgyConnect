@@ -405,6 +405,56 @@ html.light .topbar {
   border-color: rgba(239, 68, 68, 0.45);
 }
 
+.gh-star-btn {
+  position: relative;
+  overflow: visible;
+  animation: gh-btn-pulse 2.4s ease-in-out infinite;
+}
+.gh-star-btn:hover {
+  border-color: rgba(251, 191, 36, 0.7);
+}
+.gh-star-badge {
+  position: absolute;
+  inset-block-start: -4px;
+  inset-inline-end: -4px;
+  width: 15px;
+  height: 15px;
+  color: #fbbf24;
+  pointer-events: none;
+  animation: gh-star-twinkle 1.6s ease-in-out infinite;
+}
+@keyframes gh-btn-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(251, 191, 36, 0);
+    border-color: var(--border);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(251, 191, 36, 0.16);
+    border-color: rgba(251, 191, 36, 0.55);
+  }
+}
+@keyframes gh-star-twinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.75) rotate(-10deg);
+    filter: drop-shadow(0 0 1px rgba(251, 191, 36, 0.2));
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22) rotate(8deg);
+    filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.95));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gh-star-btn,
+  .gh-star-badge {
+    animation: none;
+  }
+  .gh-star-badge {
+    opacity: 1;
+  }
+}
+
 .theme-switch-group {
   display: inline-flex;
   align-items: center;

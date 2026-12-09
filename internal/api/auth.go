@@ -121,7 +121,27 @@ func (s *Server) recordRemoteAuthFailure(ip string) {
 	if s.authFailures == nil {
 		s.authFailures = make(map[string][]time.Time)
 	}
-	s.authFailures[ip] = append(s.authFailures[ip], time.Now())
+	now := time.Now()
+	if len(s.authFailures) >= 1024 {
+		cutoff := now.Add(-60 * time.Second)
+		for k, times := range s.authFailures {
+			kept := times[:0]
+			for _, t := range times {
+				if t.After(cutoff) {
+					kept = append(kept, t)
+				}
+			}
+			if len(kept) == 0 {
+				delete(s.authFailures, k)
+			} else {
+				s.authFailures[k] = kept
+			}
+		}
+		if len(s.authFailures) >= 2048 {
+			s.authFailures = make(map[string][]time.Time)
+		}
+	}
+	s.authFailures[ip] = append(s.authFailures[ip], now)
 }
 
 func (s *Server) authMiddleware(next http.Handler) http.Handler {
@@ -170,6 +190,10 @@ func (s *Server) rootHandler(static http.Handler) http.Handler {
 				return
 			}
 		}
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'")
 		static.ServeHTTP(w, r)
 	})
 }

@@ -7,7 +7,10 @@ import (
 
 // DoctorAccounts inspects all 4 credential stores and reports any identity conflicts.
 func (m *Manager) DoctorAccounts() (*DoctorReport, error) {
-	st := m.CaptureLiveState()
+	st, err := m.CaptureLiveStateWithErrors()
+	if err != nil {
+		return nil, fmt.Errorf("capture live state for doctor: %w", err)
+	}
 	identities, _, _, _ := inspectLiveState(st)
 
 	emails := make(map[string]bool)
@@ -16,7 +19,8 @@ func (m *Manager) DoctorAccounts() (*DoctorReport, error) {
 		if id.Email != "" {
 			emails[id.Email] = true
 		}
-		if id.Fingerprint != "" && id.Store != "app_storage" {
+		// Only compare fingerprints across stores that actually hold a usable token.
+		if id.HasToken && id.Fingerprint != "" && id.Store != "app_storage" {
 			fps[id.Fingerprint] = true
 		}
 	}
@@ -26,7 +30,9 @@ func (m *Manager) DoctorAccounts() (*DoctorReport, error) {
 		list := sortedKeys(emails)
 		conflicts = append(conflicts, fmt.Sprintf("multiple emails across stores: %v", list))
 	}
-	if len(fps) > 1 {
+	// Distinct OAuth clients (CLI vs Desktop) may hold different refresh tokens for the same email;
+	// treat differing fingerprints as a conflict only when emails are missing or disagree.
+	if len(fps) > 1 && len(emails) != 1 {
 		conflicts = append(conflicts, fmt.Sprintf("multiple token fingerprints across stores (%d distinct)", len(fps)))
 	}
 

@@ -253,6 +253,32 @@ func SetProxyPaused(paths *config.Paths, paused bool) error {
 	return config.AtomicWriteFile(p, []byte("1\n"), 0o644)
 }
 
+var (
+	diagLogMu   sync.Mutex
+	lastDiagLog = make(map[string]string)
+)
+
+func logDiagnosticTransitions(checks []DiagnosticCheck) {
+	diagLogMu.Lock()
+	defer diagLogMu.Unlock()
+	for _, c := range checks {
+		if !c.OK {
+			state := c.Code + ":" + c.Summary
+			if lastDiagLog[c.Name] == state {
+				continue
+			}
+			lastDiagLog[c.Name] = state
+			comp := "antigravity"
+			if c.Name == "tun_conflict" {
+				comp = "route"
+			}
+			config.DefaultLogger().Log("WARN", comp, "diagnostic check failed name=%s code=%s summary=%q", c.Name, c.Code, c.Summary)
+		} else {
+			delete(lastDiagLog, c.Name)
+		}
+	}
+}
+
 // RunDiagnostics runs environment and daemon health checks.
 func RunDiagnostics(paths *config.Paths, preferredPort int) []DiagnosticCheck {
 	return RunDiagnosticsWithPort(paths, preferredPort, -1)
@@ -304,11 +330,24 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 	})
 
 	tunIP := netutil.DetectTUNConflict()
+	vpnState, _ := vpn.LoadVPNState(paths)
+	vpnRT, _ := vpn.LoadVPNRuntime(paths)
+	builtInVPN := vpnState.Enabled || vpnRT.Running
+	tunOK := tunIP == "" || !builtInVPN
+	tunSummary := ""
+	if tunIP != "" {
+		if builtInVPN {
+			tunSummary = fmt.Sprintf("%s (conflicts with built-in VPN)", tunIP)
+		} else {
+			tunSummary = fmt.Sprintf("External VPN active (%s)", tunIP)
+		}
+	}
 	checks = append(checks, DiagnosticCheck{
 		Name:    "tun_conflict",
-		OK:      tunIP == "",
-		Summary: tunIP,
+		OK:      tunOK,
+		Summary: tunSummary,
 		Code:    "TUN_CONFLICT",
+		Hint:    "Disable external TUN/VPN (e.g. NordVPN) while using AgyConnect's built-in VPN.",
 	})
 
 	svc := ServiceStatus(paths)
@@ -317,5 +356,7 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 		OK:      true,
 		Summary: fmt.Sprintf("%s installed=%v enabled=%v", svc.Kind, svc.Installed, svc.Enabled),
 	})
+
+	logDiagnosticTransitions(checks)
 	return checks
 }

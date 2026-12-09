@@ -15,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
 
@@ -134,10 +135,12 @@ func (s *Server) handleConnect(ctx context.Context, clientConn net.Conn, br *buf
 	upConn, gen, err := s.dialUpstreamWithRetry(ctx, host, port)
 	if err != nil {
 		if errors.Is(err, errKillSwitch) {
+			config.DefaultLogger().Log("WARN", "route", "kill-switch blocked connect host=%s port=%d", host, port)
 			writeSimpleResponse(clientConn, http.StatusServiceUnavailable, nil, []byte(errKillSwitch.Error()))
 			return
 		}
 		if !isPrivateOrLocalHost(host) && (strings.Contains(err.Error(), "dial proxy") || s.isInterceptedHost(host) || isGoogleOrCloudCodeHost(host)) {
+			config.DefaultLogger().Log("ERROR", "route", "upstream dial failed host=%s port=%d gen=%d err=%q", host, port, gen, err.Error())
 			s.notifyFailure(gen, err.Error())
 		}
 		writeSimpleResponse(clientConn, http.StatusBadGateway, nil, []byte("upstream dial failed"))
@@ -236,13 +239,16 @@ func (s *Server) handleRewrittenRequest(ctx context.Context, clientTLS *tls.Conn
 	upTLS, gen, err := s.dialUpstreamTLS(ctx, host, port)
 	if err != nil {
 		if errors.Is(err, errKillSwitch) {
+			config.DefaultLogger().Log("WARN", "antigravity", "kill-switch blocked MITM request host=%s path=%s", host, req.URL.Path)
 			writeSimpleResponse(clientTLS, http.StatusServiceUnavailable, nil, []byte(errKillSwitch.Error()))
 			return false
 		}
+		config.DefaultLogger().Log("ERROR", "antigravity", "MITM upstream TLS failed host=%s path=%s gen=%d err=%q", host, req.URL.Path, gen, err.Error())
 		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream TLS failed"))
 		return false
 	}
+	config.DefaultLogger().Log("INFO", "antigravity", "rewriting loadCodeAssist host=%s path=%s", host, req.URL.Path)
 	defer upTLS.Close()
 
 	outReq := req.Clone(ctx)
@@ -306,9 +312,11 @@ func (s *Server) forwardMITMStream(ctx context.Context, clientTLS *tls.Conn, req
 	upTLS, gen, err := s.dialUpstreamTLS(ctx, host, port)
 	if err != nil {
 		if errors.Is(err, errKillSwitch) {
+			config.DefaultLogger().Log("WARN", "antigravity", "kill-switch blocked MITM request host=%s path=%s", host, req.URL.Path)
 			writeSimpleResponse(clientTLS, http.StatusServiceUnavailable, nil, []byte(errKillSwitch.Error()))
 			return false
 		}
+		config.DefaultLogger().Log("ERROR", "antigravity", "MITM upstream TLS failed host=%s path=%s gen=%d err=%q", host, req.URL.Path, gen, err.Error())
 		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream TLS failed"))
 		return false
@@ -326,6 +334,7 @@ func (s *Server) forwardMITMStream(ctx context.Context, clientTLS *tls.Conn, req
 		outReq.Header.Set("Connection", "close")
 	}
 	if err := outReq.Write(upTLS); err != nil {
+		config.DefaultLogger().Log("ERROR", "route", "MITM stream write failed host=%s path=%s err=%q", host, req.URL.Path, err.Error())
 		s.notifyFailure(gen, err.Error())
 		writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream write failed"))
 		return false
@@ -336,6 +345,7 @@ func (s *Server) forwardMITMStream(ctx context.Context, clientTLS *tls.Conn, req
 	for {
 		resp, err = http.ReadResponse(upReader, outReq)
 		if err != nil {
+			config.DefaultLogger().Log("ERROR", "route", "MITM stream read failed host=%s path=%s err=%q", host, req.URL.Path, err.Error())
 			s.notifyFailure(gen, err.Error())
 			writeSimpleResponse(clientTLS, http.StatusBadGateway, nil, []byte("upstream read failed"))
 			return false
@@ -498,7 +508,8 @@ func isGoogleOrCloudCodeHost(host string) bool {
 	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
 	return h == "googleapis.com" || strings.HasSuffix(h, ".googleapis.com") ||
 		h == "google.com" || strings.HasSuffix(h, ".google.com") ||
-		h == "gstatic.com" || strings.HasSuffix(h, ".gstatic.com")
+		h == "gstatic.com" || strings.HasSuffix(h, ".gstatic.com") ||
+		h == "gemini.google" || strings.HasSuffix(h, ".gemini.google")
 }
 
 func isPrivateOrLocalHost(host string) bool {

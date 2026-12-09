@@ -411,3 +411,39 @@ func TestDialThroughProxy_CancelWithoutDeadline(t *testing.T) {
 		t.Fatalf("DialThroughProxy took too long to abort on cancel: %v", time.Since(start))
 	}
 }
+
+func TestIsPoisonedOrPrivateDNS(t *testing.T) {
+	cases := []struct {
+		name string
+		ips  []string
+		want bool
+	}{
+		{"sinkhole_192_0_0_88", []string{"192.0.0.88"}, true},
+		{"sinkhole_10_10_34", []string{"10.10.34.35"}, true},
+		{"fakeip_198_18", []string{"198.18.0.1"}, true},
+		{"cgnat_100_64", []string{"100.64.0.2"}, true},
+		{"public_google", []string{"142.250.74.10"}, false},
+		{"mixed_sinkhole_192_0_0", []string{"142.250.74.10", "192.0.0.88"}, true},
+	}
+	for _, tc := range cases {
+		var parsed []net.IP
+		for _, s := range tc.ips {
+			parsed = append(parsed, net.ParseIP(s))
+		}
+		if got := IsPoisonedOrPrivateDNS(parsed); got != tc.want {
+			t.Errorf("%s: IsPoisonedOrPrivateDNS(%v) = %v, want %v", tc.name, tc.ips, got, tc.want)
+		}
+	}
+}
+
+func TestIsTUNInterface(t *testing.T) {
+	if !isTUNInterface(net.Interface{Name: "utun4"}) {
+		t.Fatal("expected utun4 to be detected as TUN")
+	}
+	if !isTUNInterface(net.Interface{Name: "NordLynx", Flags: net.FlagPointToPoint}) {
+		t.Fatal("expected PointToPoint NordLynx to be detected as TUN")
+	}
+	if isTUNInterface(net.Interface{Name: "en0"}) {
+		t.Fatal("expected en0 not to be detected as TUN")
+	}
+}

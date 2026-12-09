@@ -93,9 +93,10 @@ func BuildBrowserArgs(debugPort int, profileDir, proxyURL string, headless bool)
 
 // BrowserSession manages a Chromium CDP debugging session.
 type BrowserSession struct {
-	cmd   *exec.Cmd
-	ws    *cdpWS
-	msgID atomic.Int64
+	cmd     *exec.Cmd
+	ws      *cdpWS
+	tempDir string
+	msgID   atomic.Int64
 }
 
 // StartBrowserSession launches Chromium with CDP enabled and connects to its WebSocket debugger.
@@ -112,13 +113,35 @@ func StartBrowserSession(ctx context.Context, paths *config.Paths, proxyURL stri
 		return nil, err
 	}
 	prof := ProfileDir(paths, bin)
+	var tempDir string
+	if headless {
+		parent := ""
+		if strings.Contains(bin, "snap") {
+			if home, hErr := os.UserHomeDir(); hErr == nil {
+				parent = filepath.Join(home, "snap", "chromium", "common")
+				_ = config.EnsureDir(parent, 0o700)
+			}
+		}
+		var mkErr error
+		tempDir, mkErr = os.MkdirTemp(parent, "agy-cdp-profile-*")
+		if mkErr != nil {
+			return nil, mkErr
+		}
+		prof = tempDir
+	}
 	if err := config.EnsureDir(prof, 0o700); err != nil {
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		return nil, err
 	}
 
 	args := BuildBrowserArgs(port, prof, proxyURL, headless)
 	cmd := exec.CommandContext(ctx, bin, args...)
 	if err := cmd.Start(); err != nil {
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		return nil, err
 	}
 
@@ -126,15 +149,21 @@ func StartBrowserSession(ctx context.Context, paths *config.Paths, proxyURL stri
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		return nil, err
 	}
 	ws, err := dialCDPWS(ctx, wsURL)
 	if err != nil {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
+		if tempDir != "" {
+			_ = os.RemoveAll(tempDir)
+		}
 		return nil, err
 	}
-	return &BrowserSession{cmd: cmd, ws: ws}, nil
+	return &BrowserSession{cmd: cmd, ws: ws, tempDir: tempDir}, nil
 }
 
 func waitForCDPWebSocket(ctx context.Context, port int, timeout time.Duration) (string, error) {
@@ -215,6 +244,9 @@ func (s *BrowserSession) Close() error {
 	if s.cmd != nil && s.cmd.Process != nil {
 		_ = s.cmd.Process.Kill()
 		_, _ = s.cmd.Process.Wait()
+	}
+	if s.tempDir != "" {
+		_ = os.RemoveAll(s.tempDir)
 	}
 	return nil
 }

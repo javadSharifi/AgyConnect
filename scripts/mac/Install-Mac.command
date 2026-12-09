@@ -125,41 +125,66 @@ LAUNCHER
   fi
 fi
 
-# Install to /Applications/AgyConnect.app (standard macOS Applications folder), replacing any previous version
+# Install to /Applications/AgyConnect.app (standard macOS Applications folder), replacing any previous version atomically
+install_app_bundle() {
+  local src="$1"
+  local dst="$2"
+  local use_sudo="$3"
+  local parent
+  parent="$(dirname "$dst")"
+  local staged="${parent}/.AgyConnect.app.new.$$"
+  local backup="${parent}/.AgyConnect.app.old.$$"
+
+  run_cmd() {
+    if [ "$use_sudo" -eq 1 ]; then
+      sudo "$@"
+    else
+      "$@"
+    fi
+  }
+
+  run_cmd rm -rf "$staged" "$backup"
+  if ! run_cmd ditto "$src" "$staged"; then
+    run_cmd rm -rf "$staged"
+    return 1
+  fi
+  run_cmd xattr -cr "$staged" 2>/dev/null || true
+  if command -v codesign >/dev/null 2>&1; then
+    echo "==> Applying ad-hoc signature..."
+    run_cmd codesign --force --deep --sign - "$staged" 2>/dev/null || true
+  fi
+  if [ -e "$dst" ]; then
+    if ! run_cmd mv "$dst" "$backup"; then
+      run_cmd rm -rf "$staged"
+      return 1
+    fi
+  fi
+  if ! run_cmd mv "$staged" "$dst"; then
+    if [ -e "$backup" ]; then
+      run_cmd mv "$backup" "$dst" 2>/dev/null || true
+    fi
+    run_cmd rm -rf "$staged"
+    return 1
+  fi
+  run_cmd rm -rf "$backup"
+  return 0
+}
+
 APP_DIR="/Applications/AgyConnect.app"
-USE_SUDO=0
 if [ -w "/Applications" ] && { [ ! -e "$APP_DIR" ] || [ -w "$APP_DIR" ]; }; then
-  rm -rf "$APP_DIR"
-  ditto "$APP_SRC" "$APP_DIR"
+  install_app_bundle "$APP_SRC" "$APP_DIR" 0
 else
   echo "==> Administrator permission is needed to install into /Applications..."
-  if sudo rm -rf "$APP_DIR" && sudo ditto "$APP_SRC" "$APP_DIR"; then
-    USE_SUDO=1
-  else
+  if ! install_app_bundle "$APP_SRC" "$APP_DIR" 1; then
     APP_DIR="${HOME}/Applications/AgyConnect.app"
     mkdir -p "${HOME}/Applications"
-    rm -rf "$APP_DIR"
-    ditto "$APP_SRC" "$APP_DIR"
+    install_app_bundle "$APP_SRC" "$APP_DIR" 0
   fi
 fi
 
 # Remove stale ~/Applications/AgyConnect.app if /Applications/AgyConnect.app is installed
 if [ "$APP_DIR" = "/Applications/AgyConnect.app" ] && [ -d "${HOME}/Applications/AgyConnect.app" ]; then
   rm -rf "${HOME}/Applications/AgyConnect.app"
-fi
-
-if [ "$USE_SUDO" -eq 1 ]; then
-  sudo xattr -cr "$APP_DIR" 2>/dev/null || true
-  if command -v codesign >/dev/null 2>&1; then
-    echo "==> Applying ad-hoc signature..."
-    sudo codesign --force --sign - "${APP_DIR}/Contents/MacOS/agyconnect" 2>/dev/null || true
-  fi
-else
-  xattr -cr "$APP_DIR" 2>/dev/null || true
-  if command -v codesign >/dev/null 2>&1; then
-    echo "==> Applying ad-hoc signature..."
-    codesign --force --sign - "${APP_DIR}/Contents/MacOS/agyconnect" 2>/dev/null || true
-  fi
 fi
 
 # Symlink CLI binary into PATH so CLI and .app always share the exact same binary
@@ -184,7 +209,7 @@ fi
 
 if [ "$INSTALL_DIR" = "${HOME}/.local/bin" ]; then
   for rc in "${HOME}/.zshrc" "${HOME}/.bash_profile"; do
-    if [ -f "$rc" ] && ! grep -q '\.local/bin' "$rc"; then
+    if [ -f "$rc" ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?PATH=.*\.local/bin' "$rc"; then
       echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$rc"
     elif [ ! -f "$rc" ] && [ "$rc" = "${HOME}/.zshrc" ]; then
       echo 'export PATH="$HOME/.local/bin:$PATH"' > "$rc"

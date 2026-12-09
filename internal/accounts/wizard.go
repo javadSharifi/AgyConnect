@@ -24,8 +24,11 @@ func (m *Manager) BeginAddAccount(ctx context.Context, attachProxy bool) error {
 		return fmt.Errorf("cannot access Antigravity profile files (%s): %s", first.Path, first.Error)
 	}
 
-	prev := m.CaptureLiveState()
-	if _, email, fp, _ := inspectLiveState(prev); fp != "" || email != "" {
+	prev, err := m.CaptureLiveStateWithErrors()
+	if err != nil {
+		return fmt.Errorf("capture current session before add: %w", err)
+	}
+	if _, _, fp, _ := inspectLiveState(prev); fp != "" {
 		if _, err := m.saveStateAsProfileLocked(prev, "", true); err != nil {
 			return fmt.Errorf("auto-save current account before add: %w", err)
 		}
@@ -90,7 +93,10 @@ func (m *Manager) FinishAddAccount(ctx context.Context, name string) (*Profile, 
 	}
 	defer unlock()
 
-	st := m.CaptureLiveState()
+	st, err := m.CaptureLiveStateWithErrors()
+	if err != nil {
+		return nil, fmt.Errorf("capture live state: %w", err)
+	}
 	prof, err := m.saveStateAsProfileLocked(st, name, true)
 	if err != nil {
 		return nil, err

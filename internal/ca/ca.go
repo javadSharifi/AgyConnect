@@ -200,13 +200,12 @@ func (m *Manager) generateAndPersistCA() (*x509.Certificate, *rsa.PrivateKey, []
 
 func (m *Manager) writeCABundle(localCAPEM []byte) error {
 	sysPEM := loadSystemRootPEMs(m.paths.CADir())
-	if len(sysPEM) == 0 {
-		return fmt.Errorf("no system root CAs found; refusing to write incomplete ca-bundle.pem")
-	}
 	var buf bytes.Buffer
-	buf.Write(sysPEM)
-	if !bytes.HasSuffix(sysPEM, []byte("\n")) {
-		buf.WriteByte('\n')
+	if len(sysPEM) > 0 {
+		buf.Write(sysPEM)
+		if !bytes.HasSuffix(sysPEM, []byte("\n")) {
+			buf.WriteByte('\n')
+		}
 	}
 	buf.Write(localCAPEM)
 	return config.AtomicWriteFile(m.paths.CABundle(), buf.Bytes(), 0o644)

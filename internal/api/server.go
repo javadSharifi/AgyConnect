@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -28,8 +29,10 @@ type Options struct {
 	Password      string
 	ExePath       string
 	AccountsMgr   *accounts.Manager
-	ShutdownCh    chan<- struct{}
-	RestartCh     chan<- struct{}
+	ShutdownCh       chan<- struct{}
+	RestartCh        chan<- struct{}
+	UpdatePublicKeys []ed25519.PublicKey
+	UpdateSelfTestFn func(ctx context.Context, binaryPath, expectedVersion string) error
 }
 
 // Server serves the embedded Web UI and authenticated /api/* endpoints.
@@ -45,16 +48,22 @@ type Server struct {
 	scanJob      scanJobState
 	xrayMu       sync.Mutex
 	xrayInstall  xrayInstallState
+	opCoord      *opCoordinator
 	updateMu     sync.Mutex
+	updateOp     updateOpRecord
 	latestUpdate *updater.UpdateInfo
 	acctCacheMu  sync.Mutex
 	acctCachedAt time.Time
 	acctActive   accounts.ActiveStatus
 	acctCount    int
+	bgMu         sync.Mutex
+	bgClosed     bool
 	bgCtx        context.Context
 	bgCancel     context.CancelFunc
 	bgWG         sync.WaitGroup
 	closeOnce    sync.Once
+	uiURL        string
+	vpnOpMu      sync.Mutex
 	authMu       sync.Mutex
 	authFailures map[string][]time.Time
 }
@@ -94,6 +103,7 @@ func NewServer(opts Options) (*Server, error) {
 	var tok string
 	if envTok := strings.TrimSpace(os.Getenv("AGY_RESTART_TOKEN")); envTok != "" {
 		tok = envTok
+		_ = os.Unsetenv("AGY_RESTART_TOKEN")
 	} else {
 		tok, err = generateSessionToken()
 		if err != nil {
@@ -108,6 +118,8 @@ func NewServer(opts Options) (*Server, error) {
 		bootID:     fmt.Sprintf("%d", time.Now().UnixNano()),
 		remoteMode: remote,
 		scanJob:    scanJobState{State: "idle"},
+		opCoord:    newOpCoordinator(),
+		updateOp:   updateOpRecord{status: updateOpStatus{State: updateStateIdle}},
 	}, nil
 }
 
@@ -120,9 +132,11 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	_ = os.Unsetenv("AGY_RESTART_TOKEN")
 	s.ln = ln
+	s.bgMu.Lock()
+	s.bgClosed = false
 	s.bgCtx, s.bgCancel = context.WithCancel(ctx)
+	s.bgMu.Unlock()
 
 	apiMux := http.NewServeMux()
 	apiMux.HandleFunc("/api/status", s.handleStatus)
@@ -138,9 +152,13 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	apiMux.HandleFunc("/api/xray/upload", s.handleUploadXray)
 	apiMux.HandleFunc("/api/xray/status", s.handleXrayStatus)
 	apiMux.HandleFunc("/api/diagnostics/resolve-unlockers", s.handleResolveUnlockers)
+	apiMux.HandleFunc("/api/diagnostics/google", s.handleGoogleDiagnostics)
+	apiMux.HandleFunc("/api/diagnostics/google/run", s.handleGoogleDiagnostics)
 	apiMux.HandleFunc("/api/update/check", s.handleUpdateCheck)
 	apiMux.HandleFunc("/api/update/stage", s.handleUpdateStage)
 	apiMux.HandleFunc("/api/update/apply", s.handleUpdateApply)
+	apiMux.HandleFunc("/api/update/status", s.handleUpdateStatus)
+	apiMux.HandleFunc("/api/update/cancel", s.handleUpdateCancel)
 	apiMux.HandleFunc("/api/star-prompt/complete", s.handleStarPromptComplete)
 	apiMux.HandleFunc("/api/logs", s.handleLogs)
 	apiMux.HandleFunc("/api/shutdown", s.handleShutdown)
@@ -173,13 +191,18 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	s.httpSrv = &http.Server{
 		Handler:           rootMux,
 		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+		BaseContext: func(net.Listener) context.Context {
+			return s.bgCtx
+		},
 	}
 
-	s.bgWG.Add(1)
-	go func() {
-		defer s.bgWG.Done()
-		_ = s.httpSrv.Serve(ln)
-	}()
+	if s.tryAdmitBG() {
+		go func() {
+			defer s.bgWG.Done()
+			_ = s.httpSrv.Serve(ln)
+		}()
+	}
 
 	addr := ln.Addr().String()
 	if host, port, err := net.SplitHostPort(addr); err == nil && (host == "0.0.0.0" || host == "::" || host == "") {
@@ -189,22 +212,80 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 		return fmt.Sprintf("http://%s/", addr), nil
 	}
 	uiURL := fmt.Sprintf("http://%s/?token=%s", addr, s.token)
+	s.uiURL = uiURL
 	if s.opts.Paths != nil && s.opts.Paths.BaseDir != "" {
 		_ = config.AtomicWriteFile(filepath.Join(s.opts.Paths.BaseDir, "ui.url"), []byte(uiURL), 0o600)
 	}
 	return uiURL, nil
 }
 
+// VerifyReady performs an active loopback HTTP GET /api/status with the server's session token
+// to confirm the HTTP server is accepting and serving authenticated requests.
+func (s *Server) VerifyReady(ctx context.Context, timeout time.Duration) error {
+	if s == nil || s.ln == nil {
+		return fmt.Errorf("api server listener not initialized")
+	}
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	addr := s.ln.Addr().String()
+	if host, port, err := net.SplitHostPort(addr); err == nil && (host == "0.0.0.0" || host == "::" || host == "") {
+		addr = net.JoinHostPort("127.0.0.1", port)
+	}
+	probeURL := fmt.Sprintf("http://%s/api/status", addr)
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, probeURL, nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Agy-Token", s.token)
+
+	client := &http.Client{Timeout: timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("api health probe failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("api health probe returned HTTP %d", resp.StatusCode)
+	}
+	var payload map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		return fmt.Errorf("api health probe invalid JSON: %w", err)
+	}
+	return nil
+}
+
+// tryAdmitBG atomically checks shutdown state and registers a background goroutine
+// with bgWG under bgMu so bgWG.Add never races with Server.Close's bgWG.Wait.
+func (s *Server) tryAdmitBG() bool {
+	s.bgMu.Lock()
+	defer s.bgMu.Unlock()
+	if s.bgClosed || s.bgCtx == nil || s.bgCtx.Err() != nil {
+		return false
+	}
+	s.bgWG.Add(1)
+	return true
+}
+
 // Close gracefully shuts down the HTTP server and background scan goroutines.
 func (s *Server) Close(ctx context.Context) error {
 	var err error
 	s.closeOnce.Do(func() {
-		if s.opts.Paths != nil && s.opts.Paths.BaseDir != "" && !s.remoteMode {
-			_ = os.Remove(filepath.Join(s.opts.Paths.BaseDir, "ui.url"))
+		if s.opts.Paths != nil && s.opts.Paths.BaseDir != "" && !s.remoteMode && s.uiURL != "" {
+			uiPath := filepath.Join(s.opts.Paths.BaseDir, "ui.url")
+			if raw, rErr := os.ReadFile(uiPath); rErr == nil && strings.TrimSpace(string(raw)) == s.uiURL {
+				_ = os.Remove(uiPath)
+			}
 		}
+		s.bgMu.Lock()
+		s.bgClosed = true
 		if s.bgCancel != nil {
 			s.bgCancel()
 		}
+		s.bgMu.Unlock()
 		if s.httpSrv != nil {
 			err = s.httpSrv.Shutdown(ctx)
 		}

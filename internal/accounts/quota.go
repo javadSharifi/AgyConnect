@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -77,10 +76,12 @@ type QuotaClient struct {
 	DisableLocalOAuthDiscovery bool
 }
 
+var defaultQuotaDoH = netutil.NewDoHResolver()
+
 // NewQuotaClient creates a QuotaClient with default Google endpoints.
 func NewQuotaClient(httpClient *http.Client) *QuotaClient {
 	if httpClient == nil {
-		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, nil)
+		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, defaultQuotaDoH)
 	}
 	return &QuotaClient{
 		HTTP:         httpClient,
@@ -134,28 +135,41 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 	}
 
 	project, tier, err := c.fetchProjectAndTier(ctx, access, authMethod)
+	snap.Tier = tier
 	if err != nil {
+		isUnauth := false
 		var httpErr *cloudHTTPError
+		var ge *GoogleAPIError
 		if errors.As(err, &httpErr) && httpErr.Status == http.StatusUnauthorized {
+			isUnauth = true
+		} else if errors.As(err, &ge) && (ge.HTTPStatus == http.StatusUnauthorized || ge.ReauthRequired) {
+			isUnauth = true
+		}
+		if isUnauth {
 			if newAccess, newMethod, refUpdated, refErr := c.ensureAccessToken(ctx, state, true); refErr == nil {
 				access, authMethod = newAccess, newMethod
 				if refUpdated {
 					updated = true
 				}
 				project, tier, err = c.fetchProjectAndTier(ctx, access, authMethod)
+				if tier != nil {
+					snap.Tier = tier
+				}
 			}
 		}
 	}
 	if err != nil {
 		snap.Error = err.Error()
 		var httpErr *cloudHTTPError
+		var ge *GoogleAPIError
 		if errors.As(err, &httpErr) && httpErr.Status == http.StatusUnauthorized {
+			snap.ReauthReq = true
+		} else if errors.As(err, &ge) && (ge.HTTPStatus == http.StatusUnauthorized || ge.ReauthRequired) {
 			snap.ReauthReq = true
 		}
 		return snap, updated
 	}
 	snap.Project = project
-	snap.Tier = tier
 
 	var (
 		summary    map[string]any
@@ -458,63 +472,107 @@ func (c *QuotaClient) refreshOAuthTokenWithCreds(ctx context.Context, clientID, 
 	if clientSecret != "" {
 		form.Set("client_secret", clientSecret)
 	}
+	encodedForm := form.Encode()
 
 	oauthURL := c.OAuthURL
 	if oauthURL == "" {
 		oauthURL = defaultOAuthTokenURL
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
 
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, oauthURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", nil, err
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	const maxAttempts = 3
+	var lastErr error
 
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return "", nil, fmt.Errorf("OAuth refresh failed: %w", err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		var errPayload struct {
-			Error            string `json:"error"`
-			ErrorDescription string `json:"error_description"`
-		}
-		_ = json.Unmarshal(body, &errPayload)
-		detail := strings.TrimSpace(errPayload.Error)
-		if desc := strings.TrimSpace(errPayload.ErrorDescription); desc != "" {
-			if detail != "" {
-				detail += ": " + desc
-			} else {
-				detail = desc
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			var ge *GoogleAPIError
+			var ra time.Duration
+			if errors.As(lastErr, &ge) {
+				ra = ge.RetryAfter
+			}
+			wait := jitteredBackoff(attempt-1, ra)
+			select {
+			case <-ctx.Done():
+				return "", nil, ClassifyTransportError("oauth2/token", ctx.Err())
+			case <-time.After(wait):
 			}
 		}
-		if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
-			errCode := strings.ToLower(strings.TrimSpace(errPayload.Error))
-			if errCode == "" || errCode == "invalid_grant" {
+
+		reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, oauthURL, strings.NewReader(encodedForm))
+		if err != nil {
+			cancel()
+			return "", nil, err
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+
+		resp, err := c.HTTP.Do(req)
+		if err != nil {
+			cancel()
+			classified := ClassifyTransportError("oauth2/token", err)
+			lastErr = fmt.Errorf("OAuth refresh failed: %w", classified)
+			if classified.Retryable && attempt+1 < maxAttempts {
+				continue
+			}
+			return "", nil, lastErr
+		}
+
+		body, readErr := ReadHTTPBodySafe(resp, 1<<20)
+		_ = resp.Body.Close()
+		cancel()
+
+		if readErr != nil {
+			classified := ClassifyTransportError("oauth2/token", readErr)
+			lastErr = fmt.Errorf("OAuth refresh read failed: %w", classified)
+			if classified.Retryable && attempt+1 < maxAttempts {
+				continue
+			}
+			return "", nil, lastErr
+		}
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			var errPayload struct {
+				Error            string `json:"error"`
+				ErrorDescription string `json:"error_description"`
+			}
+			_ = json.Unmarshal(body, &errPayload)
+			detail := strings.TrimSpace(errPayload.Error)
+			if desc := strings.TrimSpace(errPayload.ErrorDescription); desc != "" {
 				if detail != "" {
-					return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d, %s); re-login required", resp.StatusCode, detail)}
+					detail += ": " + desc
+				} else {
+					detail = desc
 				}
-				return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d); re-login required", resp.StatusCode)}
 			}
-			return "", nil, fmt.Errorf("OAuth refresh error (HTTP %d, %s)", resp.StatusCode, detail)
+			if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized {
+				errCode := strings.ToLower(strings.TrimSpace(errPayload.Error))
+				if errCode == "" || errCode == "invalid_grant" {
+					if detail != "" {
+						return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d, %s); re-login required", resp.StatusCode, detail)}
+					}
+					return "", nil, &reauthRequiredError{msg: fmt.Sprintf("OAuth refresh rejected (HTTP %d); re-login required", resp.StatusCode)}
+				}
+				return "", nil, fmt.Errorf("OAuth refresh error (HTTP %d, %s)", resp.StatusCode, detail)
+			}
+			classified := ClassifyGoogleHTTPResponse("oauth2/token", resp.StatusCode, resp.Header, body)
+			lastErr = classified
+			if classified.Retryable && attempt+1 < maxAttempts {
+				continue
+			}
+			return "", nil, fmt.Errorf("OAuth refresh HTTP %d: %w", resp.StatusCode, classified)
 		}
-		return "", nil, fmt.Errorf("OAuth refresh HTTP %d", resp.StatusCode)
+
+		var result map[string]any
+		if err := json.Unmarshal(body, &result); err != nil {
+			return "", nil, fmt.Errorf("invalid OAuth refresh response")
+		}
+		access := strVal(result, "access_token")
+		if access == "" {
+			return "", nil, fmt.Errorf("OAuth refresh returned empty access_token")
+		}
+		return access, result, nil
 	}
 
-	var result map[string]any
-	if err := json.Unmarshal(body, &result); err != nil {
-		return "", nil, fmt.Errorf("invalid OAuth refresh response")
-	}
-	access := strVal(result, "access_token")
-	if access == "" {
-		return "", nil, fmt.Errorf("OAuth refresh returned empty access_token")
-	}
-	return access, result, nil
+	return "", nil, lastErr
 }
 
 func (c *QuotaClient) applyRefreshedFields(inner, result map[string]any) (time.Time, bool) {
@@ -578,11 +636,18 @@ func (c *QuotaClient) fetchProjectAndTier(ctx context.Context, access, authMetho
 	if err != nil {
 		return "", nil, err
 	}
+	tier := extractTier(info)
 	project := extractProjectID(info["cloudaicompanionProject"])
 	if project == "" {
-		return "", nil, fmt.Errorf("no Code Assist project assigned to account")
+		return "", tier, &GoogleAPIError{
+			Code:        ErrCodeRegionRestricted,
+			Category:    ErrCategoryEligibility,
+			Method:      "loadCodeAssist",
+			Message:     "No Code Assist project assigned to account",
+			Explanation: "Google returned account metadata without an active cloudaicompanionProject.",
+			Suggestion:  "Complete Code Assist onboarding in Antigravity or verify regional eligibility for this account.",
+		}
 	}
-	tier := extractTier(info)
 	return project, tier, nil
 }
 
@@ -591,37 +656,90 @@ func (c *QuotaClient) cloudPost(ctx context.Context, access, authMethod, method 
 	if err != nil {
 		return nil, err
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
 
-	endpoint := c.cloudEndpoint(authMethod) + method
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+access)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", c.cloudUserAgent())
+	const maxAttempts = 3
+	var lastErr error
 
-	resp, err := c.HTTP.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("%s failed: %w", method, err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-
-	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(data))
-		if len(msg) > 200 {
-			msg = msg[:200]
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		if attempt > 0 {
+			var ge *GoogleAPIError
+			var ra time.Duration
+			if errors.As(lastErr, &ge) {
+				ra = ge.RetryAfter
+			}
+			wait := jitteredBackoff(attempt-1, ra)
+			select {
+			case <-ctx.Done():
+				return nil, ClassifyTransportError(method, ctx.Err())
+			case <-time.After(wait):
+			}
 		}
-		return nil, &cloudHTTPError{Method: method, Status: resp.StatusCode, Body: msg}
+
+		reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		endpoint := c.cloudEndpoint(authMethod) + method
+		req, reqErr := http.NewRequestWithContext(reqCtx, http.MethodPost, endpoint, bytes.NewReader(rawBody))
+		if reqErr != nil {
+			cancel()
+			return nil, reqErr
+		}
+		req.Header.Set("Authorization", "Bearer "+access)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json")
+		req.Header.Set("User-Agent", c.cloudUserAgent())
+
+		resp, doErr := c.HTTP.Do(req)
+		if doErr != nil {
+			cancel()
+			classified := ClassifyTransportError(method, doErr)
+			lastErr = classified
+			if classified.Retryable && attempt+1 < maxAttempts {
+				continue
+			}
+			return nil, classified
+		}
+
+		data, readErr := ReadHTTPBodySafe(resp, 4<<20)
+		_ = resp.Body.Close()
+		cancel()
+
+		if readErr != nil {
+			classified := ClassifyTransportError(method, readErr)
+			lastErr = classified
+			if classified.Retryable && attempt+1 < maxAttempts {
+				continue
+			}
+			return nil, classified
+		}
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			classified := ClassifyGoogleHTTPResponse(method, resp.StatusCode, resp.Header, data)
+			lastErr = classified
+			if classified.Retryable && attempt+1 < maxAttempts {
+				continue
+			}
+			return nil, classified
+		}
+
+		if isCaptiveHTMLBody(data) {
+			return nil, ClassifyGoogleHTTPResponse(method, resp.StatusCode, resp.Header, data)
+		}
+
+		var out map[string]any
+		if err := json.Unmarshal(data, &out); err != nil {
+			return nil, &GoogleAPIError{
+				Code:        ErrCodeMalformedResponse,
+				Category:    ErrCategorySchema,
+				HTTPStatus:  resp.StatusCode,
+				Method:      method,
+				Message:     fmt.Sprintf("Invalid JSON response: %v", err),
+				Explanation: "Google or an intermediate proxy returned malformed JSON.",
+				Suggestion:  "Check proxy/MITM integrity and upstream response encoding.",
+			}
+		}
+		return out, nil
 	}
-	var out map[string]any
-	if err := json.Unmarshal(data, &out); err != nil {
-		return nil, fmt.Errorf("%s invalid JSON response: %w", method, err)
-	}
-	return out, nil
+
+	return nil, lastErr
 }
 
 func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaGroup {
