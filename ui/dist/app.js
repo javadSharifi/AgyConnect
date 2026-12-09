@@ -1019,21 +1019,39 @@
       : t("probe.unknown");
 
     const probes = res.probe_results || {};
+    const probeDetails = res.probe_details || {};
     const expected = { "cloudcode-pa": 401, "daily-cloudcode-pa": 401, "daily-sandbox": 401, "ag-updater": 200 };
     const probeKeys = Object.keys(probes);
     let okCount = 0;
-    const probeLine = probeKeys.map((k) => {
+    const failedDetails = [];
+    const probeItems = probeKeys.map((k) => {
       const code = probes[k];
-      const ok = expected[k] ? code === expected[k] : code < 500 && code !== 403;
+      const d = probeDetails[k] || {};
+      const ok = typeof d.ok === "boolean" ? d.ok : (expected[k] ? code === expected[k] : code < 500 && code !== 403);
       if (ok) okCount++;
-      return `<span class="badge ${ok ? "ok" : "bad"}">${esc(k)}: ${esc(code)} ${ok ? "✓" : "✗"}</span>`;
-    }).join(" ");
+      const tipParts = [];
+      if (d.latency_ms) tipParts.push(`${d.latency_ms}ms`);
+      if (d.content_type) tipParts.push(d.content_type);
+      if (d.reason) tipParts.push(d.reason);
+      if (d.body_snippet) tipParts.push(d.body_snippet);
+      const tipAttr = tipParts.length ? ` title="${esc(tipParts.join(" · "))}"` : "";
+      if (!ok) {
+        const why = d.reason || d.err || (expected[k] ? `HTTP ${code} (expected ${expected[k]})` : `HTTP ${code}`);
+        const extra = d.body_snippet ? ` — ${d.body_snippet}` : "";
+        failedDetails.push(`<div><code>${esc(k)}</code>: ${esc(why)}${esc(extra)}</div>`);
+      }
+      return { k, code, ok, tipAttr };
+    });
+    const probeLine = probeItems.map((p) =>
+      `<span class="badge ${p.ok ? "ok" : "bad"}"${p.tipAttr}>${esc(p.k)}: ${esc(p.code)} ${p.ok ? "✓" : "✗"}</span>`
+    ).join(" ");
 
     if (el) {
       el.innerHTML =
         `<div><span class="badge ${badgeCls}">${esc(st.toUpperCase())}</span> <b>${esc(summary)}</b></div>` +
         `<div>${esc(t("probe.exitIpLabel"))}: <b>${geoLine}</b> · ${esc(t("probe.latencyLabel"))}: <b>${esc(res.latency_ms || 0)} ms</b></div>` +
-        (probeLine ? `<div style="margin-top:6px">${probeLine}</div>` : "");
+        (probeLine ? `<div style="margin-top:6px">${probeLine}</div>` : "") +
+        (failedDetails.length ? `<div class="muted" style="margin-top:6px;font-size:12px;line-height:1.45">${failedDetails.join("")}</div>` : "");
     }
 
     if (dashExitIp) {
@@ -1072,11 +1090,9 @@
         : summary;
     }
     if (diagPills) {
-      diagPills.innerHTML = probeKeys.map((k) => {
-        const code = probes[k];
-        const ok = expected[k] ? code === expected[k] : code < 500 && code !== 403;
-        return `<span class="diag-probe-chip ${ok ? "is-ok" : "is-bad"}">${esc(k)}: ${esc(code)} ${ok ? "✓" : "✗"}</span>`;
-      }).join("");
+      diagPills.innerHTML = probeItems.map((p) =>
+        `<span class="diag-probe-chip ${p.ok ? "is-ok" : "is-bad"}"${p.tipAttr}>${esc(p.k)}: ${esc(p.code)} ${p.ok ? "✓" : "✗"}</span>`
+      ).join("") + (failedDetails.length ? `<div class="muted" style="width:100%;margin-top:6px;font-size:12px;line-height:1.45">${failedDetails.join("")}</div>` : "");
     }
     if (diagFooter && probeKeys.length) {
       window.__diagProbeFooterSet = true;
@@ -1932,12 +1948,18 @@
 
   async function refreshLogs() {
     try {
-      const res = await api("/api/logs");
+      const filterEl = document.getElementById("logs-filter");
+      const category = filterEl ? filterEl.value : "all";
+      const res = await api(`/api/logs?category=${encodeURIComponent(category)}`);
       document.getElementById("logs-path").textContent = res.path ? `(${res.path})` : "";
       document.getElementById("logs-output").textContent = (res.lines && res.lines.length) ? res.lines.join("\n") : t("diag.noLogs");
     } catch (e) {
       document.getElementById("logs-output").textContent = t("diag.logsLoadError", { err: e.message });
     }
+  }
+  const logsFilterEl = document.getElementById("logs-filter");
+  if (logsFilterEl) {
+    logsFilterEl.addEventListener("change", refreshLogs);
   }
   document.getElementById("btn-refresh-logs").addEventListener("click", async () => {
     await refreshLogs();

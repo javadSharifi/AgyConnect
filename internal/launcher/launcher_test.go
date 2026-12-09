@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -303,5 +304,111 @@ func TestWatchStepSkipsWhenProxyPaused(t *testing.T) {
 	}
 	if IsProxyPaused(paths) {
 		t.Fatal("expected IsProxyPaused to be false after clearing")
+	}
+}
+
+func TestAnalyzeAntigravityLSLog_AndTail(t *testing.T) {
+	tmp := t.TempDir()
+	logPath := filepath.Join(tmp, "language_server.log")
+	content := strings.Join([]string{
+		"I1209 12:06:32.000 Shutting down language server",
+		"E1209 12:06:37.527 Failed to poll ListExperiments: error getting token source: You are not logged into Antigravity.",
+		`E1209 12:06:38.000 Post "https://oauth2.googleapis.com/token": dial tcp 209.85.233.95:443: connectex: An attempt was made to access a socket in a way forbidden by its access permissions.`,
+	}, "\n")
+	if err := os.WriteFile(logPath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err := TailAntigravityLSLog(logPath, 10)
+	if err != nil {
+		t.Fatalf("TailAntigravityLSLog: %v", err)
+	}
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 lines, got %d", len(lines))
+	}
+	sum := AnalyzeAntigravityLSLog(lines)
+	if !sum.Found || !sum.NotLoggedIn || !sum.SocketBlocked10013 || sum.RestartCount != 1 {
+		t.Fatalf("unexpected summary: %+v", sum)
+	}
+	if sum.IssueCode != "SOCKET_ACCESS_DENIED" {
+		t.Fatalf("expected SOCKET_ACCESS_DENIED, got %q", sum.IssueCode)
+	}
+
+	wcSum := AnalyzeAntigravityLSLog([]string{
+		"W1209 13:06:44.394 WebChannel: XMLHTTP Bad status 0 (rpc)",
+		"E1209 13:06:54.077 WebChannel error callback triggered: 1",
+	})
+	if wcSum.WebChannelDrops != 2 || wcSum.WebChannelUnrecovered != 2 || wcSum.IssueCode != "WEBCHANNEL_DISCONNECT" {
+		t.Fatalf("unexpected WebChannel summary: %+v", wcSum)
+	}
+
+	wcRecovered := AnalyzeAntigravityLSLog([]string{
+		"W1209 13:06:44.394 WebChannel: XMLHTTP Bad status 0 (rpc)",
+		"I1209 13:06:54.553 Connection status: Connected",
+	})
+	if wcRecovered.WebChannelDrops != 1 || wcRecovered.WebChannelUnrecovered != 0 || !wcRecovered.WebChannelReconnected || wcRecovered.IssueCode != "" {
+		t.Fatalf("expected self-recovered WebChannel to clear issue, got %+v", wcRecovered)
+	}
+}
+
+func TestWebChannelMonitorAndIncrementalRead(t *testing.T) {
+	var m webChannelMonitor
+	now := time.Now()
+
+	if m.observeEvents(2, false, now) != 2 || m.due(now) {
+		t.Fatalf("expected 2 drops below threshold, monitor=%+v", m)
+	}
+	// Self-recovery clears pending drops so healthy reconnects do not restart IDE.
+	m.observeEvents(0, true, now)
+	if len(m.drops) != 0 || m.due(now) {
+		t.Fatalf("expected reconnect to clear drops, monitor=%+v", m)
+	}
+
+	if m.observeEvents(3, false, now) != 3 || !m.due(now) {
+		t.Fatalf("expected threshold reached after 3 unrecovered drops, monitor=%+v", m)
+	}
+	m.recovered(now)
+	if m.due(now) {
+		t.Fatal("expected cooldown to suppress recovery")
+	}
+
+	later := now.Add(webChannelRecoveryCooldown + time.Minute)
+	m.observeEvents(2, false, later)
+	if m.due(later) {
+		t.Fatal("expected 2 drops after cooldown not to trigger")
+	}
+	m.observeEvents(1, false, later)
+	if !m.due(later) {
+		t.Fatalf("expected 3 drops after cooldown to trigger, monitor=%+v", m)
+	}
+
+	// Verify ReadAppendedAntigravityLSLog starts at EOF, reads only appended lines, and handles truncation.
+	tmp := t.TempDir()
+	p := filepath.Join(tmp, "ls.log")
+	if err := os.WriteFile(p, []byte("old line 1\nold line 2\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	offset := int64(-1)
+	lines, err := ReadAppendedAntigravityLSLog(p, &offset)
+	if err != nil || len(lines) != 0 {
+		t.Fatalf("initial read = (%v, %v), want empty", lines, err)
+	}
+	f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString("new drop 1\nnew drop 2\n")
+	_ = f.Close()
+
+	lines, err = ReadAppendedAntigravityLSLog(p, &offset)
+	if err != nil || len(lines) != 2 || lines[0] != "new drop 1" {
+		t.Fatalf("appended read = (%v, %v), want 2 new lines", lines, err)
+	}
+	// Truncate and write 1 line -> offset must reset cleanly.
+	if err := os.WriteFile(p, []byte("rotated line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	lines, err = ReadAppendedAntigravityLSLog(p, &offset)
+	if err != nil || len(lines) != 1 || lines[0] != "rotated line" {
+		t.Fatalf("truncated read = (%v, %v), want rotated line", lines, err)
 	}
 }

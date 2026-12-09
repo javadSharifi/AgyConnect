@@ -20,6 +20,56 @@ type WatchOptions struct {
 	PollInterval        time.Duration
 	AccountSyncInterval time.Duration
 	OnAccountSync       func(context.Context)
+	// OnWebChannelRecovery rebuilds Antigravity's session after repeated WebChannel drops.
+	OnWebChannelRecovery func(context.Context) error
+}
+
+const (
+	lsLogCheckInterval         = 15 * time.Second
+	webChannelDropWindow       = 3 * time.Minute
+	webChannelRecoveryCooldown = 10 * time.Minute
+	webChannelDropThreshold    = 3
+)
+
+// webChannelMonitor tracks unrecovered WebChannel drops via incremental log offset
+// and rate-limits automatic session recovery.
+type webChannelMonitor struct {
+	offsetInitialized bool
+	offset            int64
+	drops             []time.Time
+	cooldown          time.Time
+}
+
+func (m *webChannelMonitor) ensureOffset() {
+	if !m.offsetInitialized {
+		m.offset = -1
+		m.offsetInitialized = true
+	}
+}
+
+// observeEvents records newly seen drops, resets pending drops when WebChannel
+// reconnects on its own, and prunes drops outside webChannelDropWindow.
+func (m *webChannelMonitor) observeEvents(newDrops int, reconnected bool, now time.Time) int {
+	for i := 0; i < newDrops; i++ {
+		m.drops = append(m.drops, now)
+	}
+	if reconnected {
+		m.drops = nil
+		return newDrops
+	}
+	m.drops = pruneOldTimes(m.drops, now.Add(-webChannelDropWindow))
+	return newDrops
+}
+
+// due reports whether repeated drops justify an automatic recovery now.
+func (m *webChannelMonitor) due(now time.Time) bool {
+	return len(m.drops) >= webChannelDropThreshold && !now.Before(m.cooldown)
+}
+
+// recovered starts the cooldown after a recovery attempt.
+func (m *webChannelMonitor) recovered(now time.Time) {
+	m.cooldown = now.Add(webChannelRecoveryCooldown)
+	m.drops = nil
 }
 
 // WatchStep checks for unattached Antigravity processes and relaunches them with proxy env.
@@ -65,6 +115,35 @@ func isAccountOperationActive(paths *config.Paths) bool {
 	return false
 }
 
+// checkWebChannelRecovery re-applies the active account and relaunches Antigravity
+// when repeated unrecovered WebChannel drops indicate a stale session.
+func checkWebChannelRecovery(ctx context.Context, opts WatchOptions, m *webChannelMonitor) {
+	if opts.OnWebChannelRecovery == nil || IsProxyPaused(opts.Paths) || isAccountOperationActive(opts.Paths) {
+		return
+	}
+	m.ensureOffset()
+	lines, err := ReadAppendedAntigravityLSLog("", &m.offset)
+	if err != nil || len(lines) == 0 {
+		return
+	}
+	sum := AnalyzeAntigravityLSLog(lines)
+	now := time.Now()
+	if sum.WebChannelDrops > 0 {
+		config.DefaultLogger().Log("WARN", "antigravity", "webchannel disconnect detected new=%d unrecovered=%d reconnected=%v", sum.WebChannelDrops, sum.WebChannelUnrecovered, sum.WebChannelReconnected)
+	}
+	m.observeEvents(sum.WebChannelDrops, sum.WebChannelReconnected, now)
+	if !m.due(now) || len(ListAntigravityPIDs()) == 0 {
+		return
+	}
+	config.DefaultLogger().Log("WARN", "antigravity", "repeated unrecovered webchannel drops; auto-recovering Antigravity session")
+	if err := opts.OnWebChannelRecovery(ctx); err != nil {
+		config.DefaultLogger().Log("ERROR", "antigravity", "auto-recovery failed: %v", err)
+	} else {
+		config.DefaultLogger().Log("INFO", "antigravity", "auto-recovery finished; Antigravity relaunched with a fresh session")
+	}
+	m.recovered(now)
+}
+
 // RunWatch runs the auto-attach watcher loop until ctx is canceled.
 func RunWatch(ctx context.Context, opts WatchOptions) error {
 	if opts.Paths == nil {
@@ -101,9 +180,12 @@ func RunWatch(ctx context.Context, opts WatchOptions) error {
 	defer pollTicker.Stop()
 	syncTicker := time.NewTicker(opts.AccountSyncInterval)
 	defer syncTicker.Stop()
+	lsTicker := time.NewTicker(lsLogCheckInterval)
+	defer lsTicker.Stop()
 
 	var recentRelaunches []time.Time
 	var cooldownUntil time.Time
+	var wcMonitor webChannelMonitor
 
 	for {
 		select {
@@ -113,6 +195,8 @@ func RunWatch(ctx context.Context, opts WatchOptions) error {
 			if opts.OnAccountSync != nil {
 				opts.OnAccountSync(ctx)
 			}
+		case <-lsTicker.C:
+			checkWebChannelRecovery(ctx, opts, &wcMonitor)
 		case <-pollTicker.C:
 			if opts.StartProxy && !IsProxyPaused(opts.Paths) && FindHealthyPort(opts.PreferredPort, opts.Paths, true) == 0 {
 				_, _ = StartProxyDaemon(ctx, opts.Paths, opts.PreferredPort, opts.ExePath)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
@@ -69,7 +70,14 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 	})
 
 	// 3. DNS Resolution Check for Google Endpoints
-	for _, host := range []string{"oauth2.googleapis.com", "daily-cloudcode-pa.googleapis.com", "generativelanguage.googleapis.com"} {
+	for _, host := range []string{
+		"oauth2.googleapis.com",
+		"accounts.google.com",
+		"daily-cloudcode-pa.googleapis.com",
+		"generativelanguage.googleapis.com",
+		"aisandbox-pa.googleapis.com",
+		"gemini.google.com",
+	} {
 		dnsStart := time.Now()
 		dCtx, dCancel := context.WithTimeout(ctx, 4*time.Second)
 		ips, err := net.DefaultResolver.LookupHost(dCtx, host)
@@ -85,15 +93,35 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 			})
 		} else {
 			resolved := ""
-			if len(ips) > 0 {
-				resolved = ips[0]
+			var parsedIPs []net.IP
+			for _, ipStr := range ips {
+				if resolved == "" {
+					resolved = ipStr
+				}
+				if ip := net.ParseIP(ipStr); ip != nil {
+					parsedIPs = append(parsedIPs, ip)
+				}
+			}
+			poisoned := netutil.IsPoisonedOrPrivateDNS(parsedIPs)
+			summary := "Resolved " + resolved
+			var detail *accounts.GoogleAPIError
+			if poisoned {
+				summary = "Resolved " + resolved + " (poisoned/non-public DNS; DoH fallback active)"
+				detail = &accounts.GoogleAPIError{
+					Code:        accounts.ErrCodeDNSFailure,
+					Category:    accounts.ErrCategoryNetwork,
+					Message:     summary,
+					Explanation: "System DNS returned a non-public or sinkhole IP instead of a valid Google address.",
+					Suggestion:  "AgyConnect's proxy automatically falls back to DoH (1.1.1.1 / 8.8.8.8); disable NordVPN Threat Protection or use AgyConnect's built-in VPN for clean system DNS.",
+				}
 			}
 			steps = append(steps, diagnosticStepResult{
-				Layer:     "dns",
-				Target:    host,
-				OK:        true,
-				LatencyMs: time.Since(dnsStart).Milliseconds(),
-				Summary:   "Resolved " + resolved,
+				Layer:       "dns",
+				Target:      host,
+				OK:          !poisoned,
+				LatencyMs:   time.Since(dnsStart).Milliseconds(),
+				Summary:     summary,
+				ErrorDetail: detail,
 			})
 		}
 	}
@@ -165,6 +193,56 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	steps = append(steps, acctStep)
+
+	// 6. Antigravity Language Server Log Inspection
+	lsStart := time.Now()
+	lsPath := launcher.FindAntigravityLSLogPath()
+	lsStep := diagnosticStepResult{
+		Layer:     "antigravity_ls_log",
+		Target:    lsPath,
+		OK:        true,
+		LatencyMs: time.Since(lsStart).Milliseconds(),
+		Summary:   "language_server.log not found (IDE not launched yet)",
+	}
+	if lsPath != "" {
+		if lsLines, err := launcher.TailAntigravityLSLog(lsPath, 200); err == nil {
+			sum := launcher.AnalyzeAntigravityLSLog(lsLines)
+			lsStep.LatencyMs = time.Since(lsStart).Milliseconds()
+			lsStep.Summary = sum.Summary
+			if sum.IssueCode != "" {
+				lsStep.OK = false
+				cat := accounts.ErrCategoryAuth
+				switch sum.IssueCode {
+				case "UNSUPPORTED_LOCATION":
+					cat = accounts.ErrCategoryEligibility
+				case "SOCKET_ACCESS_DENIED", "WEBCHANNEL_DISCONNECT":
+					cat = accounts.ErrCategoryNetwork
+				}
+				msg := sum.LastErrorLine
+				if redacted := redactLogLines([]string{msg}); len(redacted) > 0 {
+					msg = redacted[0]
+				}
+				lsStep.ErrorDetail = &accounts.GoogleAPIError{
+					Code:        sum.IssueCode,
+					Category:    cat,
+					Message:     msg,
+					Explanation: sum.Summary,
+					Suggestion:  sum.Suggestion,
+				}
+			}
+		}
+	}
+	steps = append(steps, lsStep)
+
+	for _, st := range steps {
+		if !st.OK {
+			comp := "antigravity"
+			if st.Layer == "dns" || st.Layer == "local_mitm_proxy" {
+				comp = "route"
+			}
+			config.DefaultLogger().Log("WARN", comp, "google diagnostic failed layer=%s target=%s summary=%q", st.Layer, st.Target, st.Summary)
+		}
+	}
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"checked_at":     time.Now().UTC().Format(time.RFC3339),

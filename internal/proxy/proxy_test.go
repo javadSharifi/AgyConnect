@@ -423,3 +423,23 @@ func TestRewriteResponse_PreservesInt64AndEmptyGzipError(t *testing.T) {
 		t.Fatalf("expected empty body, got %d bytes", len(outErr))
 	}
 }
+
+func TestIsGoogleOrCloudCodeHost_IncludesGeminiTLD(t *testing.T) {
+	cases := []struct {
+		host string
+		want bool
+	}{
+		{"gemini.google", true},
+		{"gemini.google.", true},
+		{"gemini.google.com", true},
+		{"aisandbox-pa.googleapis.com", true},
+		{"geminiweb-pa.clients6.google.com", true},
+		{"alkalimakersuite-pa.clients6.google.com", true},
+		{"example.com", false},
+	}
+	for _, tc := range cases {
+		if got := isGoogleOrCloudCodeHost(tc.host); got != tc.want {
+			t.Errorf("isGoogleOrCloudCodeHost(%q) = %v, want %v", tc.host, got, tc.want)
+		}
+	}
+}

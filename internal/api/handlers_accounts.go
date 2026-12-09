@@ -188,15 +188,17 @@ func (s *Server) handleAccountsAddCancel(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+var defaultAPIDoH = netutil.NewDoHResolver()
+
 func (s *Server) quotaClient() *accounts.QuotaClient {
 	var httpClient *http.Client
 	if raw := vpn.GetActiveProxyURL(s.opts.Paths); raw != "" {
 		if proxyCfg, err := netutil.ParseProxyURL(raw); err == nil && proxyCfg != nil {
-			httpClient = netutil.NewHTTPClient(proxyCfg, 15*time.Second, nil)
+			httpClient = netutil.NewHTTPClient(proxyCfg, 15*time.Second, defaultAPIDoH)
 		}
 	}
 	if httpClient == nil {
-		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, nil)
+		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, defaultAPIDoH)
 	}
 	return accounts.NewQuotaClient(httpClient)
 }

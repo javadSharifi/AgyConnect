@@ -31,6 +31,7 @@ const (
 
 	ErrCodeDNSFailure          = "DNS_FAILURE"
 	ErrCodeProxyFailure        = "PROXY_CONNECTION_FAILED"
+	ErrCodeSocketAccessDenied  = "SOCKET_ACCESS_DENIED"
 	ErrCodeTimeout             = "CONNECTION_TIMEOUT"
 	ErrCodeNetworkInterrupted  = "NETWORK_INTERRUPTED"
 	ErrCodeTLSHandshake        = "TLS_HANDSHAKE_FAILED"
@@ -258,6 +259,13 @@ func ClassifyTransportError(method string, err error) *GoogleAPIError {
 		ge.Explanation = "Failed to establish a tunnel through the configured local or upstream proxy."
 		ge.Suggestion = "Verify that the local MITM proxy or Xray VPN node is running and reachable."
 
+	case isWindowsWFP10013(err.Error()):
+		ge.Code = ErrCodeSocketAccessDenied
+		ge.Category = ErrCategoryNetwork
+		ge.Retryable = false
+		ge.Explanation = "Windows blocked the direct outbound socket (WSAEACCES / error 10013), typically due to Windows Filtering Platform (WFP), firewall, or a conflicting VPN."
+		ge.Suggestion = "Check Windows Firewall, third-party security/VPN software, or route traffic through the local proxy/VPN tunnel."
+
 	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || strings.Contains(strings.ToLower(err.Error()), "connection reset"):
 		ge.Code = ErrCodeNetworkInterrupted
 		ge.Category = ErrCategoryNetwork
@@ -358,4 +366,16 @@ func jitteredBackoff(attempt int, retryAfter time.Duration) time.Duration {
 
 func isCaptiveHTMLBody(b []byte) bool {
 	return looksLikeHTML(nil, string(bytes.TrimSpace(b)))
+}
+
+// isWindowsWFP10013 detects direct outbound socket permission blocks (WSAEACCES / 10013)
+// from Windows Filtering Platform or local firewalls, excluding proxyconnect errors.
+func isWindowsWFP10013(msg string) bool {
+	lower := strings.ToLower(msg)
+	if strings.Contains(lower, "proxyconnect") {
+		return false
+	}
+	return strings.Contains(lower, "forbidden by its access permissions") ||
+		strings.Contains(lower, "wsaeacces") ||
+		(strings.Contains(lower, "connectex:") && strings.Contains(lower, "10013"))
 }

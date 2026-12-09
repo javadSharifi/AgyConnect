@@ -890,6 +890,14 @@
                 <span id="logs-path" class="diag-mono-outline"></span>
               </div>
               <div class="diag-btn-group">
+                <select id="logs-filter" class="diag-btn diag-btn-secondary-sm" aria-label="Filter logs" style="padding-inline:8px;">
+                  <option value="all">All Logs</option>
+                  <option value="route">Route &amp; VPN</option>
+                  <option value="antigravity">Antigravity &amp; Events</option>
+                  <option value="antigravity_ls">Antigravity LS Log</option>
+                  <option value="probe">Server Probes</option>
+                  <option value="errors">Errors &amp; Warnings</option>
+                </select>
                 <button id="btn-refresh-logs" type="button" class="diag-btn diag-btn-secondary-sm" data-i18n="diag.refreshLogs">Refresh Logs</button>
                 <button id="btn-clear-logs" type="button" class="diag-btn diag-btn-danger-sm" title="Clear logs" aria-label="Clear logs" data-i18n-title="diag.clearLogs" data-i18n-aria="diag.clearLogs" data-i18n="diag.clearLogs">Clear</button>
               </div>

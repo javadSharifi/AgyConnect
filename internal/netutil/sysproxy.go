@@ -67,7 +67,7 @@ func IsTUNIP(ip string) bool {
 }
 
 // DetectTUNConflict checks the local outbound IP via a UDP socket to 1.1.1.1:53
-// and returns the IP if it matches a known TUN VPN range, or "" otherwise.
+// and returns the IP if it belongs to a TUN VPN interface, or "" otherwise.
 func DetectTUNConflict() string {
 	conn, err := net.DialTimeout("udp", "1.1.1.1:53", 500*time.Millisecond)
 	if err != nil {
@@ -80,8 +80,54 @@ func DetectTUNConflict() string {
 		return ""
 	}
 	ipStr := udpAddr.IP.String()
-	if IsTUNIP(ipStr) {
-		return ipStr
+	if !IsTUNIP(ipStr) {
+		return ""
 	}
-	return ""
+	// For RFC1918 10.0.0.0/8 or CGNAT 100.64.0.0/10, confirm the owning interface
+	// is actually a TUN/point-to-point adapter rather than a regular LAN/Wi-Fi router.
+	if v4 := udpAddr.IP.To4(); v4 != nil && (v4[0] == 10 || (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127)) {
+		if known, isTUN := isIPOnTUNInterface(udpAddr.IP); known && !isTUN {
+			return ""
+		}
+	}
+	return ipStr
+}
+
+func isIPOnTUNInterface(target net.IP) (known bool, isTUN bool) {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return false, false
+	}
+	for _, iface := range ifaces {
+		addrs, err := iface.Addrs()
+		if err != nil {
+			continue
+		}
+		for _, a := range addrs {
+			var ip net.IP
+			switch v := a.(type) {
+			case *net.IPNet:
+				ip = v.IP
+			case *net.IPAddr:
+				ip = v.IP
+			}
+			if ip != nil && ip.Equal(target) {
+				return true, isTUNInterface(iface)
+			}
+		}
+	}
+	return false, false
+}
+
+func isTUNInterface(iface net.Interface) bool {
+	if iface.Flags&net.FlagPointToPoint != 0 {
+		return true
+	}
+	name := strings.ToLower(iface.Name)
+	for _, prefix := range []string{"utun", "tun", "tap", "wg", "nord", "wintun", "ppp", "tailscale"} {
+		if strings.HasPrefix(name, prefix) || strings.Contains(name, prefix) {
+			return true
+		}
+	}
+	return false
 }

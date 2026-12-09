@@ -131,6 +131,11 @@ func (s *Server) handleProxyEnable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Launch {
+		if s.accounts != nil {
+			if active, err := s.accounts.GetActiveStatus(); err != nil || !active.SignedIn {
+				config.DefaultLogger().Log("WARN", "antigravity", "launching Antigravity while no active signed-in account is present (signed_in=%v)", active.SignedIn)
+			}
+		}
 		appPath := launcher.FindAntigravityApp()
 		if appPath != "" {
 			var certFile string
@@ -474,10 +479,56 @@ func (s *Server) handleLogs(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	category := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("category")))
+	if category == "" {
+		category = "all"
+	}
+	if category == "antigravity_ls" {
+		lsPath := launcher.FindAntigravityLSLogPath()
+		lsLines, _ := launcher.TailAntigravityLSLog(lsPath, 250)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"path":     lsPath,
+			"category": category,
+			"lines":    redactLogLines(lsLines),
+		})
+		return
+	}
+	lines := redactLogLines(logger.Tail(300))
+	if category != "all" {
+		lines = filterLogLines(lines, category)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"path":  logger.Path(),
-		"lines": redactLogLines(logger.Tail(150)),
+		"path":     logger.Path(),
+		"category": category,
+		"lines":    lines,
 	})
+}
+
+func filterLogLines(lines []string, category string) []string {
+	var out []string
+	for _, line := range lines {
+		switch category {
+		case "route":
+			if strings.Contains(line, "[route]") || strings.Contains(line, "[vpn]") || strings.Contains(line, "[proxy]") {
+				out = append(out, line)
+			}
+		case "antigravity":
+			if strings.Contains(line, "[antigravity]") || strings.Contains(line, "[launcher]") || strings.Contains(line, "[accounts]") {
+				out = append(out, line)
+			}
+		case "probe":
+			if strings.Contains(line, "[probe]") {
+				out = append(out, line)
+			}
+		case "errors":
+			if strings.Contains(line, "[ERROR]") || strings.Contains(line, "[WARN]") {
+				out = append(out, line)
+			}
+		default:
+			out = append(out, line)
+		}
+	}
+	return out
 }
 
 func (s *Server) sanitizeUpdateErr(err error) string {

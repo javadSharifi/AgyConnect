@@ -85,7 +85,9 @@ func DialContext(ctx context.Context, host string, port int, resolver *DoHResolv
 	return nil, lastErr
 }
 
-func isPoisonedOrPrivateDNS(ips []net.IP) bool {
+// IsPoisonedOrPrivateDNS reports whether ips appear to be DNS sinkhole/poisoned
+// addresses (e.g. 10.10.34.0/24, 192.0.0.0/24) or exclusively non-public IPs.
+func IsPoisonedOrPrivateDNS(ips []net.IP) bool {
 	if len(ips) == 0 {
 		return false
 	}
@@ -96,8 +98,21 @@ func isPoisonedOrPrivateDNS(ips []net.IP) bool {
 			if v4[0] == 10 && v4[1] == 10 && v4[2] == 34 {
 				return true
 			}
+			// RFC 6890 IETF protocol assignments / DNS sinkholes (e.g. 192.0.0.88)
+			if v4[0] == 192 && v4[1] == 0 && v4[2] == 0 {
+				return true
+			}
+			// CGNAT / FakeIP (100.64.0.0/10), Benchmark / FakeIP (198.18.0.0/15), and TEST-NET ranges
+			isFakeOrReserved := (v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127) ||
+				(v4[0] == 198 && (v4[1] == 18 || v4[1] == 19)) ||
+				(v4[0] == 192 && v4[1] == 0 && v4[2] == 2) ||
+				(v4[0] == 198 && v4[1] == 51 && v4[2] == 100) ||
+				(v4[0] == 203 && v4[1] == 0 && v4[2] == 113)
+			if isFakeOrReserved {
+				continue
+			}
 		}
-		if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() {
+		if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsUnspecified() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() {
 			allNonPublic = false
 		}
 	}
@@ -113,7 +128,7 @@ func resolveHostIPs(ctx context.Context, host string, resolver *DoHResolver) ([]
 				ips = append(ips, a.IP)
 			}
 		}
-		if len(ips) > 0 && (resolver == nil || !isPoisonedOrPrivateDNS(ips)) {
+		if len(ips) > 0 && (resolver == nil || !IsPoisonedOrPrivateDNS(ips)) {
 			return ips, nil
 		}
 	}

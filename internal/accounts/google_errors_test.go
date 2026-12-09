@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -308,5 +309,22 @@ func TestRefreshAccountQuota_ActiveWritebackAndConcurrency(t *testing.T) {
 	dec := DecodeTokenPayload(liveSec)
 	if dec == nil || dec["access_token"] != "refreshed-live-token" {
 		t.Fatalf("expected live keyring updated with refreshed token, got %q", liveSec)
+	}
+}
+
+func TestClassifyTransportError_WindowsWFP10013(t *testing.T) {
+	directErr := errors.New(`Post "https://oauth2.googleapis.com/token": dial tcp 209.85.233.95:443: connectex: An attempt was made to access a socket in a way forbidden by its access permissions.`)
+	ge := ClassifyTransportError("OAuthRefresh", directErr)
+	if ge == nil || ge.Code != ErrCodeSocketAccessDenied {
+		t.Fatalf("expected %s, got %+v", ErrCodeSocketAccessDenied, ge)
+	}
+	if ge.Retryable {
+		t.Fatalf("expected Retryable=false for local socket block")
+	}
+
+	proxyErr := errors.New(`proxyconnect tcp: dial tcp 127.0.0.1:53130: connectex: An attempt was made to access a socket in a way forbidden by its access permissions.`)
+	geProxy := ClassifyTransportError("OAuthRefresh", proxyErr)
+	if geProxy == nil || geProxy.Code != ErrCodeProxyFailure {
+		t.Fatalf("expected %s for proxyconnect error, got %+v", ErrCodeProxyFailure, geProxy)
 	}
 }

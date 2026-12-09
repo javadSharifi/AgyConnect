@@ -76,10 +76,12 @@ type QuotaClient struct {
 	DisableLocalOAuthDiscovery bool
 }
 
+var defaultQuotaDoH = netutil.NewDoHResolver()
+
 // NewQuotaClient creates a QuotaClient with default Google endpoints.
 func NewQuotaClient(httpClient *http.Client) *QuotaClient {
 	if httpClient == nil {
-		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, nil)
+		httpClient = netutil.NewHTTPClient(nil, 15*time.Second, defaultQuotaDoH)
 	}
 	return &QuotaClient{
 		HTTP:         httpClient,

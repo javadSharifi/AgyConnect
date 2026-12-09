@@ -309,6 +309,72 @@ func TestProbesAgainstLocalServer(t *testing.T) {
 	}
 }
 
+func TestProbeAntigravityDetailed_CapturesMismatchReasonAndSnippet(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok401":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/sandbox200":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"sandbox-unauth-200"}`))
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	}))
+	defer srv.Close()
+
+	pc := &ProbeConfig{
+		AntigravityProbes: []ProbeEndpoint{
+			{Name: "cloudcode-pa", Method: "POST", URL: srv.URL + "/ok401", Body: "{}", ExpectedStatus: 401},
+			{Name: "daily-sandbox", Method: "POST", URL: srv.URL + "/sandbox200", Body: "{}", ExpectedStatus: 401},
+		},
+	}
+	verdict, res, details, errMsg := probeAntigravityDetailedWithClient(context.Background(), srv.Client(), pc, false)
+	if verdict != "reachable" {
+		t.Fatalf("verdict = %q, want reachable", verdict)
+	}
+	if res["daily-sandbox"] != 200 {
+		t.Fatalf("status = %d, want 200", res["daily-sandbox"])
+	}
+	d, ok := details["daily-sandbox"]
+	if !ok {
+		t.Fatal("missing ProbeDetail for daily-sandbox")
+	}
+	if d.OK || d.Status != 200 || d.Expected != 401 {
+		t.Fatalf("unexpected detail: %+v", d)
+	}
+	if !strings.Contains(d.BodySnippet, "sandbox-unauth-200") || !strings.Contains(d.Reason, "200") {
+		t.Fatalf("expected reason and body snippet, got reason=%q snippet=%q", d.Reason, d.BodySnippet)
+	}
+	if !strings.Contains(errMsg, "daily-sandbox:") {
+		t.Fatalf("expected detailed errMsg, got %q", errMsg)
+	}
+
+	// Google's Sign-In redirect/HTML on daily-sandbox should pass as reachable/OK.
+	signInSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/ok401":
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/sandbox-signin":
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`<!doctype html><html><head><base href="https://accounts.google.com/v3/signin/"></head></html>`))
+		}
+	}))
+	defer signInSrv.Close()
+	pc2 := &ProbeConfig{
+		AntigravityProbes: []ProbeEndpoint{
+			{Name: "cloudcode-pa", Method: "POST", URL: signInSrv.URL + "/ok401", Body: "{}", ExpectedStatus: 401},
+			{Name: "daily-sandbox", Method: "POST", URL: signInSrv.URL + "/sandbox-signin", Body: "{}", ExpectedStatus: 401},
+		},
+	}
+	verdict2, _, details2, errMsg2 := probeAntigravityDetailedWithClient(context.Background(), signInSrv.Client(), pc2, false)
+	if verdict2 != "ok" || errMsg2 != "" || !details2["daily-sandbox"].OK {
+		t.Fatalf("expected Google Sign-In on daily-sandbox to be OK, got verdict=%q err=%q detail=%+v", verdict2, errMsg2, details2["daily-sandbox"])
+	}
+}
+
 func TestBrowserArgsVerdictsAndPartialWSFrame(t *testing.T) {
 	args := BuildBrowserArgs(9222, "/tmp/prof", "socks5://127.0.0.1:1080", true)
 	joined := strings.Join(args, " ")

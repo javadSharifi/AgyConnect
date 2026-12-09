@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
 
@@ -60,6 +61,7 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		tun := s.factory(entry.Link, st.BaseText, st.AntiDPI)
 		if err := tun.Start(ctx); err != nil {
 			lastErr = err.Error()
+			config.DefaultLogger().Log("WARN", "route", "vpn tunnel start failed idx=%d err=%q", idx, lastErr)
 			_ = tun.Stop()
 			continue
 		}
@@ -67,6 +69,7 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		status, _, pErr := s.probeFn(ctx, tun.ProxyURL(), st.CheckAntigravity)
 		if status == "blocked" || status == "error" {
 			lastErr = pErr
+			config.DefaultLogger().Log("WARN", "route", "vpn candidate rejected idx=%d status=%s err=%q", idx, status, pErr)
 			s.mu.Lock()
 			s.cooldowns[entry.Link] = time.Now().Add(FailureCooldown)
 			s.mu.Unlock()
@@ -93,6 +96,7 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		}
 		rt := s.runtime
 		s.mu.Unlock()
+		config.DefaultLogger().Log("INFO", "route", "vpn connected server=%q idx=%d proxy=%s anti_dpi=%v", entry.Name, idx, tun.ProxyURL(), st.AntiDPI)
 
 		if s.upstreamStore != nil {
 			if cfg, err := netutil.ParseProxyURL(tun.ProxyURL()); err == nil {

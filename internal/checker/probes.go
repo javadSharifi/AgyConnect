@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
 
@@ -21,6 +22,8 @@ type ProbeConfig struct {
 	GeoURLs           []string
 	SpeedURL          string
 }
+
+var defaultProbeDoH = netutil.NewDoHResolver()
 
 // DefaultProbeConfig returns production probe endpoints.
 func DefaultProbeConfig() *ProbeConfig {
@@ -47,7 +50,7 @@ func resolveProbeConfig(cfgs []*ProbeConfig) *ProbeConfig {
 // ProbeReach checks Google Gemini API reachability (400 = reachable, 403 = blocked).
 func ProbeReach(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) (int, int64, string) {
 	pc := resolveProbeConfig(cfgs)
-	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	client := netutil.NewHTTPClient(proxy, timeout, defaultProbeDoH)
 	defer client.CloseIdleConnections()
 	return probeReachWithClient(ctx, client, pc)
 }
@@ -86,13 +89,19 @@ func probeReachWithClient(ctx context.Context, client *http.Client, pc *ProbeCon
 // ProbeAntigravity concurrently probes all 4 Antigravity endpoints.
 func ProbeAntigravity(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) (string, map[string]int, string) {
 	pc := resolveProbeConfig(cfgs)
-	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	client := netutil.NewHTTPClient(proxy, timeout, defaultProbeDoH)
 	defer client.CloseIdleConnections()
 	return probeAntigravityWithClient(ctx, client, pc)
 }
 
 func probeAntigravityWithClient(ctx context.Context, client *http.Client, pc *ProbeConfig) (string, map[string]int, string) {
+	verdict, results, _, errMsg := probeAntigravityDetailedWithClient(ctx, client, pc, false)
+	return verdict, results, errMsg
+}
+
+func probeAntigravityDetailedWithClient(ctx context.Context, client *http.Client, pc *ProbeConfig, logFailures bool) (string, map[string]int, map[string]ProbeDetail, string) {
 	results := make(map[string]int, len(pc.AntigravityProbes))
+	details := make(map[string]ProbeDetail, len(pc.AntigravityProbes))
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var firstErr string
@@ -101,6 +110,7 @@ func probeAntigravityWithClient(ctx context.Context, client *http.Client, pc *Pr
 		wg.Add(1)
 		go func(probe ProbeEndpoint) {
 			defer wg.Done()
+			started := time.Now()
 			method := probe.Method
 			if method == "" {
 				method = http.MethodGet
@@ -112,6 +122,12 @@ func probeAntigravityWithClient(ctx context.Context, client *http.Client, pc *Pr
 			req, err := http.NewRequestWithContext(ctx, method, probe.URL, bodyReader)
 			if err != nil {
 				mu.Lock()
+				details[probe.Name] = ProbeDetail{
+					Expected:  probe.ExpectedStatus,
+					LatencyMs: time.Since(started).Milliseconds(),
+					Reason:    "invalid probe request: " + err.Error(),
+					Err:       err.Error(),
+				}
 				if firstErr == "" {
 					firstErr = err.Error()
 				}
@@ -122,19 +138,49 @@ func probeAntigravityWithClient(ctx context.Context, client *http.Client, pc *Pr
 				req.Header.Set("Content-Type", "application/json")
 			}
 			resp, err := client.Do(req)
+			latMs := time.Since(started).Milliseconds()
 			if err != nil {
+				reason := classifyProbeTransportError(err)
 				mu.Lock()
+				details[probe.Name] = ProbeDetail{
+					Expected:  probe.ExpectedStatus,
+					LatencyMs: latMs,
+					Reason:    reason,
+					Err:       err.Error(),
+				}
 				if firstErr == "" {
 					firstErr = err.Error()
 				}
 				mu.Unlock()
+				if logFailures {
+					config.DefaultLogger().Log("WARN", "probe", "endpoint=%s url=%s err=%q reason=%q latency_ms=%d", probe.Name, probe.URL, err.Error(), reason, latMs)
+				}
 				return
 			}
-			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
 			_ = resp.Body.Close()
+			ct := strings.TrimSpace(resp.Header.Get("Content-Type"))
+			snippet := sanitizeProbeSnippet(rawBody)
+			ok := isProbeResponseOK(probe, resp, snippet)
+			reason := ""
+			if !ok {
+				reason = classifyProbeStatusMismatch(resp.StatusCode, probe.ExpectedStatus, ct, snippet)
+				if logFailures {
+					config.DefaultLogger().Log("WARN", "probe", "endpoint=%s url=%s status=%d expected=%d content_type=%q latency_ms=%d reason=%q body=%q", probe.Name, probe.URL, resp.StatusCode, probe.ExpectedStatus, ct, latMs, reason, snippet)
+				}
+			}
 
 			mu.Lock()
 			results[probe.Name] = resp.StatusCode
+			details[probe.Name] = ProbeDetail{
+				Status:      resp.StatusCode,
+				Expected:    probe.ExpectedStatus,
+				OK:          ok,
+				LatencyMs:   latMs,
+				ContentType: ct,
+				Reason:      reason,
+				BodySnippet: snippet,
+			}
 			mu.Unlock()
 		}(ep)
 	}
@@ -142,6 +188,7 @@ func probeAntigravityWithClient(ctx context.Context, client *http.Client, pc *Pr
 
 	has403 := false
 	allMatch := len(results) == len(pc.AntigravityProbes)
+	var mismatchNotes []string
 	for _, ep := range pc.AntigravityProbes {
 		code, ok := results[ep.Name]
 		if !ok {
@@ -151,23 +198,101 @@ func probeAntigravityWithClient(ctx context.Context, client *http.Client, pc *Pr
 		if code == http.StatusForbidden {
 			has403 = true
 		}
-		if code != ep.ExpectedStatus {
+		if d, hasD := details[ep.Name]; !hasD || !d.OK {
 			allMatch = false
+			if hasD && d.Reason != "" {
+				mismatchNotes = append(mismatchNotes, fmt.Sprintf("%s: %s", ep.Name, d.Reason))
+			} else {
+				mismatchNotes = append(mismatchNotes, fmt.Sprintf("%s: HTTP %d (expected %d)", ep.Name, code, ep.ExpectedStatus))
+			}
 		}
 	}
 	if has403 {
-		return "blocked", results, "blocked (403)"
+		return "blocked", results, details, "blocked (403)"
 	}
 	if allMatch {
-		return "ok", results, ""
+		return "ok", results, details, ""
 	}
 	if firstErr != "" {
-		return "error", results, firstErr
+		return "error", results, details, firstErr
+	}
+	if len(mismatchNotes) > 0 {
+		return "reachable", results, details, strings.Join(mismatchNotes, "; ")
 	}
 	if len(results) > 0 {
-		return "reachable", results, "antigravity probe status mismatch"
+		return "reachable", results, details, "antigravity probe status mismatch"
 	}
-	return "error", results, "antigravity probe status mismatch"
+	return "error", results, details, "antigravity probe status mismatch"
+}
+
+func isProbeResponseOK(probe ProbeEndpoint, resp *http.Response, snippet string) bool {
+	if resp.StatusCode == probe.ExpectedStatus {
+		return true
+	}
+	if probe.Name == "daily-sandbox" && resp.StatusCode == http.StatusOK {
+		finalHost := ""
+		if resp.Request != nil && resp.Request.URL != nil {
+			finalHost = strings.ToLower(resp.Request.URL.Host)
+		}
+		snipLower := strings.ToLower(snippet)
+		if finalHost == "accounts.google.com" || strings.Contains(snipLower, "accounts.google.com/v3/signin") {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeProbeSnippet(raw []byte) string {
+	s := strings.TrimSpace(string(raw))
+	if s == "" {
+		return ""
+	}
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\t", " ")
+	if len(s) > 160 {
+		s = s[:160] + "..."
+	}
+	return s
+}
+
+func classifyProbeStatusMismatch(status, expected int, contentType, snippet string) string {
+	ctLower := strings.ToLower(contentType)
+	snipLower := strings.ToLower(snippet)
+	if strings.Contains(ctLower, "text/html") || strings.HasPrefix(snipLower, "<!doctype") || strings.HasPrefix(snipLower, "<html") {
+		return fmt.Sprintf("HTTP %d (expected %d): HTML/captive portal or transparent proxy page instead of API JSON", status, expected)
+	}
+	if status == http.StatusOK && expected == http.StatusUnauthorized {
+		return fmt.Sprintf("HTTP 200 (expected 401): endpoint returned 200 without auth (upstream sandbox/relay behavior or intercepted response)")
+	}
+	if status == http.StatusForbidden {
+		return fmt.Sprintf("HTTP 403 (expected %d): region/IP blocked by Google", expected)
+	}
+	if status == http.StatusTooManyRequests {
+		return fmt.Sprintf("HTTP 429 (expected %d): rate-limited by Google", expected)
+	}
+	return fmt.Sprintf("HTTP %d (expected %d)", status, expected)
+}
+
+func classifyProbeTransportError(err error) string {
+	lower := strings.ToLower(err.Error())
+	switch {
+	case !strings.Contains(lower, "proxyconnect") &&
+		(strings.Contains(lower, "forbidden by its access permissions") ||
+			strings.Contains(lower, "wsaeacces") ||
+			(strings.Contains(lower, "connectex:") && strings.Contains(lower, "10013"))):
+		return "Windows WFP / firewall blocked direct socket (WSAEACCES 10013)"
+	case strings.Contains(lower, "proxyconnect") || strings.Contains(lower, "socks"):
+		return "upstream proxy/VPN connection failed"
+	case strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline exceeded"):
+		return "connection timed out"
+	case strings.Contains(lower, "no such host") || strings.Contains(lower, "lookup "):
+		return "DNS resolution failed"
+	case strings.Contains(lower, "tls") || strings.Contains(lower, "handshake") || strings.Contains(lower, "x509"):
+		return "TLS handshake or certificate validation failed"
+	default:
+		return "transport error"
+	}
 }
 
 // ProbeGeo queries IP geolocation and classifies datacenter / IPv6 / restricted countries.
@@ -177,7 +302,7 @@ func ProbeGeo(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Dura
 	if timeout > 0 && timeout < perURLTimeout {
 		perURLTimeout = timeout
 	}
-	client := netutil.NewHTTPClient(proxy, perURLTimeout, nil)
+	client := netutil.NewHTTPClient(proxy, perURLTimeout, defaultProbeDoH)
 	defer client.CloseIdleConnections()
 	return probeGeoWithClient(ctx, client, perURLTimeout, pc)
 }
@@ -292,7 +417,7 @@ func finalizeGeo(ip, country, cc, org string) *GeoInfo {
 // MeasureDownloadSpeed measures TTFB and throughput against SpeedURL.
 func MeasureDownloadSpeed(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) SpeedResult {
 	pc := resolveProbeConfig(cfgs)
-	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	client := netutil.NewHTTPClient(proxy, timeout, defaultProbeDoH)
 	defer client.CloseIdleConnections()
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pc.SpeedURL, nil)
@@ -345,7 +470,7 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 		timeout = 10 * time.Second
 	}
 	pc := resolveProbeConfig([]*ProbeConfig{opts.Probes})
-	client := netutil.NewHTTPClient(proxy, timeout, nil)
+	client := netutil.NewHTTPClient(proxy, timeout, defaultProbeDoH)
 	defer client.CloseIdleConnections()
 
 	geoTimeout := 4 * time.Second
@@ -360,6 +485,7 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 	if reachCode == http.StatusForbidden {
 		res.Status = "blocked"
 		res.Err = rErr
+		config.DefaultLogger().Log("WARN", "probe", "reachability blocked status=403 latency_ms=%d err=%q", ms, rErr)
 		if geo, err := probeGeoWithClient(ctx, client, geoTimeout, pc); err == nil {
 			res.Geo = geo
 		}
@@ -367,21 +493,23 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 	}
 	if rErr != "" {
 		res.Err = rErr
+		config.DefaultLogger().Log("WARN", "probe", "reachability failed status=%d latency_ms=%d err=%q", reachCode, ms, rErr)
 		return res
 	}
 
 	var (
-		verdict  string
-		probeRes map[string]int
-		agErr    string
-		geo      *GeoInfo
-		geoErr   error
-		wg       sync.WaitGroup
+		verdict      string
+		probeRes     map[string]int
+		probeDetails map[string]ProbeDetail
+		agErr        string
+		geo          *GeoInfo
+		geoErr       error
+		wg           sync.WaitGroup
 	)
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		verdict, probeRes, agErr = probeAntigravityWithClient(ctx, client, pc)
+		verdict, probeRes, probeDetails, agErr = probeAntigravityDetailedWithClient(ctx, client, pc, true)
 	}()
 	go func() {
 		defer wg.Done()
@@ -390,6 +518,7 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 	wg.Wait()
 
 	res.ProbeResults = probeRes
+	res.ProbeDetails = probeDetails
 	switch verdict {
 	case "ok":
 		res.Status = "ok"
