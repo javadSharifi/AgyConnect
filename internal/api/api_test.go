@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"mime/multipart"
 	"net"
@@ -26,6 +27,7 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
+	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 )
 
 func seedDummyXray(t *testing.T, paths *config.Paths) {
@@ -345,14 +347,45 @@ func TestVPNRequiresXrayAndUpload(t *testing.T) {
 		}
 	}
 
-	// Upload a raw xray binary via /api/xray/upload.
+	// Reject a shell script upload via /api/xray/upload (must have valid binary header).
+	var badBody bytes.Buffer
+	badMW := multipart.NewWriter(&badBody)
+	badFW, err := badMW.CreateFormFile("file", "xray")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = badFW.Write([]byte("#!/bin/sh\nexit 0\n"))
+	_ = badMW.Close()
+
+	badReq, _ := http.NewRequest(http.MethodPost, base+"/api/xray/upload", &badBody)
+	badReq.Header.Set("X-Agy-Token", srv.Token())
+	badReq.Header.Set("Content-Type", badMW.FormDataContentType())
+	badResp, err := client.Do(badReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("/api/xray/upload shell script status = %d, want 400", badResp.StatusCode)
+	}
+
+	// Upload a raw xray binary with valid platform header via /api/xray/upload.
+	var hdr []byte
+	switch runtime.GOOS {
+	case "windows":
+		hdr = []byte{'M', 'Z', 0x90, 0x00}
+	case "darwin":
+		hdr = []byte{0xcf, 0xfa, 0xed, 0xfe}
+	default:
+		hdr = []byte{0x7f, 'E', 'L', 'F'}
+	}
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	fw, err := mw.CreateFormFile("file", "xray")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = fw.Write([]byte("#!/bin/sh\nexit 0\n"))
+	_, _ = fw.Write(append(hdr, []byte("xray-bin-payload")...))
 	_ = mw.Close()
 
 	upReq, _ := http.NewRequest(http.MethodPost, base+"/api/xray/upload", &body)
@@ -369,6 +402,17 @@ func TestVPNRequiresXrayAndUpload(t *testing.T) {
 }
 
 func TestUpdateApplySignalsRestart(t *testing.T) {
+	checkStagedUpdateApply(t, false)
+}
+
+func TestUpdateApplyPreservesExecutableIfServerStopsDuringSelfTest(t *testing.T) {
+	checkStagedUpdateApply(t, true)
+}
+
+func checkStagedUpdateApply(t *testing.T, stopDuringSelfTest bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -432,7 +476,12 @@ func TestUpdateApplySignalsRestart(t *testing.T) {
 		ExePath:          targetExe,
 		RestartCh:        restartCh,
 		UpdatePublicKeys: []ed25519.PublicKey{pub},
-		UpdateSelfTestFn: func(context.Context, string, string) error { return nil },
+		UpdateSelfTestFn: func(context.Context, string, string) error {
+			if stopDuringSelfTest {
+				cancel()
+			}
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -451,12 +500,11 @@ func TestUpdateApplySignalsRestart(t *testing.T) {
 		SignatureVerified: true,
 		UpdateAvailable:   true,
 	}
-	ctx := context.Background()
 	rawURL, err := srv.Start(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close(ctx)
+	defer srv.Close(context.Background())
 
 	base := strings.Split(rawURL, "/?")[0]
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/update/apply", strings.NewReader(`{"latest":"v9.9.9"}`))
@@ -467,6 +515,16 @@ func TestUpdateApplySignalsRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
+	if stopDuringSelfTest {
+		if resp.StatusCode == http.StatusOK {
+			t.Error("canceled update reported success")
+		}
+		gotBin, err := os.ReadFile(targetExe)
+		if err != nil || string(gotBin) != "old-binary" {
+			t.Fatalf("canceled update replaced the executable (err=%v)", err)
+		}
+		return
+	}
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("/api/update/apply = %d, want 200", resp.StatusCode)
 	}
@@ -485,6 +543,9 @@ func TestUpdateApplySignalsRestart(t *testing.T) {
 	case <-restartCh:
 	case <-time.After(2 * time.Second):
 		t.Fatal("expected RestartCh to be signaled after /api/update/apply")
+	}
+	if got := os.Getenv("AGY_RESTART_TOKEN"); got != "" {
+		t.Fatalf("expected AGY_RESTART_TOKEN not to be set in process env, got %q", got)
 	}
 }
 
@@ -957,5 +1018,285 @@ func TestServerClose_DoesNotClobberOverwrittenUIURL(t *testing.T) {
 	}
 	if strings.TrimSpace(string(b)) != newerURL {
 		t.Fatalf("ui.url content = %q, want %q", string(b), newerURL)
+	}
+}
+
+func TestRedactLogLines(t *testing.T) {
+	in := []string{
+		"Authorization: Bearer eyJsecretTokenPayload.abcdef123456.sigXYZ",
+		"oauth token ya29.a0AfH6SM_secret_access_token",
+		"refresh=1//0gSecretRefreshToken_123",
+		"secret=GOCSPX-abcdef1234567890abcdef",
+		"keyring=go-keyring-base64:c2VjcmV0LWtleXJpbmctZGF0YQ==",
+		"url=http://127.0.0.1:8990/?token=deadbeefcafe&foo=bar",
+		`json={"access_token":"tok123","client_secret":"sec456"}`,
+		"X-Agy-Token: supersecrettoken",
+		"jwt=eyJhbGciOiJIUzI1NiJ9.eyJlbWFpbCI6ImFAZ21haWwuY29tIn0.sig1234567890",
+		`json={"accessToken":"camelCaseFixture","refresh_token":"prefix\"suffixFixture","X-Agy-Token":"quotedHeaderFixture","status":"ok"}`,
+	}
+	out := redactLogLines(in)
+	secrets := []string{
+		"eyJsecretTokenPayload",
+		"a0AfH6SM_secret_access_token",
+		"0gSecretRefreshToken_123",
+		"abcdef1234567890abcdef",
+		"c2VjcmV0LWtleXJpbmctZGF0YQ==",
+		"deadbeefcafe",
+		"tok123",
+		"sec456",
+		"supersecrettoken",
+		"eyJhbGciOiJIUzI1NiJ9",
+		"camelCaseFixture",
+		"suffixFixture",
+		"quotedHeaderFixture",
+	}
+	joined := strings.Join(out, "\n")
+	for _, s := range secrets {
+		if strings.Contains(joined, s) {
+			t.Fatalf("secret %q leaked in redacted output:\n%s", s, joined)
+		}
+	}
+	if !strings.Contains(out[5], "?token=[REDACTED]&foo=bar") {
+		t.Fatalf("unexpected URL token redaction: %q", out[5])
+	}
+	var redacted map[string]string
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(out[9], "json=")), &redacted); err != nil || redacted["status"] != "ok" {
+		t.Fatalf("redaction damaged the rest of the JSON log line (err=%v)", err)
+	}
+}
+
+func TestGoogleDiagnostics_MethodPostOnly(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+	base := strings.Split(rawURL, "/?")[0]
+
+	req, _ := http.NewRequest(http.MethodGet, base+"/api/diagnostics/google", nil)
+	req.Header.Set("X-Agy-Token", srv.Token())
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /api/diagnostics/google = %d, want 405", resp.StatusCode)
+	}
+}
+
+func TestVPNScanAndSwitch_ValidateBeforeXray(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+	base := strings.Split(rawURL, "/?")[0]
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	for _, tc := range []struct {
+		path string
+		body string
+	}{
+		{"/api/vpn/scan", `{"mode":"paste","input":"   "}`},
+		{"/api/vpn/scan", `{"mode":"bogus"}`},
+		{"/api/vpn/switch", `{"index":99}`},
+	} {
+		req, _ := http.NewRequest(http.MethodPost, base+tc.path, strings.NewReader(tc.body))
+		req.Header.Set("X-Agy-Token", srv.Token())
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("%s %s = %d, want 400 before xray check", tc.path, tc.body, resp.StatusCode)
+		}
+	}
+}
+
+type failingDaemonCtrl struct{}
+
+func (failingDaemonCtrl) FindHealthyPort(int) int { return 0 }
+func (failingDaemonCtrl) RestartProxy(int) (int, error) {
+	return 0, fmt.Errorf("mock daemon restart failure")
+}
+
+func TestVPNConnect_RollbackOnSyncFailure(t *testing.T) {
+	checkVPNSelectionRollback(t, "/api/vpn/connect", `{}`, -1, http.StatusInternalServerError)
+}
+
+func TestVPNSwitch_RollbackOnSyncFailure(t *testing.T) {
+	checkVPNSelectionRollback(t, "/api/vpn/switch", `{"index":1}`, 0, http.StatusBadRequest)
+}
+
+func checkVPNSelectionRollback(t *testing.T, endpoint, body string, originalIndex, wantStatus int) {
+	t.Helper()
+	paths, _ := config.ResolvePaths(t.TempDir())
+	if err := vpn.UpdateVPNState(context.Background(), paths, func(st *vpn.VPNState) (bool, error) {
+		st.Enabled = false
+		st.ActiveIndex = originalIndex
+		st.Servers = []vpn.ServerEntry{
+			{Name: "s1", Protocol: "socks", Link: "socks5://127.0.0.1:1080"},
+			{Name: "s2", Protocol: "socks", Link: "socks5://127.0.0.1:1081"},
+		}
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(Options{
+		Paths:      paths,
+		ListenAddr: "127.0.0.1:0",
+		DaemonCtrl: failingDaemonCtrl{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+	base := strings.Split(rawURL, "/?")[0]
+
+	req, _ := http.NewRequest(http.MethodPost, base+endpoint, strings.NewReader(body))
+	req.Header.Set("X-Agy-Token", srv.Token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != wantStatus {
+		t.Fatalf("%s status = %d, want %d", endpoint, resp.StatusCode, wantStatus)
+	}
+	st, err := vpn.LoadVPNState(paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Enabled || st.ActiveIndex != originalIndex {
+		t.Fatalf("failed request changed saved VPN selection to enabled=%v index=%d", st.Enabled, st.ActiveIndex)
+	}
+}
+
+func TestRemoteAuthRateLimit_EvictsOldestWithoutFullWipe(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{
+		Paths:      paths,
+		ListenAddr: "0.0.0.0:0",
+		Password:   "secret-pass",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	attacker := "198.51.100.1"
+	for i := 0; i < 5; i++ {
+		srv.recordRemoteAuthFailure(attacker)
+	}
+	if !srv.isRemoteAuthRateLimited(attacker) {
+		t.Fatal("expected attacker IP to be rate limited initially")
+	}
+	// Backdate a pool of distinct IPs, then push past 2048 so eviction runs.
+	srv.authMu.Lock()
+	oldTime := time.Now().Add(-30 * time.Second)
+	for i := 0; i < 2045; i++ {
+		ip := fmt.Sprintf("203.0.%d.%d", i/256, i%256)
+		srv.authFailures[ip] = []time.Time{oldTime}
+	}
+	srv.authMu.Unlock()
+
+	srv.recordRemoteAuthFailure("203.0.99.99")
+	if !srv.isRemoteAuthRateLimited(attacker) {
+		t.Fatal("expected recent attacker IP to remain rate-limited after oldest-entry eviction")
+	}
+}
+
+type switchMockApp struct {
+	running bool
+	quits   int
+}
+
+func (a *switchMockApp) IsRunning() bool         { return a.running }
+func (a *switchMockApp) Quit(time.Duration) bool { a.quits++; a.running = false; return true }
+func (a *switchMockApp) Relaunch(bool) error     { a.running = true; return nil }
+
+type noopKeyring struct{}
+
+func (noopKeyring) Kind() string          { return "noop" }
+func (noopKeyring) Available() bool       { return false }
+func (noopKeyring) Read() (string, error) { return "", nil }
+func (noopKeyring) Write(string) error    { return nil }
+func (noopKeyring) Delete() error         { return nil }
+
+func TestAccountsSwitch_DefaultsRestartTrue(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("AGY_HOME", home)
+	paths, _ := config.ResolvePaths(filepath.Join(t.TempDir(), "agy"))
+
+	app := &switchMockApp{running: true}
+	mgr, err := accounts.NewManager(paths, accounts.NewStoreLocator(home), noopKeyring{}, app)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credPath := filepath.Join(home, ".gemini", "oauth_creds.json")
+	if err := os.MkdirAll(filepath.Dir(credPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(credPath, []byte(`{"refresh_token":"rt-1","email":"one@example.com"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.SaveCurrentAccount(context.Background(), "one"); err != nil {
+		t.Fatal(err)
+	}
+
+	srv, err := NewServer(Options{
+		Paths:       paths,
+		ListenAddr:  "127.0.0.1:0",
+		AccountsMgr: mgr,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+	base := strings.Split(rawURL, "/?")[0]
+
+	// Omitting "restart" must default to true (Quit + Relaunch) rather than false.
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/accounts/switch", strings.NewReader(`{"name":"one"}`))
+	req.Header.Set("X-Agy-Token", srv.Token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/accounts/switch status = %d, want 200", resp.StatusCode)
+	}
+	var out accounts.SwitchResult
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.Restarted || app.quits != 1 {
+		t.Fatalf("expected omitted restart to default true, got out=%+v quits=%d", out, app.quits)
 	}
 }

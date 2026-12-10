@@ -155,6 +155,9 @@ func ReadDBAuth(dbPath string) (map[string]string, error) {
 	query := fmt.Sprintf("SELECT key, value FROM ItemTable WHERE key IN (%s)", strings.Join(placeholders, ","))
 	rows, err := db.Query(query, args...)
 	if err != nil {
+		if strings.Contains(strings.ToLower(err.Error()), "no such table") {
+			return map[string]string{}, nil
+		}
 		return nil, fmt.Errorf("query ItemTable in %q: %w", dbPath, err)
 	}
 	defer rows.Close()
@@ -245,8 +248,16 @@ func WriteAppStorageKeys(path string, values map[string]any, clearMissing bool) 
 		return err
 	}
 	var data map[string]any
-	if err := json.Unmarshal(raw, &data); err != nil || data == nil {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
 		data = make(map[string]any)
+	} else {
+		if err := json.Unmarshal(raw, &data); err != nil {
+			return fmt.Errorf("parse %q: %w", path, err)
+		}
+		if data == nil {
+			data = make(map[string]any)
+		}
 	}
 	for _, k := range AppStorageKeys {
 		if val, ok := values[k]; ok && val != nil {

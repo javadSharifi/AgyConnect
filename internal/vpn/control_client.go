@@ -3,11 +3,13 @@ package vpn
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -158,21 +160,60 @@ func ActivateVPNPool(ctx context.Context, paths *config.Paths, servers []ServerE
 	return err
 }
 
+var ErrEmptyVPNPool = errors.New("no saved servers in pool")
+
+// ConnectSavedVPNPool enables the saved selection or falls back to the first saved server.
+func ConnectSavedVPNPool(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController, preferredPort int) error {
+	return syncVPNSelection(ctx, paths, ctrl, preferredPort, nil)
+}
+
 // SwitchVPNServer switches the active index in vpn.state.json and reloads the proxy daemon.
 func SwitchVPNServer(ctx context.Context, paths *config.Paths, index int, ctrl ProxyDaemonController) error {
+	return syncVPNSelection(ctx, paths, ctrl, ctrlPreferredPort(ctrl), &index)
+}
+
+func syncVPNSelection(ctx context.Context, paths *config.Paths, ctrl ProxyDaemonController, preferredPort int, requestedIndex *int) error {
+	var previous VPNState
+	var newIndex int
 	err := UpdateVPNState(ctx, paths, func(st *VPNState) (bool, error) {
-		if index < 0 || index >= len(st.Servers) {
-			return false, fmt.Errorf("server index %d out of range [0..%d)", index, len(st.Servers))
+		if len(st.Servers) == 0 {
+			return false, ErrEmptyVPNPool
 		}
-		st.ActiveIndex = index
+		previous = *st
+		newIndex = st.ActiveIndex
+		if requestedIndex != nil {
+			newIndex = *requestedIndex
+			if newIndex < 0 || newIndex >= len(st.Servers) {
+				return false, fmt.Errorf("server index %d out of range [0..%d)", newIndex, len(st.Servers))
+			}
+		} else if newIndex < 0 || newIndex >= len(st.Servers) {
+			newIndex = 0
+		}
+		st.ActiveIndex = newIndex
 		st.Enabled = true
 		return true, nil
 	})
 	if err != nil {
 		return err
 	}
-	_, err = SyncProxyDaemon(ctx, paths, ctrl, ctrlPreferredPort(ctrl))
-	return err
+	_, syncErr := SyncProxyDaemon(ctx, paths, ctrl, preferredPort)
+	if syncErr == nil {
+		return nil
+	}
+	if err := UpdateVPNState(context.WithoutCancel(ctx), paths, func(st *VPNState) (bool, error) {
+		if !st.Enabled || st.ActiveIndex != newIndex || !slices.EqualFunc(st.Servers, previous.Servers, func(a, b ServerEntry) bool {
+			return a.Link == b.Link
+		}) {
+			return false, nil
+		}
+		st.Enabled = previous.Enabled
+		st.ActiveIndex = previous.ActiveIndex
+		st.BootTime = previous.BootTime
+		return true, nil
+	}); err != nil {
+		return errors.Join(syncErr, fmt.Errorf("restore previous VPN selection: %w", err))
+	}
+	return syncErr
 }
 
 // FailoverNextServer advances ActiveIndex to the next server in the saved pool.

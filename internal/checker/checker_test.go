@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -23,6 +24,19 @@ import (
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
+
+func TestProbeReachDetailedPreservesTimeout(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	_, _, err := ProbeReachDetailed(ctx, nil, time.Second, &ProbeConfig{ReachURL: srv.URL})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected a typed deadline error, got %T: %v", err, err)
+	}
+}
 
 func TestParserLinksSubClassicChainAndProfile(t *testing.T) {
 	vmessJSON := `{"add":"1.2.3.4","port":"443","id":"11111111-1111-1111-1111-111111111111","aid":"0","net":"ws","tls":"tls","sni":"cdn.example.com","ps":"vmess-node"}`

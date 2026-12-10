@@ -29,12 +29,12 @@ func newWebCmd(opts *rootOpts) *cobra.Command {
 				return err
 			}
 			exe, _ := os.Executable()
-			restart, err := runWebSession(cmd.Context(), opts, paths, exe, listenAddr, password, noBrowser)
+			restart, restartToken, err := runWebSession(cmd.Context(), opts, paths, exe, listenAddr, password, noBrowser)
 			if err != nil {
 				return err
 			}
 			if restart {
-				return reexecSelf(exe)
+				return reexecSelf(exe, restartToken)
 			}
 			return nil
 		},
@@ -54,9 +54,9 @@ func runWebSession(
 	listenAddr string,
 	password string,
 	noBrowser bool,
-) (bool, error) {
+) (bool, string, error) {
 	if err := launcher.AcquireSingleInstance(ctx, paths, opts.port); err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer launcher.ReleaseSingleInstance()
 
@@ -72,7 +72,7 @@ func runWebSession(
 		RestartCh:     restartCh,
 	})
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	var uiURL string
 	for attempt := 0; attempt < 5; attempt++ {
@@ -83,7 +83,7 @@ func runWebSession(
 		time.Sleep(200 * time.Millisecond)
 	}
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if err := srv.VerifyReady(ctx, 3*time.Second); err != nil {
 		config.LogError("cli", "web startup HTTP health probe failed; keeping rollback backup: %v", err)
@@ -117,14 +117,14 @@ func runWebSession(
 		if !launcher.ServiceStatus(paths).Enabled {
 			_ = launcher.StopProxyDaemon(paths, opts.port)
 		}
-		return false, nil
+		return false, "", nil
 	case <-shutdownCh:
 		if !launcher.ServiceStatus(paths).Enabled {
 			_ = launcher.StopProxyDaemon(paths, opts.port)
 		}
-		return false, nil
+		return false, "", nil
 	case <-restartCh:
 		_ = launcher.StopProxyDaemon(paths, opts.port)
-		return true, nil
+		return true, srv.Token(), nil
 	}
 }

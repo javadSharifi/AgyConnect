@@ -12,20 +12,20 @@ const maxLSLogReadBytes = 256 * 1024
 
 // LSLogSummary summarizes recent critical events and errors found in Antigravity's language_server.log.
 type LSLogSummary struct {
-	Path                string `json:"path,omitempty"`
-	Found               bool   `json:"found"`
-	NotLoggedIn         bool   `json:"not_logged_in,omitempty"`
-	UnsupportedLocation bool   `json:"unsupported_location,omitempty"`
+	Path                  string `json:"path,omitempty"`
+	Found                 bool   `json:"found"`
+	NotLoggedIn           bool   `json:"not_logged_in,omitempty"`
+	UnsupportedLocation   bool   `json:"unsupported_location,omitempty"`
 	SocketBlocked10013    bool   `json:"socket_blocked_10013,omitempty"`
 	Unauthorized401       bool   `json:"unauthorized_401,omitempty"`
 	WebChannelDrops       int    `json:"webchannel_drops,omitempty"`
 	WebChannelUnrecovered int    `json:"webchannel_unrecovered,omitempty"`
 	WebChannelReconnected bool   `json:"webchannel_reconnected,omitempty"`
 	RestartCount          int    `json:"restart_count,omitempty"`
-	LastErrorLine       string `json:"last_error_line,omitempty"`
-	IssueCode           string `json:"issue_code,omitempty"`
-	Summary             string `json:"summary,omitempty"`
-	Suggestion          string `json:"suggestion,omitempty"`
+	LastErrorLine         string `json:"last_error_line,omitempty"`
+	IssueCode             string `json:"issue_code,omitempty"`
+	Summary               string `json:"summary,omitempty"`
+	Suggestion            string `json:"suggestion,omitempty"`
 }
 
 // FindAntigravityLSLogPath returns the first existing Antigravity language_server.log path
@@ -179,14 +179,23 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		return out
 	}
 	out.Found = true
+	var notLoggedInLine, unauthorizedLine, modelNotFoundLine string
 
 	for _, raw := range lines {
 		line := strings.TrimSpace(raw)
 		lower := strings.ToLower(line)
 		switch {
-		case strings.Contains(lower, "you are not logged into antigravity"):
+		case strings.Contains(lower, "you are not logged into antigravity") ||
+			strings.Contains(lower, "[auth-status] rpc=has_auth_token has_token=false"):
 			out.NotLoggedIn = true
-			out.LastErrorLine = line
+			notLoggedInLine = line
+		case strings.Contains(lower, "auth succeeded, refreshing features and managers") ||
+			(strings.Contains(lower, "[auth-login]") && strings.Contains(lower, "outcome=success")):
+			out.NotLoggedIn = false
+			out.Unauthorized401 = false
+			notLoggedInLine, unauthorizedLine, modelNotFoundLine = "", "", ""
+		case strings.Contains(lower, "unknown model key") && strings.Contains(lower, "model not found"):
+			modelNotFoundLine = line
 		case strings.Contains(lower, "unsupported_location") ||
 			strings.Contains(lower, "location is not supported") ||
 			strings.Contains(lower, "region is not supported"):
@@ -201,7 +210,7 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		case strings.Contains(lower, "invalid_grant") ||
 			(strings.Contains(lower, "http 401") || strings.Contains(lower, "status 401")):
 			out.Unauthorized401 = true
-			out.LastErrorLine = line
+			unauthorizedLine = line
 		case strings.Contains(lower, "webchannel: xmlhttp bad status 0") ||
 			strings.Contains(lower, "webchannel error callback triggered") ||
 			strings.Contains(lower, "unhealthy webchannel disconnect"):
@@ -228,12 +237,22 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		out.Suggestion = "Check Windows Firewall or conflicting VPN/security software, and route Antigravity via AgyConnect."
 	case out.NotLoggedIn:
 		out.IssueCode = "AUTH_NOT_LOGGED_IN"
-		out.Summary = "Antigravity language_server has no active login token (You are not logged into Antigravity)"
-		out.Suggestion = "Sign in or re-activate your account in AgyConnect's Accounts tab, then relaunch Antigravity."
+		out.LastErrorLine = notLoggedInLine
+		out.Summary = "Antigravity's language server reported that it had no active sign-in token"
+		if modelNotFoundLine != "" {
+			out.Summary += ". An agent request also referenced an unavailable model."
+		}
+		out.Suggestion = "Sign in through Antigravity and retry with a model available for that account."
 	case out.Unauthorized401:
 		out.IssueCode = "AUTH_INVALID_OR_EXPIRED"
+		out.LastErrorLine = unauthorizedLine
 		out.Summary = "Antigravity language_server received 401 / invalid_grant auth errors"
-		out.Suggestion = "Refresh OAuth credentials or switch to a valid account in AgyConnect."
+		out.Suggestion = "Sign in again through Antigravity to validate the session."
+	case modelNotFoundLine != "":
+		out.IssueCode = "MODEL_NOT_FOUND"
+		out.LastErrorLine = modelNotFoundLine
+		out.Summary = "Antigravity's language server could not resolve the selected model"
+		out.Suggestion = "Select an available model in Antigravity and retry."
 	case out.WebChannelUnrecovered > 0:
 		out.IssueCode = "WEBCHANNEL_DISCONNECT"
 		out.Summary = "Antigravity WebChannel stream dropped (XMLHTTP Bad status 0)"

@@ -113,21 +113,7 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 					if acctMgr == nil {
 						return fmt.Errorf("accounts manager unavailable")
 					}
-					active, _, err := acctMgr.ListAccounts()
-					if err != nil {
-						return err
-					}
-					if !active.SignedIn || active.ProfileName == "" {
-						return fmt.Errorf("no active account profile to re-apply")
-					}
-					res, err := acctMgr.SwitchAccount(c, active.ProfileName, true, true)
-					if err != nil {
-						return err
-					}
-					if res.Warning != "" {
-						return fmt.Errorf("%s", res.Warning)
-					}
-					return nil
+					return acctMgr.ReapplyActiveAccount(c, true)
 				},
 			})
 		},

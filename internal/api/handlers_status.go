@@ -130,6 +130,7 @@ func (s *Server) handleProxyEnable(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	resp := map[string]any{"ok": true, "port": port}
 	if req.Launch {
 		if s.accounts != nil {
 			if active, err := s.accounts.GetActiveStatus(); err != nil || !active.SignedIn {
@@ -137,15 +138,23 @@ func (s *Server) handleProxyEnable(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		appPath := launcher.FindAntigravityApp()
-		if appPath != "" {
+		if appPath == "" {
+			resp["launched"] = false
+			resp["launch_error"] = "Antigravity executable not found"
+		} else {
 			var certFile string
 			if s.opts.Paths != nil {
 				certFile = s.opts.Paths.CABundle()
 			}
-			_ = launcher.LaunchAntigravity(appPath, launcher.ProxyEnvForPort(port, false, certFile), s.opts.Paths)
+			if launchErr := launcher.LaunchAntigravity(appPath, launcher.ProxyEnvForPort(port, false, certFile), s.opts.Paths); launchErr != nil {
+				resp["launched"] = false
+				resp["launch_error"] = launchErr.Error()
+			} else {
+				resp["launched"] = true
+			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "port": port})
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func (s *Server) handleProxyDisable(w http.ResponseWriter, r *http.Request) {
@@ -405,13 +414,36 @@ func (s *Server) handleUploadXray(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 105*1024*1024))
+
+	const maxUploadBytes = 105 * 1024 * 1024
+	tmpFile, err := os.CreateTemp("", "agy-xray-upload-*")
 	if err != nil {
 		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: err.Error()})
-		writeJSONError(w, http.StatusBadRequest, "read uploaded file: "+err.Error())
+		writeJSONError(w, http.StatusInternalServerError, "stage uploaded file: "+err.Error())
 		return
 	}
-	p, err := checker.InstallXrayFromBytes(s.opts.Paths, header.Filename, data)
+	tmpPath := tmpFile.Name()
+	defer os.Remove(tmpPath)
+
+	written, copyErr := io.CopyN(tmpFile, file, maxUploadBytes+1)
+	closeErr := tmpFile.Close()
+	if copyErr != nil && !errors.Is(copyErr, io.EOF) {
+		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: copyErr.Error()})
+		writeJSONError(w, http.StatusBadRequest, "read uploaded file: "+copyErr.Error())
+		return
+	}
+	if closeErr != nil {
+		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: closeErr.Error()})
+		writeJSONError(w, http.StatusInternalServerError, "flush uploaded file: "+closeErr.Error())
+		return
+	}
+	if written > maxUploadBytes {
+		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: "uploaded file exceeds 105MB limit"})
+		writeJSONError(w, http.StatusRequestEntityTooLarge, "uploaded file exceeds 105MB limit")
+		return
+	}
+
+	p, err := checker.InstallXrayFromFile(s.opts.Paths, header.Filename, tmpPath)
 	if err != nil {
 		s.setXrayInstallState(xrayInstallState{Active: false, Stage: "error", Error: err.Error()})
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -442,7 +474,9 @@ func (s *Server) handleResolveUnlockers(w http.ResponseWriter, r *http.Request) 
 	})
 }
 
-var logTokenRedactor = regexp.MustCompile(`(?i)(bearer\s+|ya29\.[A-Za-z0-9._-]+|1//[A-Za-z0-9._-]+|"(?:access_token|refresh_token|id_token)"\s*:\s*"[^"]+")`)
+var logTokenRedactor = regexp.MustCompile(
+	`(?i)(bearer\s+\S+|ya29\.[A-Za-z0-9._-]+|1//[A-Za-z0-9._-]+|GOCSPX-[A-Za-z0-9_-]+|go-keyring-base64:[A-Za-z0-9+/=]+|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|"(?:access_?token|refresh_?token|id_?token|client_?secret|x-agy-token)"\s*:\s*"(?:\\.|[^"\\])*"|(?:x-agy-token|client_secret)\s*[:=]\s*[^\s"',;]+|[?&]token=[^&\s"']+)`,
+)
 
 func redactLogLines(lines []string) []string {
 	if len(lines) == 0 {
@@ -452,14 +486,27 @@ func redactLogLines(lines []string) []string {
 	for i, line := range lines {
 		out[i] = logTokenRedactor.ReplaceAllStringFunc(line, func(m string) string {
 			lower := strings.ToLower(m)
-			if strings.HasPrefix(lower, "bearer ") {
+			switch {
+			case strings.HasPrefix(lower, "bearer"):
 				return "Bearer [REDACTED]"
+			case strings.HasPrefix(lower, "?token=") || strings.HasPrefix(lower, "&token="):
+				return m[:7] + "[REDACTED]"
+			case strings.HasPrefix(m, "\""):
+				if idx := strings.Index(m, ":"); idx >= 0 {
+					return m[:idx+1] + ` "[REDACTED]"`
+				}
+				return `"[REDACTED]"`
+			case strings.HasPrefix(lower, "x-agy-token") || strings.HasPrefix(lower, "client_secret"):
+				if idx := strings.IndexAny(m, ":="); idx >= 0 {
+					if m[idx] == ':' {
+						return m[:idx+1] + " [REDACTED]"
+					}
+					return m[:idx+1] + "[REDACTED]"
+				}
+				return "[REDACTED]"
+			default:
+				return "[REDACTED]"
 			}
-			if strings.Contains(lower, ":") {
-				idx := strings.Index(m, ":")
-				return m[:idx+1] + ` "[REDACTED]"`
-			}
-			return "[REDACTED]"
 		})
 	}
 	return out
@@ -885,6 +932,21 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusConflict, "another update operation is already in progress")
 		return
 	}
+	restarting := s.opts.RestartCh != nil
+	restartHandedOff := false
+	if restarting {
+		if !s.tryAdmitBG() {
+			s.opCoord.ReleaseRestartReservation(opID)
+			s.finishUpdateOp(opID, updateStateFailed, info.SignatureVerified, false, fmt.Errorf("server is shutting down"))
+			writeJSONError(w, http.StatusConflict, "server is shutting down")
+			return
+		}
+		defer func() {
+			if !restartHandedOff {
+				s.bgWG.Done()
+			}
+		}()
+	}
 
 	exe := s.opts.ExePath
 	if exe == "" {
@@ -922,8 +984,7 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	restarting := s.opts.RestartCh != nil
-	if restarting {
+	if restarting && opCtx.Err() == nil {
 		s.updateMu.Lock()
 		if s.updateOp.status.OperationID == opID {
 			s.updateOp.status.SHA256Verified = true
@@ -932,25 +993,23 @@ func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
 		}
 		s.updateMu.Unlock()
 		s.updateOpProgress(opID, updateStateRestartPending, 0, 0)
-		_ = os.Setenv("AGY_RESTART_TOKEN", s.token)
 
 		handlerDone := make(chan struct{})
 		defer close(handlerDone)
-		if s.tryAdmitBG() {
-			go func() {
-				defer s.bgWG.Done()
-				select {
-				case <-handlerDone:
-				case <-s.bgCtx.Done():
-					return
-				}
-				s.updateOpProgress(opID, updateStateRestarting, 0, 0)
-				select {
-				case s.opts.RestartCh <- struct{}{}:
-				case <-s.bgCtx.Done():
-				}
-			}()
-		}
+		restartHandedOff = true
+		go func() {
+			defer s.bgWG.Done()
+			select {
+			case <-handlerDone:
+			case <-s.bgCtx.Done():
+				return
+			}
+			s.updateOpProgress(opID, updateStateRestarting, 0, 0)
+			select {
+			case s.opts.RestartCh <- struct{}{}:
+			case <-s.bgCtx.Done():
+			}
+		}()
 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":           true,

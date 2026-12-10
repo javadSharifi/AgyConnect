@@ -119,7 +119,7 @@ func newAccountCmd(opts *rootOpts) *cobra.Command {
 			return nil
 		},
 	}
-	swCmd.Flags().BoolVar(&noRestart, "no-restart", false, "Do not quit/relaunch Antigravity")
+	swCmd.Flags().BoolVar(&noRestart, "no-restart", false, "Switch only if Antigravity is already closed")
 	acctCmd.AddCommand(swCmd)
 
 	acctCmd.AddCommand(&cobra.Command{

@@ -8,7 +8,7 @@ import (
 	"syscall"
 )
 
-func reexecSelf(exe string) error {
+func reexecSelf(exe, restartToken string) error {
 	if exe == "" {
 		var err error
 		exe, err = os.Executable()
@@ -25,5 +25,9 @@ func reexecSelf(exe string) error {
 	} else {
 		args = append([]string{exe}, args[1:]...)
 	}
-	return syscall.Exec(exe, args, os.Environ())
+	env := os.Environ()
+	if restartToken != "" {
+		env = append(env, "AGY_RESTART_TOKEN="+restartToken)
+	}
+	return syscall.Exec(exe, args, env)
 }

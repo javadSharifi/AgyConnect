@@ -13,7 +13,7 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 )
 
-func reexecSelf(exe string) error {
+func reexecSelf(exe, restartToken string) error {
 	if exe == "" {
 		var err error
 		exe, err = os.Executable()
@@ -39,6 +39,9 @@ func reexecSelf(exe string) error {
 		"AGY_RESTART_PARENT_WAITING=1",
 		startupReadyEnvKey+"="+readyFile,
 	)
+	if restartToken != "" {
+		cmd.Env = append(cmd.Env, "AGY_RESTART_TOKEN="+restartToken)
+	}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

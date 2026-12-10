@@ -3,6 +3,7 @@ package accounts
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,53 +25,73 @@ func (m *Manager) BeginAddAccount(ctx context.Context, attachProxy bool) error {
 		return fmt.Errorf("cannot access Antigravity profile files (%s): %s", first.Path, first.Error)
 	}
 
+	wasRunning := false
+	if m.App != nil && m.App.IsRunning() {
+		wasRunning = true
+		if !m.App.Quit(10 * time.Second) {
+			return fmt.Errorf("failed to quit Antigravity before adding account")
+		}
+	}
+
+	relaunchIfNeeded := func() {
+		if wasRunning && m.App != nil {
+			_ = m.App.Relaunch(attachProxy)
+		}
+	}
+	if err := m.restorePendingSwitchLocked(); err != nil {
+		return fmt.Errorf("recover previous account switch: %w", err)
+	}
+
 	prev, err := m.CaptureLiveStateWithErrors()
 	if err != nil {
+		relaunchIfNeeded()
 		return fmt.Errorf("capture current session before add: %w", err)
 	}
 	if _, _, fp, _ := inspectLiveState(prev); fp != "" {
 		if _, err := m.saveStateAsProfileLocked(prev, "", true); err != nil {
+			relaunchIfNeeded()
 			return fmt.Errorf("auto-save current account before add: %w", err)
 		}
 	}
 
 	rbPath := filepath.Join(m.Paths.AccountsDir(), pendingAddRollbackFileName)
-	wroteRollback := false
-	if _, rbErr := m.readEncryptedState(rbPath); rbErr != nil {
+	_, rbErr := m.readEncryptedState(rbPath)
+	wroteRollback := errors.Is(rbErr, os.ErrNotExist)
+	if wroteRollback {
 		if err := m.writeEncryptedState(rbPath, prev); err != nil {
+			relaunchIfNeeded()
 			return fmt.Errorf("save pending-add rollback: %w", err)
 		}
-		wroteRollback = true
+	} else if rbErr != nil {
+		relaunchIfNeeded()
+		return fmt.Errorf("read pending-add rollback: %w", rbErr)
 	}
 
-	wasRunning := false
-	if m.App != nil && m.App.IsRunning() {
-		wasRunning = true
-		if !m.App.Quit(10 * time.Second) {
-			if wroteRollback {
-				_ = os.Remove(rbPath)
-			}
-			return fmt.Errorf("failed to quit Antigravity before adding account")
+	restoreAfterFailure := func(cause error, relaunch bool) error {
+		if m.isAppRunning() && !m.App.Quit(10*time.Second) {
+			return errors.Join(cause, errors.New("could not quit Antigravity for rollback"))
 		}
-	}
-
-	if err := m.ClearActiveSession(); err != nil {
-		_ = m.ApplyLiveState(prev, true)
-		if wasRunning && m.App != nil {
-			_ = m.App.Relaunch(attachProxy)
+		if err := m.ApplyLiveState(prev, true); err != nil {
+			return errors.Join(cause, fmt.Errorf("restore previous account session: %w", err))
 		}
 		if wroteRollback {
-			_ = os.Remove(rbPath)
+			if err := os.Remove(rbPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				return errors.Join(cause, fmt.Errorf("clear pending-add rollback: %w", err))
+			}
 		}
-		return fmt.Errorf("clear session for add account: %w", err)
+		if relaunch {
+			relaunchIfNeeded()
+		}
+		return cause
+	}
+
+	config.DefaultLogger().Log("INFO", "accounts", "clearing live credentials for add-account sign-in")
+	if err := m.ClearActiveSession(); err != nil {
+		return restoreAfterFailure(fmt.Errorf("clear session for add account: %w", err), true)
 	}
 	if m.App != nil {
 		if err := m.App.Relaunch(attachProxy); err != nil {
-			_ = m.ApplyLiveState(prev, true)
-			if wroteRollback {
-				_ = os.Remove(rbPath)
-			}
-			return fmt.Errorf("relaunch Antigravity for sign-in: %w", err)
+			return restoreAfterFailure(fmt.Errorf("relaunch Antigravity for sign-in: %w", err), false)
 		}
 	}
 	return nil
@@ -101,7 +122,9 @@ func (m *Manager) FinishAddAccount(ctx context.Context, name string) (*Profile, 
 	if err != nil {
 		return nil, err
 	}
-	_ = os.Remove(filepath.Join(m.Paths.AccountsDir(), pendingAddRollbackFileName))
+	if err := os.Remove(filepath.Join(m.Paths.AccountsDir(), pendingAddRollbackFileName)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("clear pending-add rollback: %w", err)
+	}
 	return prof, nil
 }
 
@@ -118,7 +141,10 @@ func (m *Manager) CancelAddAccount(ctx context.Context, attachProxy bool, restar
 	if err != nil {
 		return fmt.Errorf("read pending-add rollback: %w", err)
 	}
-	if restart && m.App != nil && m.App.IsRunning() {
+	if m.isAppRunning() {
+		if !restart {
+			return errors.New("close Antigravity before restoring the previous account without a restart")
+		}
 		if !m.App.Quit(10 * time.Second) {
 			return fmt.Errorf("failed to quit Antigravity before restoring account")
 		}
@@ -126,7 +152,10 @@ func (m *Manager) CancelAddAccount(ctx context.Context, attachProxy bool, restar
 	if err := m.ApplyLiveState(prev, true); err != nil {
 		return fmt.Errorf("restore pending-add rollback: %w", err)
 	}
-	_ = os.Remove(rbPath)
+	config.DefaultLogger().Log("INFO", "accounts", "previous credentials restored after canceling add-account")
+	if err := os.Remove(rbPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear pending-add rollback: %w", err)
+	}
 	if restart && m.App != nil {
 		return m.App.Relaunch(attachProxy)
 	}

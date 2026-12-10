@@ -202,30 +202,44 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 		return err
 	}
 	if len(env) > 0 && paths != nil {
+		recordSeen := func(seenNew map[int]bool) {
+			if len(seenNew) == 0 {
+				return
+			}
+			merged := ReadAttachedPIDs(paths)
+			for p := range seenNew {
+				merged[p] = true
+			}
+			allPIDs := make([]int, 0, len(merged))
+			for p := range merged {
+				allPIDs = append(allPIDs, p)
+			}
+			RecordAttachedPIDs(paths, allPIDs)
+		}
+
 		deadline := time.Now().Add(12 * time.Second)
 		var settleUntil time.Time
 		seenNew := make(map[int]bool)
 		for time.Now().Before(deadline) {
+			added := false
 			for _, p := range ListAntigravityPIDs() {
 				if !before[p] && !seenNew[p] {
 					seenNew[p] = true
+					added = true
 					if settleUntil.IsZero() {
 						settleUntil = time.Now().Add(1500 * time.Millisecond)
 					}
 				}
+			}
+			if added {
+				recordSeen(seenNew)
 			}
 			if !settleUntil.IsZero() && time.Now().After(settleUntil) {
 				break
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
-		if len(seenNew) > 0 {
-			newPIDs := make([]int, 0, len(seenNew))
-			for p := range seenNew {
-				newPIDs = append(newPIDs, p)
-			}
-			RecordAttachedPIDs(paths, newPIDs)
-		}
+		recordSeen(seenNew)
 	}
 	return nil
 }

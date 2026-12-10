@@ -141,19 +141,19 @@ func runDefault(ctx context.Context, opts *rootOpts) error {
 	}
 
 	exe, _ := os.Executable()
-	restart, err := runDefaultSession(ctx, opts, paths, exe)
+	restart, restartToken, err := runDefaultSession(ctx, opts, paths, exe)
 	if err != nil {
 		return err
 	}
 	if restart {
-		return reexecSelf(exe)
+		return reexecSelf(exe, restartToken)
 	}
 	return nil
 }
 
-func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths, exe string) (bool, error) {
+func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths, exe string) (bool, string, error) {
 	if err := launcher.AcquireSingleInstance(ctx, paths, opts.port); err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer launcher.ReleaseSingleInstance()
 	proxyHealthy := true
@@ -191,7 +191,7 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 	}
 	srv, err := newUIServer("127.0.0.1:8990")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	var uiURL string
 	for attempt := 0; attempt < 5; attempt++ {
@@ -205,11 +205,11 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 		// Fall back to an ephemeral port if 8990 is still unavailable.
 		srv, err = newUIServer("127.0.0.1:0")
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 		uiURL, err = srv.Start(ctx)
 		if err != nil {
-			return false, err
+			return false, "", err
 		}
 	}
 	if err := srv.VerifyReady(ctx, 3*time.Second); err != nil {
@@ -233,7 +233,10 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 	if wantRestart.Load() || !launcher.ServiceStatus(paths).Enabled {
 		_ = launcher.StopProxyDaemon(paths, opts.port)
 	}
-	return wantRestart.Load(), nil
+	if wantRestart.Load() {
+		return true, srv.Token(), nil
+	}
+	return false, "", nil
 }
 
 func printHeadlessSummary(paths *config.Paths, preferredPort int) {

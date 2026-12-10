@@ -483,6 +483,10 @@ func applyVerifiedBinaryLocked(ctx context.Context, opts ApplyOptions, targetVer
 	if opts.ProgressFn != nil {
 		opts.ProgressFn("applying", 0, 0)
 	}
+	if err := ctx.Err(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
 
 	// Handle macOS .app bundle update if running inside <Name>.app/Contents/MacOS/
 	if bundleDir, isBundle := DetectMacAppBundle(targetExe); isBundle && extractedDir != "" {
