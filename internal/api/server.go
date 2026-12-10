@@ -19,6 +19,7 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
+	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 )
 
 // Options configures the local Web UI and JSON API server.
@@ -33,6 +34,7 @@ type Options struct {
 	RestartCh        chan<- struct{}
 	UpdatePublicKeys []ed25519.PublicKey
 	UpdateSelfTestFn func(ctx context.Context, binaryPath, expectedVersion string) error
+	DaemonCtrl       vpn.ProxyDaemonController
 }
 
 // Server serves the embedded Web UI and authenticated /api/* endpoints.

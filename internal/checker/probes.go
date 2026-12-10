@@ -49,41 +49,50 @@ func resolveProbeConfig(cfgs []*ProbeConfig) *ProbeConfig {
 
 // ProbeReach checks Google Gemini API reachability (400 = reachable, 403 = blocked).
 func ProbeReach(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) (int, int64, string) {
+	status, latency, err := ProbeReachDetailed(ctx, proxy, timeout, cfgs...)
+	if err != nil {
+		return status, latency, err.Error()
+	}
+	return status, latency, ""
+}
+
+// ProbeReachDetailed preserves typed transport errors for diagnostics.
+func ProbeReachDetailed(ctx context.Context, proxy *netutil.ProxyConfig, timeout time.Duration, cfgs ...*ProbeConfig) (int, int64, error) {
 	pc := resolveProbeConfig(cfgs)
 	client := netutil.NewHTTPClient(proxy, timeout, defaultProbeDoH)
 	defer client.CloseIdleConnections()
 	return probeReachWithClient(ctx, client, pc)
 }
 
-func probeReachWithClient(ctx context.Context, client *http.Client, pc *ProbeConfig) (int, int64, string) {
+func probeReachWithClient(ctx context.Context, client *http.Client, pc *ProbeConfig) (int, int64, error) {
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, pc.ReachURL, nil)
 	if err != nil {
-		return 0, 0, err.Error()
+		return 0, 0, err
 	}
 	resp, err := client.Do(req)
 	ms := time.Since(start).Milliseconds()
 	if err != nil {
-		return 0, ms, err.Error()
+		return 0, ms, err
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	_ = resp.Body.Close()
 
 	switch resp.StatusCode {
 	case http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusMethodNotAllowed:
-		return resp.StatusCode, ms, ""
+		return resp.StatusCode, ms, nil
 	case http.StatusForbidden:
-		return resp.StatusCode, ms, "blocked (403)"
+		return resp.StatusCode, ms, fmt.Errorf("blocked (403)")
 	case http.StatusTooManyRequests:
-		return resp.StatusCode, ms, "rate limited (429)"
+		return resp.StatusCode, ms, fmt.Errorf("rate limited (429)")
 	}
 	if resp.StatusCode >= 500 && resp.StatusCode < 600 {
-		return resp.StatusCode, ms, fmt.Sprintf("google upstream error (%d)", resp.StatusCode)
+		return resp.StatusCode, ms, fmt.Errorf("google upstream error (%d)", resp.StatusCode)
 	}
 	if resp.StatusCode == http.StatusOK || (resp.StatusCode >= 300 && resp.StatusCode < 400) {
-		return resp.StatusCode, ms, fmt.Sprintf("captive portal or redirect (%d)", resp.StatusCode)
+		return resp.StatusCode, ms, fmt.Errorf("captive portal or redirect (%d)", resp.StatusCode)
 	}
-	return resp.StatusCode, ms, fmt.Sprintf("unexpected status %d", resp.StatusCode)
+	return resp.StatusCode, ms, fmt.Errorf("unexpected status %d", resp.StatusCode)
 }
 
 // ProbeAntigravity concurrently probes all 4 Antigravity endpoints.
@@ -232,7 +241,7 @@ func isProbeResponseOK(probe ProbeEndpoint, resp *http.Response, snippet string)
 	if probe.Name == "daily-sandbox" && resp.StatusCode == http.StatusOK {
 		finalHost := ""
 		if resp.Request != nil && resp.Request.URL != nil {
-			finalHost = strings.ToLower(resp.Request.URL.Host)
+			finalHost = strings.ToLower(resp.Request.URL.Hostname())
 		}
 		snipLower := strings.ToLower(snippet)
 		if finalHost == "accounts.google.com" || strings.Contains(snipLower, "accounts.google.com/v3/signin") {
@@ -484,15 +493,15 @@ func CheckConnection(ctx context.Context, proxy *netutil.ProxyConfig, opts ScanO
 	res.LatencyMs = ms
 	if reachCode == http.StatusForbidden {
 		res.Status = "blocked"
-		res.Err = rErr
+		res.Err = rErr.Error()
 		config.DefaultLogger().Log("WARN", "probe", "reachability blocked status=403 latency_ms=%d err=%q", ms, rErr)
 		if geo, err := probeGeoWithClient(ctx, client, geoTimeout, pc); err == nil {
 			res.Geo = geo
 		}
 		return res
 	}
-	if rErr != "" {
-		res.Err = rErr
+	if rErr != nil {
+		res.Err = rErr.Error()
 		config.DefaultLogger().Log("WARN", "probe", "reachability failed status=%d latency_ms=%d err=%q", reachCode, ms, rErr)
 		return res
 	}

@@ -246,7 +246,13 @@
 
   function isDirectIPClean() {
     const ipRes = window.__lastIPReport;
-    return !!(ipRes && ipRes.status === "ok" && !ipRes.geo?.is_restricted);
+    if (!ipRes || ipRes.geo?.is_restricted) return false;
+    if (ipRes.status === "ok") return true;
+    if (ipRes.status === "reachable") {
+      const pd = ipRes.probe_details || {};
+      return !!(pd["cloudcode-pa"]?.ok && pd["daily-cloudcode-pa"]?.ok);
+    }
+    return false;
   }
 
   function renderStatus(st) {
@@ -990,7 +996,7 @@
       return;
     }
     const st = res.status || "error";
-    if (wizardBtn) wizardBtn.classList.toggle("hidden", st === "ok");
+    if (wizardBtn) wizardBtn.classList.toggle("hidden", window.__dashVpnRunning || isDirectIPClean());
     let badgeCls = "bad";
     let summary = t("probe.connFailed");
     if (st === "ok") {

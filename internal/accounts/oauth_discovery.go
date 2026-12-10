@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 )
 
 var (
@@ -21,9 +22,15 @@ type oauthClientPair struct {
 	ClientSecret string
 }
 
+const (
+	localOAuthEmptyRetryTTL = 5 * time.Minute
+	maxLocalOAuthPairs      = 16
+)
+
 var (
-	localOAuthOnce    sync.Once
-	localOAuthClients []oauthClientPair
+	localOAuthMu        sync.Mutex
+	localOAuthLastScan  time.Time
+	localOAuthClients   []oauthClientPair
 
 	winningPairMu sync.RWMutex
 	winningPair   *oauthClientPair
@@ -48,73 +55,86 @@ func setWinningOAuthPair(p oauthClientPair) {
 }
 
 func discoverLocalOAuthPairs() []oauthClientPair {
-	localOAuthOnce.Do(func() {
-		resDirs := antigravityResourceDirs()
-		var cids, secrets []string
-		seenCID := make(map[string]bool)
-		seenSec := make(map[string]bool)
+	localOAuthMu.Lock()
+	defer localOAuthMu.Unlock()
 
-		addCIDs := func(found []string) {
-			for _, id := range found {
-				if !seenCID[id] {
-					seenCID[id] = true
-					cids = append(cids, id)
-				}
+	if len(localOAuthClients) > 0 {
+		return localOAuthClients
+	}
+	if !localOAuthLastScan.IsZero() && time.Since(localOAuthLastScan) < localOAuthEmptyRetryTTL {
+		return nil
+	}
+	localOAuthLastScan = time.Now()
+
+	resDirs := antigravityResourceDirs()
+	var cids, secrets []string
+	seenCID := make(map[string]bool)
+	seenSec := make(map[string]bool)
+
+	addCIDs := func(found []string) {
+		for _, id := range found {
+			if !seenCID[id] {
+				seenCID[id] = true
+				cids = append(cids, id)
 			}
 		}
-		addSecrets := func(found []string) {
-			for _, s := range found {
-				if !seenSec[s] {
-					seenSec[s] = true
-					secrets = append(secrets, s)
-				}
+	}
+	addSecrets := func(found []string) {
+		for _, s := range found {
+			if !seenSec[s] {
+				seenSec[s] = true
+				secrets = append(secrets, s)
 			}
 		}
+	}
 
-		for _, resDir := range resDirs {
-			asarPath := filepath.Join(resDir, "app.asar")
-			if found, err := scanFileRegex(asarPath, googleClientIDRe); err == nil {
-				addCIDs(found)
+	for _, resDir := range resDirs {
+		asarPath := filepath.Join(resDir, "app.asar")
+		if found, err := scanFileRegex(asarPath, googleClientIDRe); err == nil {
+			addCIDs(found)
+		}
+		for _, binDir := range []string{
+			filepath.Join(resDir, "bin"),
+			filepath.Join(resDir, "app", "extensions", "antigravity", "bin"),
+		} {
+			entries, err := os.ReadDir(binDir)
+			if err != nil {
+				continue
 			}
-			for _, binDir := range []string{
-				filepath.Join(resDir, "bin"),
-				filepath.Join(resDir, "app", "extensions", "antigravity", "bin"),
-			} {
-				entries, err := os.ReadDir(binDir)
-				if err != nil {
+			for _, e := range entries {
+				if e.IsDir() || !strings.HasPrefix(strings.ToLower(e.Name()), "language_server") {
 					continue
 				}
-				for _, e := range entries {
-					if e.IsDir() || !strings.HasPrefix(strings.ToLower(e.Name()), "language_server") {
-						continue
-					}
-					p := filepath.Join(binDir, e.Name())
-					if len(cids) == 0 {
-						if found, err := scanFileRegex(p, googleClientIDRe); err == nil {
-							addCIDs(found)
-						}
-					}
-					if found, err := scanFileRegex(p, googleClientSecretRe); err == nil {
-						addSecrets(found)
+				p := filepath.Join(binDir, e.Name())
+				if len(cids) == 0 {
+					if found, err := scanFileRegex(p, googleClientIDRe); err == nil {
+						addCIDs(found)
 					}
 				}
-			}
-			if len(cids) > 0 && len(secrets) > 0 {
-				break
+				if found, err := scanFileRegex(p, googleClientSecretRe); err == nil {
+					addSecrets(found)
+				}
 			}
 		}
+		if len(cids) > 0 && len(secrets) > 0 {
+			break
+		}
+	}
 
-		if len(cids) == 0 || len(secrets) == 0 {
-			return
-		}
-		pairs := make([]oauthClientPair, 0, len(cids)*len(secrets))
-		for _, cid := range cids {
-			for _, sec := range secrets {
-				pairs = append(pairs, oauthClientPair{ClientID: cid, ClientSecret: sec})
+	if len(cids) == 0 || len(secrets) == 0 {
+		return nil
+	}
+	pairs := make([]oauthClientPair, 0, min(len(cids)*len(secrets), maxLocalOAuthPairs))
+	for _, cid := range cids {
+		for _, sec := range secrets {
+			pairs = append(pairs, oauthClientPair{ClientID: cid, ClientSecret: sec})
+			if len(pairs) >= maxLocalOAuthPairs {
+				localOAuthClients = pairs
+				return localOAuthClients
 			}
 		}
-		localOAuthClients = pairs
-	})
+	}
+	localOAuthClients = pairs
 	return localOAuthClients
 }
 

@@ -1417,6 +1417,7 @@ html.light .vpn-footer {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-height: 0;
 }
 
 .acct-card {
@@ -1553,6 +1554,7 @@ html.light .vpn-footer {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
 }
 
 .acct-table-header {
@@ -1591,7 +1593,12 @@ html.light .vpn-footer {
 
 .acct-table-wrap {
   width: 100%;
+  max-height: clamp(280px, 56vh, 640px);
   overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) var(--surface-low);
 }
 
 .acct-table {
@@ -1608,6 +1615,10 @@ html[dir="rtl"] .acct-table {
 }
 
 .acct-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface-low);
   padding: 8px 12px;
   font-size: 11px;
   line-height: 16px;
@@ -2428,6 +2439,8 @@ html[dir="rtl"] .dash-telemetry-item:first-child {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  min-height: 0;
+  flex: 1 1 auto;
 }
 
 .dash-card-header {
@@ -2809,8 +2822,16 @@ html.light .dash-table tbody tr:hover {
 .dash-accounts-list {
   display: flex;
   flex-direction: column;
+  min-height: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-inline-end: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) var(--surface-low);
 }
 .dash-acct-row {
+  flex-shrink: 0;
   padding: 10px 0;
   display: flex;
   align-items: center;

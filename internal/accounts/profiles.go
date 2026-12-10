@@ -208,9 +208,9 @@ func (m *Manager) disambiguateName(base, email string) string {
 		if email != "" && NormalizeEmail(p.Email) == NormalizeEmail(email) {
 			return p.Name
 		}
-		taken[p.Name] = true
+		taken[strings.ToLower(p.Name)] = true
 	}
-	if !taken[base] {
+	if !taken[strings.ToLower(base)] {
 		return base
 	}
 	baseRunes := []rune(base)
@@ -222,9 +222,15 @@ func (m *Manager) disambiguateName(base, email string) string {
 			prefix = strings.TrimRight(string(baseRunes[:maxBase]), "-_.")
 		}
 		cand := prefix + suffix
-		if !taken[cand] {
+		if !taken[strings.ToLower(cand)] {
 			return cand
 		}
 	}
-	return fmt.Sprintf("%s-%d", base, time.Now().Unix())
+	suffix := fmt.Sprintf("-%d", time.Now().Unix())
+	maxBase := 64 - utf8.RuneCountInString(suffix)
+	prefix := base
+	if len(baseRunes) > maxBase && maxBase > 0 {
+		prefix = strings.TrimRight(string(baseRunes[:maxBase]), "-_.")
+	}
+	return prefix + suffix
 }

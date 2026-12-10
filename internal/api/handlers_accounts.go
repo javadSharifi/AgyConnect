@@ -82,14 +82,18 @@ func (s *Server) handleAccountsSwitch(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	var req struct {
 		Name    string `json:"name"`
-		Restart bool   `json:"restart"`
+		Restart *bool  `json:"restart"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	res, err := s.accounts.SwitchAccount(r.Context(), req.Name, req.Restart, true)
+	restart := true
+	if req.Restart != nil {
+		restart = *req.Restart
+	}
+	res, err := s.accounts.SwitchAccount(r.Context(), req.Name, restart, true)
 	if err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return

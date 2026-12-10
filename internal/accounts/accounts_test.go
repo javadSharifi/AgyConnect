@@ -744,3 +744,395 @@ func TestProfilePath_RejectsTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestRefreshAccountQuota_DoesNotOverwriteSwitchedSession(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	mgr.App = &mockApp{running: false}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// Seed acct-a with an expired access_token and client_id so refresh triggers OAuth HTTP call.
+	credA, _ := json.Marshal(map[string]any{
+		"access_token":  "expired-a",
+		"refresh_token": "rt-a",
+		"client_id":     "cid-test",
+		"expiry":        time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+		"id_token":      makeJWT("a@example.com"),
+	})
+	gkA := GoKeyringPrefix + base64.StdEncoding.EncodeToString(credA)
+	stA := LiveState{
+		Keyring: gkA,
+		Files: map[string]string{
+			"cliToken":        string(credA),
+			"standaloneToken": string(credA),
+			"oauthCreds":      string(credA),
+		},
+		DBs: map[string]map[string]string{
+			dbPath: {
+				"antigravityUnifiedStateSync.oauthToken": string(credA),
+				"google.google-antigravity":              string(credA),
+			},
+		},
+		AppStorage: map[string]map[string]any{
+			appPath: {"userEmail": "a@example.com"},
+		},
+	}
+	if err := mgr.ApplyLiveState(stA, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.SaveCurrentAccount(ctx, "acct-a"); err != nil {
+		t.Fatal(err)
+	}
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "b@example.com", "rt-b")
+	if _, err := mgr.SaveCurrentAccount(ctx, "acct-b"); err != nil {
+		t.Fatal(err)
+	}
+	// Switch back to acct-a as starting active session.
+	if _, err := mgr.SwitchAccount(ctx, "acct-a", false, false); err != nil {
+		t.Fatal(err)
+	}
+
+	oauthEntered := make(chan struct{})
+	releaseOAuth := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "oauth") || r.URL.Path == "/" {
+			select {
+			case <-oauthEntered:
+			default:
+				close(oauthEntered)
+			}
+			<-releaseOAuth
+			_, _ = w.Write([]byte(`{"access_token":"fresh-a","expires_in":3600}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "loadCodeAssist") {
+			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"proj-a"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"groups":[{"buckets":[{"bucketId":"g5h","window":"5h","remainingFraction":0.9,"resetTime":"2099-01-01T00:00:00Z"}]}]}`))
+	}))
+	defer srv.Close()
+
+	qc := &QuotaClient{
+		HTTP:         srv.Client(),
+		OAuthURL:     srv.URL + "/oauth",
+		CloudCodeURL: srv.URL + "/v1internal:",
+		GCPCloudURL:  srv.URL + "/v1internal:",
+	}
+
+	refreshDone := make(chan error, 1)
+	go func() {
+		_, err := mgr.RefreshAccountQuota(ctx, qc, "acct-a")
+		refreshDone <- err
+	}()
+
+	<-oauthEntered
+	if _, err := mgr.SwitchAccount(ctx, "acct-b", false, false); err != nil {
+		close(releaseOAuth)
+		t.Fatalf("SwitchAccount(acct-b) failed: %v", err)
+	}
+	close(releaseOAuth)
+	if err := <-refreshDone; err != nil {
+		t.Fatalf("RefreshAccountQuota(acct-a) error: %v", err)
+	}
+
+	active, err := mgr.GetActiveStatus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if active.ProfileName != "acct-b" || NormalizeEmail(active.Email) != "b@example.com" {
+		t.Fatalf("expected active account acct-b to be preserved, got %+v", active)
+	}
+	krRaw, err := kr.Read()
+	if err != nil || !strings.Contains(string(DecodeTokenPayload(krRaw)["refresh_token"].(string)), "rt-b") {
+		t.Fatalf("keyring was overwritten during concurrent refresh: %q (err=%v)", krRaw, err)
+	}
+	dbVals, err := ReadDBAuth(dbPath)
+	if err != nil || !strings.Contains(dbVals["antigravityUnifiedStateSync.oauthToken"], "rt-b") {
+		t.Fatalf("DB auth was overwritten during concurrent refresh: %+v (err=%v)", dbVals, err)
+	}
+}
+
+func TestDisambiguateName_CaseInsensitiveConflict(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "other@example.com", "rt-other")
+	if _, err := mgr.SaveCurrentAccount(ctx, "Alice"); err != nil {
+		t.Fatal(err)
+	}
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "alice@example.com", "rt-alice")
+	prof, err := mgr.SaveCurrentAccount(ctx, "")
+	if err != nil {
+		t.Fatalf("SaveCurrentAccount('') with case conflict failed: %v", err)
+	}
+	if prof.Name != "alice-2" {
+		t.Fatalf("saved profile name = %q, want alice-2", prof.Name)
+	}
+}
+
+func TestLogicalKeys_DualAntigravityInstallationsDoNotCollide(t *testing.T) {
+	p1 := filepath.Join("/Users/tester/Library/Application Support/Antigravity/User/globalStorage/state.vscdb")
+	p2 := filepath.Join("/Users/tester/Library/Application Support/Antigravity IDE/User/globalStorage/state.vscdb")
+	k1 := logicalDBKey(p1)
+	k2 := logicalDBKey(p2)
+	if k1 == k2 {
+		t.Fatalf("expected distinct logicalDBKeys, both returned %q", k1)
+	}
+
+	a1 := filepath.Join("/Users/tester/Library/Application Support/Antigravity/app_storage.json")
+	a2 := filepath.Join("/Users/tester/Library/Application Support/Antigravity IDE/app_storage.json")
+	ak1 := logicalAppStorageKey(a1)
+	ak2 := logicalAppStorageKey(a2)
+	if ak1 == ak2 {
+		t.Fatalf("expected distinct logicalAppStorageKeys, both returned %q", ak1)
+	}
+
+	// Backward compatibility with legacy unscoped keys
+	legacyDBMap := map[string]map[string]string{
+		"globalStorage/state.vscdb": {"k": "legacy"},
+	}
+	if got := lookupMapCaseOrLogical(legacyDBMap, p1, k1); got["k"] != "legacy" {
+		t.Fatalf("expected legacy DB fallback, got %+v", got)
+	}
+	scopedDBMap := map[string]map[string]string{
+		k1: {"k": "v1"},
+		k2: {"k": "v2"},
+	}
+	if got := lookupMapCaseOrLogical(scopedDBMap, p2, k2); got["k"] != "v2" {
+		t.Fatalf("expected scoped DB match v2, got %+v", got)
+	}
+}
+
+type orderedQuitApp struct {
+	mockApp
+	onQuit func()
+}
+
+func (a *orderedQuitApp) Quit(d time.Duration) bool {
+	if a.onQuit != nil {
+		a.onQuit()
+	}
+	return a.mockApp.Quit(d)
+}
+
+func TestStoresAndBeginAddOrdering(t *testing.T) {
+	// 1. ReadDBAuth on SQLite DB without ItemTable returns empty map, nil error.
+	emptyDB := filepath.Join(t.TempDir(), "empty.vscdb")
+	db, err := openSQLite(emptyDB, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("CREATE TABLE unrelated (id INT)"); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	_ = db.Close()
+
+	kvs, err := ReadDBAuth(emptyDB)
+	if err != nil || len(kvs) != 0 {
+		t.Fatalf("ReadDBAuth without ItemTable = (%+v, %v), want (empty, nil)", kvs, err)
+	}
+
+	// 2. WriteAppStorageKeys on corrupt JSON returns error and preserves file.
+	corruptPath := filepath.Join(t.TempDir(), "app_storage.json")
+	orig := []byte(`{"theme":"dark", broken`)
+	if err := os.WriteFile(corruptPath, orig, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteAppStorageKeys(corruptPath, map[string]any{"userEmail": "x@example.com"}, false); err == nil {
+		t.Fatal("expected WriteAppStorageKeys to fail on corrupt JSON")
+	}
+	after, _ := os.ReadFile(corruptPath)
+	if string(after) != string(orig) {
+		t.Fatalf("corrupt app_storage.json was modified: %q", string(after))
+	}
+
+	// 3. BeginAddAccount quits app BEFORE capturing live state.
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	seedLiveCreds(t, mgr, dbPath, appPath, "pre@example.com", "rt-pre")
+	app := &orderedQuitApp{
+		mockApp: mockApp{running: true},
+		onQuit: func() {
+			// Simulate IDE flushing latest token on quit before snapshot is captured.
+			seedLiveCreds(t, mgr, dbPath, appPath, "flushed@example.com", "rt-flushed")
+		},
+	}
+	mgr.App = app
+	if err := mgr.BeginAddAccount(context.Background(), false); err != nil {
+		t.Fatalf("BeginAddAccount failed: %v", err)
+	}
+	if err := mgr.CancelAddAccount(context.Background(), false, true); err != nil {
+		t.Fatalf("CancelAddAccount failed: %v", err)
+	}
+	active, err := mgr.GetActiveStatus()
+	if err != nil || NormalizeEmail(active.Email) != "flushed@example.com" {
+		t.Fatalf("expected flushed session captured after Quit, got %+v (err=%v)", active, err)
+	}
+}
+
+func TestSwitchAccount_ClearsCachedModelStatusAndMultiTokenNoEmail(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	ctx := context.Background()
+
+	// Seed profile with cached userStatus & modelCredits (which can hold stale model keys like MODEL_PLACEHOLDER_M526)
+	seedLiveCreds(t, mgr, dbPath, appPath, "cached-models@example.com", "rt-models")
+	if err := WriteDBAuth(dbPath, map[string]string{
+		"antigravityUnifiedStateSync.userStatus":   `{"models":["MODEL_PLACEHOLDER_M526"]}`,
+		"antigravityUnifiedStateSync.modelCredits": `{"credits":100}`,
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.SaveCurrentAccount(ctx, "with-models"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Also seed a profile with NO email and two distinct tokens (CLI vs Keyring)
+	noEmailProf := &Profile{
+		SchemaVersion: SchemaVersion,
+		Name:          "no-email-multi",
+		Email:         "",
+		Fingerprint:   sha256Hex("rt-desk"),
+		SavedAt:       time.Now().UTC().Format(time.RFC3339),
+		State: LiveState{
+			Keyring: GoKeyringPrefix + base64.StdEncoding.EncodeToString([]byte(`{"refresh_token":"rt-desk"}`)),
+			Files: map[string]string{
+				"cliToken": `{"refresh_token":"rt-cli"}`,
+			},
+			DBs: map[string]map[string]string{
+				logicalDBKey(dbPath): {
+					"antigravityUnifiedStateSync.oauthToken": `{"refresh_token":"rt-desk"}`,
+				},
+			},
+		},
+	}
+	if err := mgr.saveProfile(noEmailProf); err != nil {
+		t.Fatal(err)
+	}
+
+	// Switch to no-email-multi -> must NOT falsely rollback on multi-fingerprint without email
+	if res, err := mgr.SwitchAccount(ctx, "no-email-multi", true, false); err != nil || res.RolledBack {
+		t.Fatalf("expected no-email multi-token switch to succeed, got res=%+v err=%v", res, err)
+	}
+
+	// Remove app_storage.json to simulate missing app_storage on disk, then switch to with-models
+	if err := os.Remove(appPath); err != nil {
+		t.Fatal(err)
+	}
+	res, err := mgr.SwitchAccount(ctx, "with-models", true, false)
+	if err != nil || res.RolledBack {
+		t.Fatalf("expected switch with missing app_storage.json to succeed, got res=%+v err=%v", res, err)
+	}
+
+	dbVals, err := ReadDBAuth(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasUserStatus := dbVals["antigravityUnifiedStateSync.userStatus"]; hasUserStatus {
+		t.Fatalf("expected antigravityUnifiedStateSync.userStatus to be cleared on switch, got %+v", dbVals)
+	}
+	if _, hasModelCredits := dbVals["antigravityUnifiedStateSync.modelCredits"]; hasModelCredits {
+		t.Fatalf("expected antigravityUnifiedStateSync.modelCredits to be cleared on switch, got %+v", dbVals)
+	}
+	if dbVals["antigravityUnifiedStateSync.oauthToken"] == "" {
+		t.Fatalf("expected oauthToken to remain populated after switch, got %+v", dbVals)
+	}
+}
+
+func TestRefreshAccountQuota_PreservesLiveFormatAndDefersRollbackWhileRunning(t *testing.T) {
+	kr := &memKeyring{available: true}
+	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	app := &mockApp{running: false}
+	mgr.App = app
+	ctx := context.Background()
+
+	seedLiveCreds(t, mgr, dbPath, appPath, "live@example.com", "rt-live")
+	// Store DB oauthToken as double-encoded JSON string and add userStatus.
+	expiredPlain := `{"access_token":"old-expired","refresh_token":"rt-live","client_id":"cid-1","email":"live@example.com","expiry":"2020-01-01T00:00:00Z"}`
+	doubleEncoded, _ := json.Marshal(expiredPlain)
+	if err := WriteDBAuth(dbPath, map[string]string{
+		"antigravityUnifiedStateSync.oauthToken": string(doubleEncoded),
+		"antigravityUnifiedStateSync.userStatus": `{"keep":"live"}`,
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	_ = kr.Write(expiredPlain)
+	prof, err := mgr.SaveCurrentAccount(ctx, "liveacct")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prof.Email == "" {
+		t.Fatal("expected saved profile email")
+	}
+
+	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "refreshed-tok", "expires_in": 3600})
+	}))
+	defer oauthSrv.Close()
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "loadCodeAssist"):
+			_ = json.NewEncoder(w).Encode(map[string]any{"cloudaicompanionProject": "proj-1"})
+		case strings.HasSuffix(r.URL.Path, "retrieveUserQuotaSummary"):
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"groups": []any{map[string]any{
+					"buckets": []any{map[string]any{"bucketId": "gemini-weekly", "window": "weekly", "remainingFraction": 0.9, "resetTime": "2099-01-01T00:00:00Z"}},
+				}},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{"models": map[string]any{}})
+		}
+	}))
+	defer cloudSrv.Close()
+
+	qc := &QuotaClient{
+		HTTP:         oauthSrv.Client(),
+		OAuthURL:     oauthSrv.URL,
+		CloudCodeURL: cloudSrv.URL + "/v1internal:",
+		GCPCloudURL:  cloudSrv.URL + "/v1internal:",
+	}
+	if _, err := mgr.RefreshAccountQuota(ctx, qc, "liveacct"); err != nil {
+		t.Fatalf("RefreshAccountQuota: %v", err)
+	}
+
+	// Verify DB oauthToken retained double-encoded JSON wrapper and userStatus was untouched.
+	dbVals, err := ReadDBAuth(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var unwrapped string
+	if err := json.Unmarshal([]byte(dbVals["antigravityUnifiedStateSync.oauthToken"]), &unwrapped); err != nil {
+		t.Fatalf("expected live DB oauthToken to remain double-encoded JSON string, got %q (err=%v)", dbVals["antigravityUnifiedStateSync.oauthToken"], err)
+	}
+	if dec := DecodeTokenPayload(dbVals["antigravityUnifiedStateSync.oauthToken"]); dec["access_token"] != "refreshed-tok" {
+		t.Fatalf("expected refreshed access_token in live DB, got %+v", dec)
+	}
+	if dbVals["antigravityUnifiedStateSync.userStatus"] != `{"keep":"live"}` {
+		t.Fatalf("expected userStatus untouched during quota refresh, got %q", dbVals["antigravityUnifiedStateSync.userStatus"])
+	}
+
+	// Verify NewManager defers pending rollback recovery while Antigravity is running.
+	app.running = true
+	liveKr, _ := kr.Read()
+	rbPath := filepath.Join(mgr.Paths.AccountsDir(), rollbackFileName)
+	otherState := LiveState{Keyring: `{"refresh_token":"rt-other","email":"other@example.com"}`}
+	if err := mgr.writeEncryptedState(rbPath, otherState); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewManager(mgr.Paths, mgr.Locator, kr, app); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(rbPath); err != nil {
+		t.Fatalf("expected rollback file preserved while Antigravity is running, stat err=%v", err)
+	}
+	liveKrAfter, _ := kr.Read()
+	if liveKrAfter != liveKr {
+		t.Fatalf("expected live keyring untouched by recoverPendingRollback while app running, got %q", liveKrAfter)
+	}
+}

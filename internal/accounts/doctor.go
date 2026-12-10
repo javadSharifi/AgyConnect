@@ -162,6 +162,36 @@ func inspectLiveState(st LiveState) (identities []StoreIdentity, primaryEmail, p
 	return identities, primaryEmail, primaryFP, source
 }
 
+func checkSessionEmails(identities []StoreIdentity, email string) error {
+	for _, id := range identities {
+		if email != "" && id.Email != "" && id.Email != email {
+			return fmt.Errorf("store %s has conflicting email %q (want %q)", id.Store, id.Email, email)
+		}
+	}
+	return nil
+}
+
+func checkKnownTokenOwners(identities []StoreIdentity, email string, profiles []*Profile) error {
+	opaqueTokens := make(map[string]string)
+	for _, id := range identities {
+		if id.HasToken && id.Email == "" {
+			opaqueTokens[id.Fingerprint] = id.Store
+		}
+	}
+	for _, p := range profiles {
+		store, known := opaqueTokens[p.Fingerprint]
+		owner := NormalizeEmail(p.Email)
+		if !known || owner == "" {
+			continue
+		}
+		if email != "" && owner != email {
+			return fmt.Errorf("store %s has a sign-in token from another saved account", store)
+		}
+		email = owner
+	}
+	return nil
+}
+
 func sortedKeys(m map[string]bool) []string {
 	out := make([]string, 0, len(m))
 	for k := range m {

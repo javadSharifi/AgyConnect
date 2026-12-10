@@ -106,11 +106,19 @@ func ClassifyGoogleHTTPResponse(method string, status int, header http.Header, b
 		ge.RPCStatus = strings.TrimSpace(env.Error.Status)
 		ge.Message = truncateUTF8(strings.TrimSpace(env.Error.Message), 300)
 		for _, d := range env.Error.Details {
-			if d.Reason != "" {
+			isErrorInfo := strings.Contains(strings.ToLower(d.Type), "errorinfo")
+			if ge.RPCReason == "" && d.Reason != "" {
 				ge.RPCReason = strings.TrimSpace(d.Reason)
 			}
-			if len(d.Metadata) > 0 && ge.Metadata == nil {
+			if ge.Metadata == nil && len(d.Metadata) > 0 {
 				ge.Metadata = d.Metadata
+			}
+			if isErrorInfo && d.Reason != "" {
+				ge.RPCReason = strings.TrimSpace(d.Reason)
+				if len(d.Metadata) > 0 {
+					ge.Metadata = d.Metadata
+				}
+				break
 			}
 		}
 	} else {

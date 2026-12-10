@@ -26,6 +26,11 @@ import (
 
 const defaultXrayBaseURL = "https://github.com/XTLS/Xray-core/releases/latest/download"
 
+const (
+	maxXrayUploadSize    = 105 * 1024 * 1024
+	maxXrayZipBinarySize = 100 * 1024 * 1024
+)
+
 // FindXrayBinary searches AGY_XRAY_PATH, paths.XrayBinDir(), executable-relative bin/xray dirs, PATH, and common OS locations.
 func FindXrayBinary(paths *config.Paths) string {
 	if env := strings.TrimSpace(os.Getenv("AGY_XRAY_PATH")); env != "" {
@@ -238,6 +243,82 @@ func InstallXrayFromBytes(paths *config.Paths, filename string, data []byte) (st
 	return dest, nil
 }
 
+// InstallXrayFromFile installs xray from an uploaded temporary file, streaming zip archives
+// without loading the entire archive into memory and validating the target platform binary header.
+func InstallXrayFromFile(paths *config.Paths, filename, filePath string) (string, error) {
+	if paths == nil {
+		return "", fmt.Errorf("InstallXrayFromFile requires non-nil paths")
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if info.Size() == 0 {
+		return "", fmt.Errorf("uploaded xray file is empty")
+	}
+	if info.Size() > maxXrayUploadSize {
+		return "", fmt.Errorf("uploaded xray file exceeds 105 MB")
+	}
+	if err := ensureXrayDirWritable(paths.XrayBinDir()); err != nil {
+		return "", err
+	}
+
+	var head [4]byte
+	n, _ := io.ReadFull(f, head[:])
+	isZip := (n >= 2 && head[0] == 'P' && head[1] == 'K') || strings.HasSuffix(strings.ToLower(filename), ".zip")
+
+	var binData []byte
+	if isZip {
+		binData, err = readXrayZipBinary(f, info.Size(), filename)
+	} else {
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		binData, err = readXrayBinary(f, maxXrayUploadSize)
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := verifyXrayMagicHeader(binData, runtime.GOOS); err != nil {
+		return "", err
+	}
+	dest := filepath.Join(paths.XrayBinDir(), xrayTargetBinName())
+	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
+		return "", err
+	}
+	return dest, nil
+}
+
+func verifyXrayMagicHeader(data []byte, goos string) error {
+	switch goos {
+	case "windows":
+		if len(data) < 2 || data[0] != 'M' || data[1] != 'Z' {
+			return fmt.Errorf("invalid Windows PE xray executable header")
+		}
+	case "linux":
+		if len(data) < 4 || !bytes.Equal(data[:4], []byte{0x7f, 'E', 'L', 'F'}) {
+			return fmt.Errorf("invalid Linux ELF xray executable header")
+		}
+	case "darwin":
+		if len(data) < 4 {
+			return fmt.Errorf("truncated macOS Mach-O xray executable header")
+		}
+		m := data[:4]
+		valid := bytes.Equal(m, []byte{0xcf, 0xfa, 0xed, 0xfe}) ||
+			bytes.Equal(m, []byte{0xce, 0xfa, 0xed, 0xfe}) ||
+			bytes.Equal(m, []byte{0xca, 0xfe, 0xba, 0xbe})
+		if !valid {
+			return fmt.Errorf("invalid macOS Mach-O xray executable header")
+		}
+	}
+	return nil
+}
+
 func ensureXrayDirWritable(dir string) error {
 	if err := config.EnsureDir(dir, 0o755); err != nil {
 		return fmt.Errorf("cannot create xray directory %s: %w", dir, err)
@@ -253,18 +334,25 @@ func ensureXrayDirWritable(dir string) error {
 }
 
 func extractXrayFromZip(zipBytes []byte, label string) ([]byte, error) {
-	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
+	return readXrayZipBinary(bytes.NewReader(zipBytes), int64(len(zipBytes)), label)
+}
+
+func readXrayZipBinary(archive io.ReaderAt, size int64, label string) ([]byte, error) {
+	zr, err := zip.NewReader(archive, size)
 	if err != nil {
 		return nil, fmt.Errorf("open xray zip: %w", err)
 	}
 	targetName := xrayTargetBinName()
 	for _, f := range zr.File {
 		if strings.EqualFold(filepath.Base(f.Name), targetName) && !f.FileInfo().IsDir() {
+			if f.UncompressedSize64 > maxXrayZipBinarySize {
+				return nil, fmt.Errorf("xray binary in %s exceeds 100 MB", label)
+			}
 			rc, err := f.Open()
 			if err != nil {
 				return nil, err
 			}
-			binData, err := io.ReadAll(io.LimitReader(rc, 100*1024*1024))
+			binData, err := readXrayBinary(rc, maxXrayZipBinarySize)
 			_ = rc.Close()
 			if err != nil {
 				return nil, err
@@ -275,6 +363,17 @@ func extractXrayFromZip(zipBytes []byte, label string) ([]byte, error) {
 		}
 	}
 	return nil, fmt.Errorf("%s not found in %s", targetName, label)
+}
+
+func readXrayBinary(src io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(src, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("xray binary exceeds %d MB", limit/(1024*1024))
+	}
+	return data, nil
 }
 
 func downloadBytes(ctx context.Context, client *http.Client, rawURL string, limit int64) ([]byte, error) {

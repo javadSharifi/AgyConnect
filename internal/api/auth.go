@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -138,7 +139,25 @@ func (s *Server) recordRemoteAuthFailure(ip string) {
 			}
 		}
 		if len(s.authFailures) >= 2048 {
-			s.authFailures = make(map[string][]time.Time)
+			type ipAge struct {
+				ip     string
+				latest time.Time
+			}
+			aged := make([]ipAge, 0, len(s.authFailures))
+			for k, times := range s.authFailures {
+				var latest time.Time
+				if len(times) > 0 {
+					latest = times[len(times)-1]
+				}
+				aged = append(aged, ipAge{ip: k, latest: latest})
+			}
+			sort.Slice(aged, func(i, j int) bool {
+				return aged[i].latest.Before(aged[j].latest)
+			})
+			evictCount := len(aged) - 1024
+			for i := 0; i < evictCount; i++ {
+				delete(s.authFailures, aged[i].ip)
+			}
 		}
 	}
 	s.authFailures[ip] = append(s.authFailures[ip], now)
@@ -193,7 +212,7 @@ func (s *Server) rootHandler(static http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'self'")
 		static.ServeHTTP(w, r)
 	})
 }

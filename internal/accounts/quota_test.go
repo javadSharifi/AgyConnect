@@ -401,3 +401,165 @@ func TestParseQuotaGroups_CaseInsensitiveWindowAndNullRemaining(t *testing.T) {
 		t.Fatalf("expected window='weekly' and 0%%, got %+v", groups[0].Buckets[0])
 	}
 }
+
+func TestFetchQuota_PreservesDifferentOAuthClient(t *testing.T) {
+	cloudSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "loadCodeAssist") {
+			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"proj-1"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"groups":[{"buckets":[{"bucketId":"g5h","window":"5h","remainingFraction":0.8,"resetTime":"2099-01-01T00:00:00Z"}]}]}`))
+	}))
+	defer cloudSrv.Close()
+
+	oauthSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"access_token":"fresh-cli","refresh_token":"rotated-rt-cli","expires_in":3600}`))
+	}))
+	defer oauthSrv.Close()
+
+	client := &QuotaClient{
+		HTTP:         cloudSrv.Client(),
+		CloudCodeURL: cloudSrv.URL + "/v1internal:",
+		GCPCloudURL:  cloudSrv.URL + "/v1internal:",
+		OAuthURL:     oauthSrv.URL,
+	}
+
+	st := LiveState{
+		Keyring: encodeTestKeyring(t, map[string]any{
+			"access_token":  "expired-cli",
+			"refresh_token": "rt-cli",
+			"client_id":     "cid-cli",
+			"email":         "user@example.com",
+			"expiry":        time.Now().Add(-time.Hour).UTC().Format(time.RFC3339),
+		}),
+		Files: map[string]string{
+			"oauthCreds": `{"accessToken":"expired-desk","refreshToken":"rt-desktop","client_id":"cid-desktop","email":"user@example.com","expiry":"2020-01-01T00:00:00Z"}`,
+		},
+	}
+
+	snap, updated := client.FetchQuotaForState(context.Background(), &st)
+	if !updated || snap.Error != "" {
+		t.Fatalf("FetchQuotaForState failed: updated=%v snap=%+v", updated, snap)
+	}
+	var desk map[string]any
+	if err := json.Unmarshal([]byte(st.Files["oauthCreds"]), &desk); err != nil {
+		t.Fatal(err)
+	}
+	if desk["accessToken"] != "expired-desk" {
+		t.Fatal("access token from another OAuth client was overwritten")
+	}
+	if desk["refreshToken"] != "rt-desktop" || desk["refresh_token"] != nil {
+		t.Fatalf("expected different-client refreshToken preserved as rt-desktop, got %+v", desk)
+	}
+
+	// Zero-value QuotaClient must not panic when httpClient() is used.
+	var zeroClient QuotaClient
+	if zeroClient.httpClient() == nil {
+		t.Fatal("expected non-nil default httpClient on zero-value QuotaClient")
+	}
+}
+
+func TestParseQuotaGroups_CaseAndDisabledFirstBucket(t *testing.T) {
+	now := time.Now().UTC()
+	summary := map[string]any{
+		"groups": []any{
+			map[string]any{
+				"buckets": []any{
+					map[string]any{
+						"bucketId": "invalid-first",
+						"window":   "5h",
+						"disabled": true,
+					},
+					map[string]any{
+						"bucketId":          "Gemini-Weekly",
+						"window":            "Weekly",
+						"remainingFraction": 0.5,
+						"resetTime":         now.Add(24 * time.Hour).Format(time.RFC3339),
+					},
+				},
+			},
+		},
+	}
+	groups := parseQuotaGroupsFromSummary(summary, now)
+	if len(groups) != 1 || groups[0].ID != poolGemini {
+		t.Fatalf("expected poolGemini group ignoring disabled first bucket, got %+v", groups)
+	}
+	if pool := quotaPoolForBucket("Claude-Sonnet-Weekly", "Weekly"); pool != "claude_sonnet" {
+		t.Fatalf("quotaPoolForBucket = %q, want claude_sonnet", pool)
+	}
+}
+
+func TestWriteBackTokenSource_PreservesFormats(t *testing.T) {
+	payloadMap := map[string]any{"access_token": "new-at", "refresh_token": "rt-1"}
+	plainBytes, _ := json.Marshal(payloadMap)
+	plain := string(plainBytes)
+
+	gkRaw := GoKeyringPrefix + base64.StdEncoding.EncodeToString(plainBytes)
+	doublePlainBytes, _ := json.Marshal(plain)
+	doublePlain := string(doublePlainBytes)
+	doubleGKBytes, _ := json.Marshal(gkRaw)
+	doubleGK := string(doubleGKBytes)
+	rawB64 := base64.StdEncoding.EncodeToString(plainBytes)
+
+	st := LiveState{
+		Keyring: doubleGK,
+		Files: map[string]string{
+			"cliToken":        rawB64,
+			"standaloneToken": gkRaw,
+			"oauthCreds":      plain,
+		},
+		DBs: map[string]map[string]string{
+			"Antigravity/globalStorage/state.vscdb": {
+				"antigravityUnifiedStateSync.oauthToken": doublePlain,
+				"google.google-antigravity":              "  " + gkRaw + "  ",
+			},
+		},
+	}
+
+	if !writeBackTokenSource(&st, tokenSource{kind: "keyring", raw: st.Keyring}, payloadMap) {
+		t.Fatal("keyring writeBackTokenSource returned false")
+	}
+	var unwrappedGK string
+	if err := json.Unmarshal([]byte(st.Keyring), &unwrappedGK); err != nil || !strings.HasPrefix(unwrappedGK, GoKeyringPrefix) {
+		t.Fatalf("expected double-encoded go-keyring-base64 preserved, got %q (err=%v)", st.Keyring, err)
+	}
+	if dec := DecodeTokenPayload(st.Keyring); dec["access_token"] != "new-at" {
+		t.Fatalf("DecodeTokenPayload(keyring) = %+v", dec)
+	}
+
+	if !writeBackTokenSource(&st, tokenSource{kind: "file", key: "cliToken", raw: st.Files["cliToken"]}, payloadMap) {
+		t.Fatal("cliToken writeBackTokenSource returned false")
+	}
+	if strings.HasPrefix(st.Files["cliToken"], "{") || strings.HasPrefix(st.Files["cliToken"], GoKeyringPrefix) {
+		t.Fatalf("expected raw base64 preserved for cliToken, got %q", st.Files["cliToken"])
+	}
+	if dec := DecodeTokenPayload(st.Files["cliToken"]); dec["access_token"] != "new-at" {
+		t.Fatalf("DecodeTokenPayload(cliToken) = %+v", dec)
+	}
+
+	if !writeBackTokenSource(&st, tokenSource{kind: "file", key: "standaloneToken", raw: st.Files["standaloneToken"]}, payloadMap) {
+		t.Fatal("standaloneToken writeBackTokenSource returned false")
+	}
+	if !strings.HasPrefix(st.Files["standaloneToken"], GoKeyringPrefix) {
+		t.Fatalf("expected go-keyring-base64 preserved for standaloneToken, got %q", st.Files["standaloneToken"])
+	}
+
+	dbKey := "Antigravity/globalStorage/state.vscdb"
+	if !writeBackTokenSource(&st, tokenSource{kind: "db", key: dbKey, dbField: "antigravityUnifiedStateSync.oauthToken", raw: st.DBs[dbKey]["antigravityUnifiedStateSync.oauthToken"]}, payloadMap) {
+		t.Fatal("db doublePlain writeBackTokenSource returned false")
+	}
+	var unwrappedPlain string
+	if err := json.Unmarshal([]byte(st.DBs[dbKey]["antigravityUnifiedStateSync.oauthToken"]), &unwrappedPlain); err != nil || !strings.HasPrefix(unwrappedPlain, "{") {
+		t.Fatalf("expected double-encoded JSON string preserved in DB, got %q (err=%v)", st.DBs[dbKey]["antigravityUnifiedStateSync.oauthToken"], err)
+	}
+	if dec := DecodeTokenPayload(st.DBs[dbKey]["antigravityUnifiedStateSync.oauthToken"]); dec["access_token"] != "new-at" {
+		t.Fatalf("DecodeTokenPayload(db oauthToken) = %+v", dec)
+	}
+
+	if !writeBackTokenSource(&st, tokenSource{kind: "db", key: dbKey, dbField: "google.google-antigravity", raw: st.DBs[dbKey]["google.google-antigravity"]}, payloadMap) {
+		t.Fatal("db gkRaw writeBackTokenSource returned false")
+	}
+	if !strings.HasPrefix(st.DBs[dbKey]["google.google-antigravity"], GoKeyringPrefix) {
+		t.Fatalf("expected go-keyring-base64 preserved in DB even with surrounding spaces, got %q", st.DBs[dbKey]["google.google-antigravity"])
+	}
+}

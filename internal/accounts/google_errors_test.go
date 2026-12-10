@@ -242,6 +242,7 @@ func TestQuotaClient_TruncatedStreamError(t *testing.T) {
 func TestRefreshAccountQuota_ActiveWritebackAndConcurrency(t *testing.T) {
 	kr := &memKeyring{available: true}
 	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	mgr.App = &mockApp{running: false}
 	ctx := context.Background()
 
 	seedLiveCreds(t, mgr, dbPath, appPath, "active@example.com", "rt-active")

@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -34,6 +35,9 @@ type scanJobState struct {
 }
 
 func (s *Server) daemonCtrl() vpn.ProxyDaemonController {
+	if s.opts.DaemonCtrl != nil {
+		return s.opts.DaemonCtrl
+	}
 	return &launcher.ProxyDaemonAdapter{
 		Paths:   s.opts.Paths,
 		ExePath: s.opts.ExePath,
@@ -131,25 +135,12 @@ func (s *Server) handleVPNConnect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := vpn.UpdateVPNState(r.Context(), s.opts.Paths, func(st *vpn.VPNState) (bool, error) {
-		if len(st.Servers) == 0 {
-			return false, fmt.Errorf("no saved servers in pool")
-		}
-		st.Enabled = true
-		if st.ActiveIndex < 0 || st.ActiveIndex >= len(st.Servers) {
-			st.ActiveIndex = 0
-		}
-		return true, nil
-	}); err != nil {
-		if strings.Contains(err.Error(), "no saved servers") {
+	if err := vpn.ConnectSavedVPNPool(r.Context(), s.opts.Paths, s.daemonCtrl(), s.opts.PreferredPort); err != nil {
+		if errors.Is(err, vpn.ErrEmptyVPNPool) {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 		} else {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 		}
-		return
-	}
-	if _, err := vpn.SyncProxyDaemon(r.Context(), s.opts.Paths, s.daemonCtrl(), s.opts.PreferredPort); err != nil {
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
@@ -196,14 +187,23 @@ func (s *Server) handleVPNSwitch(w http.ResponseWriter, r *http.Request) {
 	defer release()
 	s.vpnOpMu.Lock()
 	defer s.vpnOpMu.Unlock()
-	if st, err := vpn.LoadVPNState(s.opts.Paths); err == nil && req.Index >= 0 && req.Index < len(st.Servers) {
-		if linkNeedsXray(st.Servers[req.Index].Link) {
-			if _, ok := s.requireXrayBinary(w); !ok {
-				return
-			}
-		}
-	} else if _, ok := s.requireXrayBinary(w); !ok {
+	st, loadErr := vpn.LoadVPNState(s.opts.Paths)
+	if loadErr != nil {
+		writeJSONError(w, http.StatusInternalServerError, loadErr.Error())
 		return
+	}
+	if len(st.Servers) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "no saved servers in pool")
+		return
+	}
+	if req.Index < 0 || req.Index >= len(st.Servers) {
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("server index %d out of range", req.Index))
+		return
+	}
+	if linkNeedsXray(st.Servers[req.Index].Link) {
+		if _, ok := s.requireXrayBinary(w); !ok {
+			return
+		}
 	}
 	if err := vpn.SwitchVPNServer(r.Context(), s.opts.Paths, req.Index, s.daemonCtrl()); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
@@ -252,8 +252,19 @@ func (s *Server) handleVPNScan(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	switch mode {
+	case "", "free", "configs_file", "paste", "sub", "subscription":
+	default:
+		writeJSONError(w, http.StatusBadRequest, fmt.Sprintf("unsupported scan mode %q", req.Mode))
+		return
+	}
+	if (mode == "paste" || mode == "sub" || mode == "subscription") && strings.TrimSpace(req.Input) == "" {
+		writeJSONError(w, http.StatusBadRequest, "input is required for paste/subscription scan")
+		return
+	}
 	needsXray := true
-	if strings.EqualFold(strings.TrimSpace(req.Mode), "paste") {
+	if mode == "paste" {
 		links := checker.ExtractLinks(req.Input, false, false)
 		if len(links) > 0 {
 			needsXray = false
@@ -269,11 +280,6 @@ func (s *Server) handleVPNScan(w http.ResponseWriter, r *http.Request) {
 		if _, ok := s.requireXrayBinary(w); !ok {
 			return
 		}
-	}
-	mode := strings.ToLower(strings.TrimSpace(req.Mode))
-	if (mode == "paste" || mode == "sub" || mode == "subscription") && strings.TrimSpace(req.Input) == "" {
-		writeJSONError(w, http.StatusBadRequest, "input is required for paste/subscription scan")
-		return
 	}
 	if req.Wizard {
 		if req.MaxOK <= 0 {

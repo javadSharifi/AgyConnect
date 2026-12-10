@@ -2,12 +2,14 @@ package launcher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
 
@@ -74,7 +76,20 @@ func (m *webChannelMonitor) recovered(now time.Time) {
 
 // WatchStep checks for unattached Antigravity processes and relaunches them with proxy env.
 func WatchStep(ctx context.Context, opts WatchOptions) (bool, error) {
-	if IsProxyPaused(opts.Paths) || isAccountOperationActive(opts.Paths) {
+	if opts.Paths == nil || IsProxyPaused(opts.Paths) {
+		return false, nil
+	}
+	lockCtx, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	unlock, err := accounts.AcquireSwitchLock(lockCtx, opts.Paths.AccountsDir())
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	if hasAccountRollbackMarker(opts.Paths) {
 		return false, nil
 	}
 	unattached := FindUnattachedAntigravity(opts.Paths)
@@ -109,8 +124,14 @@ func isAccountOperationActive(paths *config.Paths) bool {
 	if paths == nil || paths.BaseDir == "" {
 		return false
 	}
-	if _, err := os.Stat(filepath.Join(paths.AccountsDir(), ".pending_add_rollback.json")); err == nil {
-		return true
+	return hasAccountRollbackMarker(paths) || isSwitchLockHeld(paths.AccountsDir())
+}
+
+func hasAccountRollbackMarker(paths *config.Paths) bool {
+	for _, marker := range []string{".pending_add_rollback.json", ".rollback.json"} {
+		if _, err := os.Stat(filepath.Join(paths.AccountsDir(), marker)); err == nil {
+			return true
+		}
 	}
 	return false
 }

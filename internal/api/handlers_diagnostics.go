@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
@@ -26,7 +27,7 @@ type diagnosticStepResult struct {
 }
 
 func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodPost {
+	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
@@ -69,29 +70,36 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 		Summary:   proxySummary,
 	})
 
-	// 3. DNS Resolution Check for Google Endpoints
-	for _, host := range []string{
+	// 3. DNS Resolution Check for Google Endpoints (concurrent to fit budget)
+	dnsHosts := []string{
 		"oauth2.googleapis.com",
 		"accounts.google.com",
 		"daily-cloudcode-pa.googleapis.com",
 		"generativelanguage.googleapis.com",
 		"aisandbox-pa.googleapis.com",
 		"gemini.google.com",
-	} {
-		dnsStart := time.Now()
-		dCtx, dCancel := context.WithTimeout(ctx, 4*time.Second)
-		ips, err := net.DefaultResolver.LookupHost(dCtx, host)
-		dCancel()
-		if err != nil {
-			steps = append(steps, diagnosticStepResult{
-				Layer:       "dns",
-				Target:      host,
-				OK:          false,
-				LatencyMs:   time.Since(dnsStart).Milliseconds(),
-				Summary:     "DNS lookup failed",
-				ErrorDetail: accounts.ClassifyTransportError("LookupHost", err),
-			})
-		} else {
+	}
+	dnsSteps := make([]diagnosticStepResult, len(dnsHosts))
+	var dnsWG sync.WaitGroup
+	for i, host := range dnsHosts {
+		dnsWG.Add(1)
+		go func(idx int, h string) {
+			defer dnsWG.Done()
+			dnsStart := time.Now()
+			dCtx, dCancel := context.WithTimeout(ctx, 4*time.Second)
+			ips, err := net.DefaultResolver.LookupHost(dCtx, h)
+			dCancel()
+			if err != nil {
+				dnsSteps[idx] = diagnosticStepResult{
+					Layer:       "dns",
+					Target:      h,
+					OK:          false,
+					LatencyMs:   time.Since(dnsStart).Milliseconds(),
+					Summary:     "DNS lookup failed",
+					ErrorDetail: accounts.ClassifyTransportError("LookupHost", err),
+				}
+				return
+			}
 			resolved := ""
 			var parsedIPs []net.IP
 			for _, ipStr := range ips {
@@ -115,40 +123,39 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 					Suggestion:  "AgyConnect's proxy automatically falls back to DoH (1.1.1.1 / 8.8.8.8); disable NordVPN Threat Protection or use AgyConnect's built-in VPN for clean system DNS.",
 				}
 			}
-			steps = append(steps, diagnosticStepResult{
+			dnsSteps[idx] = diagnosticStepResult{
 				Layer:       "dns",
-				Target:      host,
+				Target:      h,
 				OK:          !poisoned,
 				LatencyMs:   time.Since(dnsStart).Milliseconds(),
 				Summary:     summary,
 				ErrorDetail: detail,
-			})
-		}
+			}
+		}(i, host)
 	}
+	dnsWG.Wait()
+	steps = append(steps, dnsSteps...)
 
 	// 4. Upstream Proxy / VPN & Gemini API Edge Probe
 	var proxyCfg *netutil.ProxyConfig
 	if raw := vpn.GetActiveProxyURL(s.opts.Paths); raw != "" {
 		proxyCfg, _ = netutil.ParseProxyURL(raw)
 	}
-	status, reachMs, reachErr := checker.ProbeReach(ctx, proxyCfg, 8*time.Second)
+	status, reachMs, reachErr := checker.ProbeReachDetailed(ctx, proxyCfg, 8*time.Second)
 	var reachDetail *accounts.GoogleAPIError
-	if reachErr != "" {
-		if status > 0 {
-			reachDetail = accounts.ClassifyGoogleHTTPResponse("ProbeReach", status, nil, []byte(reachErr))
-		} else {
-			reachDetail = accounts.ClassifyTransportError("ProbeReach", context.DeadlineExceeded)
-			reachDetail.Message = reachErr
-		}
-	}
 	reachSummary := "Reachable (HTTP 400 expected)"
-	if reachErr != "" {
-		reachSummary = reachErr
+	if reachErr != nil {
+		reachSummary = reachErr.Error()
+		if status > 0 {
+			reachDetail = accounts.ClassifyGoogleHTTPResponse("ProbeReach", status, nil, []byte(reachSummary))
+		} else {
+			reachDetail = accounts.ClassifyTransportError("ProbeReach", reachErr)
+		}
 	}
 	steps = append(steps, diagnosticStepResult{
 		Layer:       "google_api_edge",
 		Target:      "generativelanguage.googleapis.com",
-		OK:          reachErr == "",
+		OK:          reachErr == nil,
 		LatencyMs:   reachMs,
 		Summary:     reachSummary,
 		ErrorDetail: reachDetail,
@@ -217,6 +224,8 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 					cat = accounts.ErrCategoryEligibility
 				case "SOCKET_ACCESS_DENIED", "WEBCHANNEL_DISCONNECT":
 					cat = accounts.ErrCategoryNetwork
+				case "MODEL_NOT_FOUND":
+					cat = accounts.ErrCategorySchema
 				}
 				msg := sum.LastErrorLine
 				if redacted := redactLogLines([]string{msg}); len(redacted) > 0 {

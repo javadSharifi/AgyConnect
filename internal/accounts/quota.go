@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -115,6 +116,12 @@ func (c *QuotaClient) cloudEndpoint(authMethod string) string {
 // FetchQuotaForState fetches the current quota snapshot for the credentials in state.
 // If the OAuth access token was refreshed, it updates state in place and returns stateUpdated=true.
 func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) (*QuotaSnapshot, bool) {
+	return c.fetchQuotaForState(ctx, state, nil)
+}
+
+var errQuotaRefreshDeferred = errors.New("OAuth refresh deferred while Antigravity is running or changing accounts")
+
+func (c *QuotaClient) fetchQuotaForState(ctx context.Context, state *LiveState, canRefresh func() bool) (*QuotaSnapshot, bool) {
 	now := c.now()
 	snap := &QuotaSnapshot{
 		ObservedAt: now.Format(time.RFC3339),
@@ -124,7 +131,7 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 		return snap, false
 	}
 
-	access, authMethod, updated, err := c.ensureAccessToken(ctx, state, false)
+	access, authMethod, updated, err := c.ensureAccessToken(ctx, state, false, canRefresh)
 	if err != nil {
 		snap.Error = err.Error()
 		var reauthErr *reauthRequiredError
@@ -146,7 +153,8 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 			isUnauth = true
 		}
 		if isUnauth {
-			if newAccess, newMethod, refUpdated, refErr := c.ensureAccessToken(ctx, state, true); refErr == nil {
+			newAccess, newMethod, refUpdated, refErr := c.ensureAccessToken(ctx, state, true, canRefresh)
+			if refErr == nil {
 				access, authMethod = newAccess, newMethod
 				if refUpdated {
 					updated = true
@@ -155,6 +163,8 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 				if tier != nil {
 					snap.Tier = tier
 				}
+			} else if errors.Is(refErr, errQuotaRefreshDeferred) {
+				err = refErr
 			}
 		}
 	}
@@ -329,21 +339,26 @@ func unwrapTokenObject(decoded map[string]any) map[string]any {
 	return nil
 }
 
-func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, forceRefresh bool) (accessToken, authMethod string, updated bool, err error) {
+func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, forceRefresh bool, canRefresh func() bool) (accessToken, authMethod string, updated bool, err error) {
 	cands := collectTokenCandidates(*state)
 	if len(cands) == 0 {
 		return "", "", false, fmt.Errorf("no OAuth token found in saved profile")
 	}
 
+	mayRefresh := canRefresh == nil || canRefresh()
 	if !forceRefresh {
 		for _, cand := range cands {
 			if access := strVal(cand.inner, "access_token", "accessToken"); access != "" {
 				exp, ok := parseTokenExpiry(cand.inner)
-				if !ok || exp.Sub(c.now()) > 60*time.Second {
+				remaining := exp.Sub(c.now())
+				if !ok || remaining > 60*time.Second || (!mayRefresh && remaining > 0) {
 					return access, detectAuthMethod(cand.decoded, cand.inner), false, nil
 				}
 			}
 		}
+	}
+	if !mayRefresh {
+		return "", "", false, errQuotaRefreshDeferred
 	}
 
 	var lastErr error
@@ -381,7 +396,13 @@ func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, f
 		}
 
 		method := detectAuthMethod(cand.decoded, cand.inner)
-		exp, hasExp := c.applyRefreshedFields(cand.inner, result)
+		// The caller may have shared its original snapshot across quota probes.
+		state.Files = maps.Clone(state.Files)
+		state.DBs = maps.Clone(state.DBs)
+		for path, values := range state.DBs {
+			state.DBs[path] = maps.Clone(values)
+		}
+		c.applyRefreshedFields(cand.inner, result, true)
 		syncUpdated := writeBackTokenSource(state, cand.src, cand.decoded)
 		targetEmail := findEmailInMap(cand.decoded, 0)
 		for _, other := range cands {
@@ -392,11 +413,17 @@ func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, f
 			if targetEmail != "" && otherEmail != "" && NormalizeEmail(targetEmail) != NormalizeEmail(otherEmail) {
 				continue
 			}
-			c.applyRefreshedFields(other.inner, result)
-			if hasExp {
-				other.inner["expiry"] = exp.Format(time.RFC3339)
-				other.inner["expiry_date"] = exp.UnixMilli()
+			otherClientID := detectOAuthClientID(other.decoded, other.inner)
+			if clientID != "" && otherClientID != "" && clientID != otherClientID {
+				continue
 			}
+			otherRefresh := strVal(other.inner, "refresh_token", "refreshToken")
+			sameGrant := otherRefresh == refresh
+			// A store with access-only credentials can follow the same known account.
+			if !sameGrant && (otherRefresh != "" || targetEmail == "" || otherEmail != targetEmail) {
+				continue
+			}
+			c.applyRefreshedFields(other.inner, result, sameGrant)
 			if writeBackTokenSource(state, other.src, other.decoded) {
 				syncUpdated = true
 			}
@@ -505,7 +532,7 @@ func (c *QuotaClient) refreshOAuthTokenWithCreds(ctx context.Context, clientID, 
 		}
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-		resp, err := c.HTTP.Do(req)
+		resp, err := c.httpClient().Do(req)
 		if err != nil {
 			cancel()
 			classified := ClassifyTransportError("oauth2/token", err)
@@ -575,17 +602,46 @@ func (c *QuotaClient) refreshOAuthTokenWithCreds(ctx context.Context, clientID, 
 	return "", nil, lastErr
 }
 
-func (c *QuotaClient) applyRefreshedFields(inner, result map[string]any) (time.Time, bool) {
-	for _, k := range []string{"access_token", "refresh_token", "token_type"} {
-		if v := strVal(result, k); v != "" {
-			inner[k] = v
+var defaultQuotaHTTPClient = &http.Client{Timeout: 15 * time.Second}
+
+func (c *QuotaClient) httpClient() *http.Client {
+	if c != nil && c.HTTP != nil {
+		return c.HTTP
+	}
+	return defaultQuotaHTTPClient
+}
+
+func (c *QuotaClient) applyRefreshedFields(inner, result map[string]any, syncRefresh bool) {
+	setKey := func(snake, camel, val string) {
+		if val == "" {
+			return
+		}
+		_, hasCamel := inner[camel]
+		_, hasSnake := inner[snake]
+		if hasCamel {
+			inner[camel] = val
+		}
+		if hasSnake || !hasCamel {
+			inner[snake] = val
 		}
 	}
+	setKey("access_token", "accessToken", strVal(result, "access_token"))
+	if syncRefresh {
+		setKey("refresh_token", "refreshToken", strVal(result, "refresh_token"))
+	}
+	setKey("token_type", "tokenType", strVal(result, "token_type"))
 	// Preserve id_token/scope only when already tracked in the store to keep OS keyring payloads compact.
-	for _, k := range []string{"id_token", "scope"} {
-		if _, exists := inner[k]; exists {
-			if v := strVal(result, k); v != "" {
-				inner[k] = v
+	for _, pair := range [][2]string{{"id_token", "idToken"}, {"scope", "scope"}} {
+		_, hasSnake := inner[pair[0]]
+		_, hasCamel := inner[pair[1]]
+		if hasSnake || hasCamel {
+			if v := strVal(result, pair[0]); v != "" {
+				if hasCamel {
+					inner[pair[1]] = v
+				}
+				if hasSnake || !hasCamel {
+					inner[pair[0]] = v
+				}
 			}
 		}
 	}
@@ -593,9 +649,7 @@ func (c *QuotaClient) applyRefreshedFields(inner, result map[string]any) (time.T
 		exp := c.now().Add(time.Duration(secs) * time.Second)
 		inner["expiry"] = exp.Format(time.RFC3339)
 		inner["expiry_date"] = exp.UnixMilli()
-		return exp, true
 	}
-	return time.Time{}, false
 }
 
 func writeBackTokenSource(state *LiveState, src tokenSource, decoded map[string]any) bool {
@@ -603,30 +657,62 @@ func writeBackTokenSource(state *LiveState, src tokenSource, decoded map[string]
 	if err != nil {
 		return false
 	}
+	reencoded := reencodeTokenPayload(src.raw, encoded)
 	switch src.kind {
 	case "keyring":
-		if strings.HasPrefix(strings.TrimSpace(src.raw), GoKeyringPrefix) {
-			state.Keyring = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
-		} else {
-			state.Keyring = string(encoded)
-		}
+		state.Keyring = reencoded
 		return true
 	case "file":
 		if state.Files != nil {
-			state.Files[src.key] = string(encoded)
+			state.Files[src.key] = reencoded
 			return true
 		}
 	case "db":
 		if state.DBs != nil && state.DBs[src.key] != nil {
-			if strings.HasPrefix(src.raw, GoKeyringPrefix) {
-				state.DBs[src.key][src.dbField] = GoKeyringPrefix + base64.StdEncoding.EncodeToString(encoded)
-			} else {
-				state.DBs[src.key][src.dbField] = string(encoded)
-			}
+			state.DBs[src.key][src.dbField] = reencoded
 			return true
 		}
 	}
 	return false
+}
+
+// reencodeTokenPayload preserves the original wrapper format (go-keyring-base64,
+// double-encoded JSON string, raw base64 JSON, or plain JSON) when writing back
+// refreshed credentials.
+func reencodeTokenPayload(orig string, payload []byte) string {
+	trimmed := strings.TrimSpace(orig)
+	if strings.HasPrefix(trimmed, GoKeyringPrefix) {
+		return GoKeyringPrefix + base64.StdEncoding.EncodeToString(payload)
+	}
+	var inner string
+	if json.Unmarshal([]byte(trimmed), &inner) == nil && strings.TrimSpace(inner) != "" {
+		innerTrimmed := strings.TrimSpace(inner)
+		var wrapped string
+		switch {
+		case strings.HasPrefix(innerTrimmed, GoKeyringPrefix):
+			wrapped = GoKeyringPrefix + base64.StdEncoding.EncodeToString(payload)
+		case !strings.HasPrefix(innerTrimmed, "{") && isBase64JSONObject(innerTrimmed):
+			wrapped = base64.StdEncoding.EncodeToString(payload)
+		default:
+			wrapped = string(payload)
+		}
+		if b, err := json.Marshal(wrapped); err == nil {
+			return string(b)
+		}
+	}
+	if !strings.HasPrefix(trimmed, "{") && isBase64JSONObject(trimmed) {
+		return base64.StdEncoding.EncodeToString(payload)
+	}
+	return string(payload)
+}
+
+func isBase64JSONObject(s string) bool {
+	dec, ok := decodeBase64Flexible(s)
+	if !ok {
+		return false
+	}
+	var obj map[string]any
+	return json.Unmarshal(dec, &obj) == nil && obj != nil
 }
 
 func (c *QuotaClient) fetchProjectAndTier(ctx context.Context, access, authMethod string) (string, *QuotaTier, error) {
@@ -687,7 +773,7 @@ func (c *QuotaClient) cloudPost(ctx context.Context, access, authMethod, method 
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", c.cloudUserAgent())
 
-		resp, doErr := c.HTTP.Do(req)
+		resp, doErr := c.httpClient().Do(req)
 		if doErr != nil {
 			cancel()
 			classified := ClassifyTransportError(method, doErr)
@@ -767,14 +853,14 @@ func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaG
 			}
 			id := strings.TrimSpace(strVal(bm, "bucketId"))
 			window := strings.ToLower(strings.TrimSpace(strVal(bm, "window")))
-			if groupID == "" {
-				groupID = quotaPoolForBucket(id, window)
-			}
 			if !quotaWindowRe.MatchString(window) {
 				continue
 			}
 			if disabled, _ := bm["disabled"].(bool); disabled {
 				continue
+			}
+			if groupID == "" {
+				groupID = quotaPoolForBucket(id, window)
 			}
 			frac, hasFrac := floatVal(bm["remainingFraction"])
 			resetAt := strings.TrimSpace(strVal(bm, "resetTime"))
@@ -968,6 +1054,8 @@ func makeQuotaBucket(id, name, window string, fraction float64, resetAt string) 
 }
 
 func quotaPoolForBucket(id, window string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	window = strings.ToLower(strings.TrimSpace(window))
 	switch {
 	case strings.HasPrefix(id, "gemini-argon-"):
 		return poolArgon
@@ -976,7 +1064,7 @@ func quotaPoolForBucket(id, window string) string {
 	case strings.HasPrefix(id, "3p-"):
 		return poolThirdParty
 	}
-	name := strings.ToLower(strings.TrimSuffix(id, "-"+window))
+	name := strings.TrimSuffix(id, "-"+window)
 	name = strings.NewReplacer("-", "_", ".", "_").Replace(name)
 	if !quotaIDRe.MatchString(name) {
 		return ""

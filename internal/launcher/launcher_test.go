@@ -350,6 +350,26 @@ func TestAnalyzeAntigravityLSLog_AndTail(t *testing.T) {
 	}
 }
 
+func TestAnalyzeAntigravityLSLogAuthenticationTransitions(t *testing.T) {
+	lines := []string{
+		"I1210 11:49:31.110232 auth_status_telemetry.go:58] [auth-status] rpc=has_auth_token has_token=false",
+		"E1210 11:49:31.591892 errorreport.go:282] failed to construct executor: unknown model key MODEL_PLACEHOLDER_M526: model not found",
+	}
+	if sum := AnalyzeAntigravityLSLog(lines); sum.IssueCode != "AUTH_NOT_LOGGED_IN" || !sum.NotLoggedIn {
+		t.Fatalf("missing-token telemetry did not explain the agent failure: %+v", sum)
+	}
+	if sum := AnalyzeAntigravityLSLog(lines[1:]); sum.IssueCode != "MODEL_NOT_FOUND" {
+		t.Fatalf("model failure was not recognized: %+v", sum)
+	}
+	lines = append(lines,
+		"W1210 11:49:35.069863 cache.go:269] error getting token source: You are not logged into Antigravity.",
+		"I1210 11:50:04.015646 server.go:5714] Auth succeeded, refreshing features and managers",
+	)
+	if sum := AnalyzeAntigravityLSLog(lines); sum.IssueCode != "" || sum.NotLoggedIn {
+		t.Fatalf("historical outage still shown after successful login: %+v", sum)
+	}
+}
+
 func TestWebChannelMonitorAndIncrementalRead(t *testing.T) {
 	var m webChannelMonitor
 	now := time.Now()
@@ -410,5 +430,26 @@ func TestWebChannelMonitorAndIncrementalRead(t *testing.T) {
 	lines, err = ReadAppendedAntigravityLSLog(p, &offset)
 	if err != nil || len(lines) != 1 || lines[0] != "rotated line" {
 		t.Fatalf("truncated read = (%v, %v), want rotated line", lines, err)
+	}
+}
+
+func TestIsAccountOperationActive_DetectsRollbackMarker(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	if err := config.EnsureDir(paths.AccountsDir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if isAccountOperationActive(paths) {
+		t.Fatal("expected isAccountOperationActive=false initially")
+	}
+	rbPath := filepath.Join(paths.AccountsDir(), ".rollback.json")
+	if err := os.WriteFile(rbPath, []byte("{}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !isAccountOperationActive(paths) {
+		t.Fatal("expected isAccountOperationActive=true when .rollback.json exists")
+	}
+	_ = os.Remove(rbPath)
+	if isAccountOperationActive(paths) {
+		t.Fatal("expected isAccountOperationActive=false after .rollback.json removed")
 	}
 }
