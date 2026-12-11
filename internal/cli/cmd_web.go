@@ -68,6 +68,7 @@ func runWebSession(
 		ListenAddr:    listenAddr,
 		Password:      password,
 		ExePath:       exe,
+		AutoAttach:    true,
 		ShutdownCh:    shutdownCh,
 		RestartCh:     restartCh,
 	})

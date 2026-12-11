@@ -117,6 +117,43 @@ func WatchStep(ctx context.Context, opts WatchOptions) (bool, error) {
 	if err := LaunchAntigravity(appPath, env, opts.Paths); err != nil {
 		return false, err
 	}
+	config.DefaultLogger().Log("INFO", "antigravity", "auto-attached unattached Antigravity instance to AgyConnect proxy port=%d", port)
+	return true, nil
+}
+
+// IsWatchProcessRunning reports whether another standalone watcher process holds watch.pid.
+func IsWatchProcessRunning(paths *config.Paths) bool {
+	if paths == nil || paths.BaseDir == "" {
+		return false
+	}
+	watchPIDPath := filepath.Join(paths.BaseDir, "watch.pid")
+	existing := ReadPIDFile(watchPIDPath)
+	return existing > 0 && existing != os.Getpid() && PIDAlive(existing)
+}
+
+// AutoAttachLimiter rate-limits repeated WatchStep relaunches across background loops.
+type AutoAttachLimiter struct {
+	recentRelaunches []time.Time
+	cooldownUntil    time.Time
+}
+
+// Step runs WatchStep unless inside a relaunch cooldown window.
+func (l *AutoAttachLimiter) Step(ctx context.Context, opts WatchOptions) (bool, error) {
+	now := time.Now()
+	if now.Before(l.cooldownUntil) {
+		return false, nil
+	}
+	relaunched, err := WatchStep(ctx, opts)
+	if err != nil || !relaunched {
+		return relaunched, err
+	}
+	now = time.Now()
+	l.recentRelaunches = append(pruneOldTimes(l.recentRelaunches, now.Add(-60*time.Second)), now)
+	if len(l.recentRelaunches) >= 3 {
+		l.cooldownUntil = now.Add(60 * time.Second)
+	} else {
+		l.cooldownUntil = now.Add(6 * time.Second)
+	}
 	return true, nil
 }
 
@@ -204,8 +241,7 @@ func RunWatch(ctx context.Context, opts WatchOptions) error {
 	lsTicker := time.NewTicker(lsLogCheckInterval)
 	defer lsTicker.Stop()
 
-	var recentRelaunches []time.Time
-	var cooldownUntil time.Time
+	var limiter AutoAttachLimiter
 	var wcMonitor webChannelMonitor
 
 	for {
@@ -222,20 +258,7 @@ func RunWatch(ctx context.Context, opts WatchOptions) error {
 			if opts.StartProxy && !IsProxyPaused(opts.Paths) && FindHealthyPort(opts.PreferredPort, opts.Paths, true) == 0 {
 				_, _ = StartProxyDaemon(ctx, opts.Paths, opts.PreferredPort, opts.ExePath)
 			}
-			now := time.Now()
-			if now.Before(cooldownUntil) {
-				continue
-			}
-			relaunched, err := WatchStep(ctx, opts)
-			if err != nil || !relaunched {
-				continue
-			}
-			recentRelaunches = append(pruneOldTimes(recentRelaunches, now.Add(-60*time.Second)), now)
-			if len(recentRelaunches) >= 3 {
-				cooldownUntil = now.Add(60 * time.Second)
-			} else {
-				cooldownUntil = now.Add(6 * time.Second)
-			}
+			_, _ = limiter.Step(ctx, opts)
 		}
 	}
 }

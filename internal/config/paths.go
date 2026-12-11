@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -61,6 +63,23 @@ func (p *Paths) TokenFile() string { return filepath.Join(p.BaseDir, "proxy.toke
 
 // LogFile returns the path to the proxy log file.
 func (p *Paths) LogFile() string { return filepath.Join(p.BaseDir, "proxy.log") }
+
+// TrafficLogFile returns the path to the Antigravity traffic capture JSONL file.
+func (p *Paths) TrafficLogFile() string { return filepath.Join(p.BaseDir, "antigravity-traffic.jsonl") }
+
+// TrafficPausedFile returns the marker file path indicating traffic capture is paused.
+func (p *Paths) TrafficPausedFile() string { return filepath.Join(p.BaseDir, "traffic_paused") }
+
+// ProxyDirTag returns a short deterministic tag for baseDir so proxy health checks
+// can distinguish daemons belonging to separate state directories.
+func ProxyDirTag(baseDir string) string {
+	clean := filepath.Clean(strings.TrimSpace(baseDir))
+	if clean == "" || clean == "." {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(clean))
+	return hex.EncodeToString(sum[:6])
+}
 
 // AccountsDir returns the directory storing persisted account snapshots.
 func (p *Paths) AccountsDir() string { return filepath.Join(p.BaseDir, "accounts") }

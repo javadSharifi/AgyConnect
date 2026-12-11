@@ -76,3 +76,34 @@ func TestWindowsServiceLifecycle(t *testing.T) {
 		t.Fatalf("after disable status = %+v", st)
 	}
 }
+
+func TestFindUnattachedFromSnapshot_TracksIndirectDescendants(t *testing.T) {
+	// Simulate: explorer (100) -> attached Antigravity root (1000) -> language_server (2000) -> cmd (3000) -> sidecar Antigravity (4000)
+	// plus an unattached Antigravity launched independently from explorer (100 -> 5000).
+	parentOf := map[int]int{
+		1000: 100,
+		2000: 1000,
+		3000: 2000,
+		4000: 3000,
+		5000: 100,
+		5001: 5000,
+	}
+	pairs := [][2]int{
+		{1000, 100},
+		{4000, 3000},
+		{5000, 100},
+		{5001, 5000},
+	}
+	attached := map[int]bool{1000: true}
+
+	unattached, updated, changed := findUnattachedFromSnapshot(pairs, parentOf, attached)
+	if !changed {
+		t.Fatal("expected sidecar descendant 4000 to be marked attached")
+	}
+	if !updated[4000] {
+		t.Fatal("expected PID 4000 in updated attached set")
+	}
+	if len(unattached) != 1 || unattached[0] != 5000 {
+		t.Fatalf("expected unattached=[5000], got %v", unattached)
+	}
+}

@@ -114,9 +114,14 @@ func readRegAppPath(hive uintptr, subkey string) string {
 
 // ListAntigravityProcessPairs returns [pid, ppid] pairs for all running Antigravity.exe processes.
 func ListAntigravityProcessPairs() [][2]int {
+	pairs, _ := listWindowsProcessSnapshot()
+	return pairs
+}
+
+func listWindowsProcessSnapshot() ([][2]int, map[int]int) {
 	snap, _, _ := procCreateToolhelpSnapshot.Call(th32csSnapProcess, 0)
 	if snap == 0 || snap == ^uintptr(0) {
-		return nil
+		return nil, nil
 	}
 	defer procCloseHandle.Call(snap)
 
@@ -124,14 +129,20 @@ func ListAntigravityProcessPairs() [][2]int {
 	pe.Size = uint32(unsafe.Sizeof(pe))
 	r1, _, _ := procProcess32FirstW.Call(snap, uintptr(unsafe.Pointer(&pe)))
 	if r1 == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var pairs [][2]int
+	parentOf := make(map[int]int)
 	for {
+		pid := int(pe.ProcessID)
+		ppid := int(pe.ParentProcessID)
+		if pid > 0 {
+			parentOf[pid] = ppid
+		}
 		exe := strings.ToLower(syscall.UTF16ToString(pe.ExeFile[:]))
 		if exe == "antigravity.exe" {
-			pairs = append(pairs, [2]int{int(pe.ProcessID), int(pe.ParentProcessID)})
+			pairs = append(pairs, [2]int{pid, ppid})
 		}
 		pe.Size = uint32(unsafe.Sizeof(pe))
 		r2, _, _ := procProcess32NextW.Call(snap, uintptr(unsafe.Pointer(&pe)))
@@ -139,7 +150,7 @@ func ListAntigravityProcessPairs() [][2]int {
 			break
 		}
 	}
-	return pairs
+	return pairs, parentOf
 }
 
 // ListAntigravityPIDs returns root PIDs for running Antigravity processes.
@@ -194,31 +205,53 @@ func StopProcessTree(pid int) error {
 
 // FindUnattachedAntigravity returns root PIDs of Antigravity instances not attached to the proxy.
 func FindUnattachedAntigravity(paths *config.Paths) []int {
-	pairs := ListAntigravityProcessPairs()
+	pairs, parentOf := listWindowsProcessSnapshot()
 	if len(pairs) == 0 {
 		return nil
 	}
 	attached := ReadAttachedPIDs(paths)
-	changed := false
-	for {
-		stepChanged := false
-		for _, p := range pairs {
-			if attached[p[1]] && !attached[p[0]] {
-				attached[p[0]] = true
-				stepChanged = true
-				changed = true
-			}
-		}
-		if !stepChanged {
-			break
-		}
-	}
+	unattached, updatedAttached, changed := findUnattachedFromSnapshot(pairs, parentOf, attached)
 	if changed {
 		var list []int
-		for pid := range attached {
+		for pid := range updatedAttached {
 			list = append(list, pid)
 		}
 		RecordAttachedPIDs(paths, list)
+	}
+	return unattached
+}
+
+func findUnattachedFromSnapshot(pairs [][2]int, parentOf map[int]int, attached map[int]bool) ([]int, map[int]bool, bool) {
+	att := make(map[int]bool, len(attached))
+	for pid, ok := range attached {
+		if ok {
+			att[pid] = true
+		}
+	}
+	changed := false
+
+	// Walk full OS ancestor chains (e.g. Antigravity.exe -> language_server.exe -> cmd.exe -> Antigravity.exe)
+	// so sidecar/helper Antigravity.exe descendants inherit attachment from the attached root.
+	for _, p := range pairs {
+		pid := p[0]
+		if att[pid] {
+			continue
+		}
+		cur := p[1]
+		visited := map[int]bool{pid: true}
+		for steps := 0; steps < 32 && cur > 0 && !visited[cur]; steps++ {
+			visited[cur] = true
+			if att[cur] {
+				att[pid] = true
+				changed = true
+				break
+			}
+			next, ok := parentOf[cur]
+			if !ok {
+				break
+			}
+			cur = next
+		}
 	}
 
 	all := make(map[int]bool, len(pairs))
@@ -227,11 +260,11 @@ func FindUnattachedAntigravity(paths *config.Paths) []int {
 	}
 	var unattached []int
 	for _, p := range pairs {
-		if !all[p[1]] && !attached[p[0]] {
+		if !all[p[1]] && !att[p[0]] {
 			unattached = append(unattached, p[0])
 		}
 	}
-	return unattached
+	return unattached, att, changed
 }
 
 // QuitAntigravity stops all running Antigravity process trees within timeout.
@@ -280,6 +313,9 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 	_ = cmd.Process.Release()
 
 	if len(env) > 0 && paths != nil {
+		// Record rootPID immediately so background auto-attach does not treat the
+		// newly launched process as unattached while Electron spawns child processes.
+		AddAttachedPIDs(paths, []int{rootPID})
 		seen := map[int]bool{rootPID: true}
 		attached := []int{rootPID}
 		deadline := time.Now().Add(8 * time.Second)
@@ -304,7 +340,7 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 			}
 			time.Sleep(250 * time.Millisecond)
 		}
-		RecordAttachedPIDs(paths, attached)
+		AddAttachedPIDs(paths, attached)
 	}
 	return nil
 }

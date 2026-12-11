@@ -7,6 +7,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"strconv"
 	"strings"
 )
 
@@ -16,14 +18,23 @@ type ControlHandler interface {
 	VPNReload() any
 }
 
-func handleControlConn(conn net.Conn, req *http.Request, token string, handler ControlHandler) {
+func handleControlConn(conn net.Conn, req *http.Request, token string, handler ControlHandler, captureEnabled bool, dirTag string) {
 	status, hdr, body := dispatchControl(req, token, handler)
+	if req.URL.Path == "/_agy_proxy_health" && status == http.StatusOK {
+		if captureEnabled {
+			hdr.Set("X-Agy-Proxy-Capture", "1")
+		}
+		if dirTag != "" {
+			hdr.Set("X-Agy-Proxy-Dir", dirTag)
+		}
+	}
 	writeSimpleResponse(conn, status, hdr, body)
 }
 
 func dispatchControl(req *http.Request, token string, handler ControlHandler) (int, http.Header, []byte) {
 	hdr := make(http.Header)
 	hdr.Set("X-Agy-Proxy", "1")
+	hdr.Set("X-Agy-Proxy-PID", strconv.Itoa(os.Getpid()))
 	hdr.Set("Connection", "close")
 
 	switch req.URL.Path {

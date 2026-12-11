@@ -199,6 +199,7 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
+	acctIdx := len(steps)
 	steps = append(steps, acctStep)
 
 	// 6. Antigravity Language Server Log Inspection
@@ -211,15 +212,16 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 		LatencyMs: time.Since(lsStart).Milliseconds(),
 		Summary:   "language_server.log not found (IDE not launched yet)",
 	}
+	var lsSum launcher.LSLogSummary
 	if lsPath != "" {
 		if lsLines, err := launcher.TailAntigravityLSLog(lsPath, 200); err == nil {
-			sum := launcher.AnalyzeAntigravityLSLog(lsLines)
+			lsSum = launcher.AnalyzeAntigravityLSLog(lsLines)
 			lsStep.LatencyMs = time.Since(lsStart).Milliseconds()
-			lsStep.Summary = sum.Summary
-			if sum.IssueCode != "" {
+			lsStep.Summary = lsSum.Summary
+			if lsSum.IssueCode != "" {
 				lsStep.OK = false
 				cat := accounts.ErrCategoryAuth
-				switch sum.IssueCode {
+				switch lsSum.IssueCode {
 				case "UNSUPPORTED_LOCATION":
 					cat = accounts.ErrCategoryEligibility
 				case "SOCKET_ACCESS_DENIED", "WEBCHANNEL_DISCONNECT":
@@ -227,17 +229,32 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 				case "MODEL_NOT_FOUND":
 					cat = accounts.ErrCategorySchema
 				}
-				msg := sum.LastErrorLine
+				msg := lsSum.LastErrorLine
 				if redacted := redactLogLines([]string{msg}); len(redacted) > 0 {
 					msg = redacted[0]
 				}
 				lsStep.ErrorDetail = &accounts.GoogleAPIError{
-					Code:        sum.IssueCode,
+					Code:        lsSum.IssueCode,
 					Category:    cat,
 					Message:     msg,
-					Explanation: sum.Summary,
-					Suggestion:  sum.Suggestion,
+					Explanation: lsSum.Summary,
+					Suggestion:  lsSum.Suggestion,
 				}
+			}
+		}
+	}
+	if !steps[acctIdx].OK && accounts.IsQuotaRefreshDeferred(steps[acctIdx].Summary) && active.SignedIn && (doc == nil || doc.Healthy) {
+		if lsSum.Found && !lsSum.NotLoggedIn && !lsSum.Unauthorized401 && !lsSum.UnsupportedLocation {
+			steps[acctIdx].OK = true
+			steps[acctIdx].Summary = "Live Antigravity session active (OAuth refresh deferred while Antigravity is running)"
+			steps[acctIdx].ErrorDetail = nil
+		} else {
+			steps[acctIdx].ErrorDetail = &accounts.GoogleAPIError{
+				Code:        accounts.ErrCodeAuthInvalid,
+				Category:    accounts.ErrCategoryAuth,
+				Message:     steps[acctIdx].Summary,
+				Explanation: "Stored access token has expired and AgyConnect defers OAuth refresh while Antigravity owns the running session.",
+				Suggestion:  "Close Antigravity briefly and re-run diagnostics or Refresh Credits to refresh and cache a new access token.",
 			}
 		}
 	}

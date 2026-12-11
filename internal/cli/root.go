@@ -97,6 +97,7 @@ func Execute() int {
 		newWebCmd(opts),
 		newExecCmd(opts),
 		newMenuCmd(opts),
+		newTrafficCmd(opts),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -185,6 +186,7 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 			PreferredPort: opts.port,
 			ListenAddr:    listenAddr,
 			ExePath:       exe,
+			AutoAttach:    true,
 			ShutdownCh:    shutdownCh,
 			RestartCh:     restartCh,
 		})

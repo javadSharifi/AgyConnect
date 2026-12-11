@@ -30,6 +30,7 @@ type Options struct {
 	Password      string
 	ExePath       string
 	AccountsMgr   *accounts.Manager
+	AutoAttach    bool
 	ShutdownCh       chan<- struct{}
 	RestartCh        chan<- struct{}
 	UpdatePublicKeys []ed25519.PublicKey
@@ -163,6 +164,8 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	apiMux.HandleFunc("/api/update/cancel", s.handleUpdateCancel)
 	apiMux.HandleFunc("/api/star-prompt/complete", s.handleStarPromptComplete)
 	apiMux.HandleFunc("/api/logs", s.handleLogs)
+	apiMux.HandleFunc("/api/traffic", s.handleTraffic)
+	apiMux.HandleFunc("/api/traffic/toggle", s.handleTrafficToggle)
 	apiMux.HandleFunc("/api/shutdown", s.handleShutdown)
 
 	apiMux.HandleFunc("/api/vpn/pool", s.handleVPNPool)
@@ -204,6 +207,9 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 			defer s.bgWG.Done()
 			_ = s.httpSrv.Serve(ln)
 		}()
+	}
+	if s.opts.AutoAttach && s.tryAdmitBG() {
+		go s.runAutoAttachLoop(s.bgCtx)
 	}
 
 	addr := ln.Addr().String()
@@ -258,6 +264,35 @@ func (s *Server) VerifyReady(ctx context.Context, timeout time.Duration) error {
 		return fmt.Errorf("api health probe invalid JSON: %w", err)
 	}
 	return nil
+}
+
+func (s *Server) runAutoAttachLoop(ctx context.Context) {
+	defer s.bgWG.Done()
+	var limiter launcher.AutoAttachLimiter
+	watchOpts := launcher.WatchOptions{
+		Paths:         s.opts.Paths,
+		PreferredPort: s.opts.PreferredPort,
+		ExePath:       s.opts.ExePath,
+	}
+	step := func() {
+		if launcher.IsWatchProcessRunning(s.opts.Paths) {
+			return
+		}
+		if _, err := limiter.Step(ctx, watchOpts); err != nil && ctx.Err() == nil {
+			config.DefaultLogger().Log("WARN", "antigravity", "auto-attach relaunch failed: %v", err)
+		}
+	}
+	step()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			step()
+		}
+	}
 }
 
 // tryAdmitBG atomically checks shutdown state and registers a background goroutine

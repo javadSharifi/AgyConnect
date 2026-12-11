@@ -162,6 +162,7 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 	_ = cmd.Process.Release()
 
 	if len(env) > 0 && paths != nil {
+		AddAttachedPIDs(paths, []int{rootPID})
 		attached := []int{rootPID}
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
@@ -171,7 +172,7 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 			}
 			time.Sleep(200 * time.Millisecond)
 		}
-		RecordAttachedPIDs(paths, attached)
+		AddAttachedPIDs(paths, attached)
 	}
 	return nil
 }

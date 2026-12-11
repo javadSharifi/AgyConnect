@@ -21,8 +21,13 @@ import (
 
 // IsProxyHealthy checks GET /_agy_proxy_health for 200 OK and X-Agy-Proxy: 1.
 func IsProxyHealthy(port int, timeout time.Duration) bool {
+	healthy, _, _, _ := probeProxyHealth(port, timeout)
+	return healthy
+}
+
+func probeProxyHealth(port int, timeout time.Duration) (healthy bool, pid int, hasCapture bool, dirTag string) {
 	if port <= 0 {
-		return false
+		return false, 0, false, ""
 	}
 	if timeout <= 0 {
 		timeout = 150 * time.Millisecond
@@ -34,11 +39,21 @@ func IsProxyHealthy(port int, timeout time.Duration) bool {
 	defer client.CloseIdleConnections()
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/_agy_proxy_health", port))
 	if err != nil {
-		return false
+		return false, 0, false, ""
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK && resp.Header.Get("X-Agy-Proxy") == "1"
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Agy-Proxy") != "1" {
+		return false, 0, false, ""
+	}
+	if rawPID := strings.TrimSpace(resp.Header.Get("X-Agy-Proxy-PID")); rawPID != "" {
+		if parsed, convErr := strconv.Atoi(rawPID); convErr == nil && parsed > 0 {
+			pid = parsed
+		}
+	}
+	hasCapture = resp.Header.Get("X-Agy-Proxy-Capture") == "1"
+	dirTag = strings.TrimSpace(resp.Header.Get("X-Agy-Proxy-Dir"))
+	return true, pid, hasCapture, dirTag
 }
 
 // ReadPortFile reads proxy.port, returning 0 if missing or invalid.
@@ -70,12 +85,24 @@ func ReadPIDFile(path string) int {
 	return pid
 }
 
+func isHealthyPortForDir(port int, timeout time.Duration, localDir string) bool {
+	ok, _, _, remoteDir := probeProxyHealth(port, timeout)
+	if !ok {
+		return false
+	}
+	return localDir == "" || remoteDir == "" || remoteDir == localDir
+}
+
 // FindHealthyPort checks proxy.port, preferred, and optionally config.FallbackPorts concurrently.
 func FindHealthyPort(preferred int, paths *config.Paths, checkFallbacks bool) int {
-	if p := ReadPortFile(paths); p > 0 && IsProxyHealthy(p, 150*time.Millisecond) {
+	localDir := ""
+	if paths != nil {
+		localDir = config.ProxyDirTag(paths.BaseDir)
+	}
+	if p := ReadPortFile(paths); p > 0 && isHealthyPortForDir(p, 150*time.Millisecond, localDir) {
 		return p
 	}
-	if preferred > 0 && IsProxyHealthy(preferred, 150*time.Millisecond) {
+	if preferred > 0 && isHealthyPortForDir(preferred, 150*time.Millisecond, localDir) {
 		return preferred
 	}
 	if !checkFallbacks {
@@ -90,7 +117,7 @@ func FindHealthyPort(preferred int, paths *config.Paths, checkFallbacks bool) in
 		wg.Add(1)
 		go func(port int) {
 			defer wg.Done()
-			if IsProxyHealthy(port, 150*time.Millisecond) {
+			if isHealthyPortForDir(port, 150*time.Millisecond, localDir) {
 				mu.Lock()
 				if found == 0 || port < found {
 					found = port
@@ -122,11 +149,43 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 		_ = ResolveConflictingUnlockers()
 	}
 	_ = SetProxyPaused(paths, false)
-	if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
-		if st, err := sysproxy.LoadState(paths); err == nil && st.Enabled && st.Port != p {
-			_ = sysproxy.Enable(paths, "127.0.0.1", p)
+	localDir := ""
+	wasSysProxyEnabled := false
+	stoppedStale := false
+	if paths != nil {
+		localDir = config.ProxyDirTag(paths.BaseDir)
+		if st, err := sysproxy.LoadState(paths); err == nil && st.Enabled {
+			wasSysProxyEnabled = true
 		}
-		return p, nil
+	}
+	if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
+		_, remotePID, hasCapture, remoteDir := probeProxyHealth(p, 250*time.Millisecond)
+		filePID := 0
+		if paths != nil {
+			filePID = ReadPIDFile(paths.PIDFile())
+		}
+		otherDirDaemon := localDir != "" && remoteDir != "" && remoteDir != localDir
+		staleDaemon := !otherDirDaemon && (!hasCapture || (paths != nil && remotePID > 0 && (filePID == 0 || filePID != remotePID)))
+		if !otherDirDaemon && !staleDaemon {
+			if st, err := sysproxy.LoadState(paths); err == nil && st.Enabled && st.Port != p {
+				_ = sysproxy.Enable(paths, "127.0.0.1", p)
+			}
+			return p, nil
+		}
+		if staleDaemon {
+			config.LogInfo("launcher", "replacing stale/legacy proxy daemon on port %d (remote_pid=%d file_pid=%d capture=%v)", p, remotePID, filePID, hasCapture)
+			_ = StopProxyDaemon(paths, preferredPort)
+			stoppedStale = true
+			if remotePID > 0 && remotePID != os.Getpid() && PIDAlive(remotePID) {
+				_ = StopProcessTree(remotePID)
+			}
+			waitDead := time.Now().Add(2 * time.Second)
+			for time.Now().Before(waitDead) && IsProxyHealthy(p, 100*time.Millisecond) {
+				time.Sleep(50 * time.Millisecond)
+			}
+		} else {
+			config.LogInfo("launcher", "port %d belongs to another AgyConnect profile (%s); starting isolated proxy daemon", p, remoteDir)
+		}
 	}
 	if exePath == "" {
 		var err error
@@ -162,16 +221,19 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
-			if paths == nil {
+		if paths == nil {
+			if p := FindHealthyPort(preferredPort, nil, true); p > 0 {
 				return p, nil
 			}
-			caPEM := filepath.Join(paths.CADir(), "ca.pem")
-			if _, err := os.Stat(caPEM); err == nil {
-				if st, sErr := sysproxy.LoadState(paths); sErr == nil && st.Enabled && st.Port != p {
-					_ = sysproxy.Enable(paths, "127.0.0.1", p)
+		} else if p := ReadPortFile(paths); p > 0 {
+			if ok, _, _, remoteDir := probeProxyHealth(p, 150*time.Millisecond); ok && (localDir == "" || remoteDir == "" || remoteDir == localDir) {
+				caPEM := filepath.Join(paths.CADir(), "ca.pem")
+				if _, err := os.Stat(caPEM); err == nil {
+					if st, sErr := sysproxy.LoadState(paths); (stoppedStale && wasSysProxyEnabled) || (sErr == nil && st.Enabled && st.Port != p) {
+						_ = sysproxy.Enable(paths, "127.0.0.1", p)
+					}
+					return p, nil
 				}
-				return p, nil
 			}
 		}
 		time.Sleep(150 * time.Millisecond)

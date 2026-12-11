@@ -69,6 +69,24 @@ func RecordAttachedPIDs(paths *config.Paths, pids []int) {
 	_ = config.AtomicWriteFile(filepath.Join(paths.BaseDir, attachedPIDsFile), []byte(content), 0o644)
 }
 
+// AddAttachedPIDs merges pids into the live attached.pids set atomically.
+func AddAttachedPIDs(paths *config.Paths, pids []int) {
+	if paths == nil || len(pids) == 0 {
+		return
+	}
+	merged := ReadAttachedPIDs(paths)
+	for _, pid := range pids {
+		if pid > 0 && PIDAlive(pid) {
+			merged[pid] = true
+		}
+	}
+	all := make([]int, 0, len(merged))
+	for pid := range merged {
+		all = append(all, pid)
+	}
+	RecordAttachedPIDs(paths, all)
+}
+
 // ProxyEnvForPort builds the environment variables needed to attach Antigravity to the local proxy.
 func ProxyEnvForPort(port int, caOnly bool, certFile string) map[string]string {
 	env := map[string]string{
@@ -128,7 +146,9 @@ func (a *AppControllerAdapter) Relaunch(attachProxy bool) error {
 		}
 		env = ProxyEnvForPort(port, false, certPath)
 		if a.IsRunning() {
-			_ = a.Quit(5 * time.Second)
+			if !a.Quit(10 * time.Second) {
+				return fmt.Errorf("failed to quit unattached Antigravity before relaunch")
+			}
 		}
 	}
 	return LaunchAntigravity(appPath, env, a.Paths)

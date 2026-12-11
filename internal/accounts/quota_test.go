@@ -214,6 +214,70 @@ func TestScanFileRegex(t *testing.T) {
 	}
 }
 
+func TestDiscoverOAuthPairsFromDirs_IncludesLanguageServerCIDsEvenWhenAsarHasCIDs(t *testing.T) {
+	resDir := t.TempDir()
+	binDir := filepath.Join(resDir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cidSuffix := "apps.googleusercontent.com"
+	asarCID1 := "1111111111-asar1." + cidSuffix
+	asarCID2 := "2222222222-asar2." + cidSuffix
+	lsOnlyCID := "3333333333-lsonly." + cidSuffix
+	secPrefix := "GOCSPX-"
+	lsSec1 := secPrefix + "FirstSecret123456789012"
+	lsSec2 := secPrefix + "SecondSecret12345678901"
+
+	if err := os.WriteFile(filepath.Join(resDir, "app.asar"), []byte(asarCID1+" "+asarCID2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(binDir, "language_server.exe"), []byte(asarCID1+" "+lsOnlyCID+" "+lsSec1+" "+lsSec2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pairs := discoverOAuthPairsFromDirs([]string{resDir})
+	if len(pairs) != 6 {
+		t.Fatalf("expected 6 pairs (3 unique cids * 2 secrets), got %d: %+v", len(pairs), pairs)
+	}
+	// First pairs must prioritize language_server CIDs before app.asar-only CIDs.
+	if pairs[0].ClientID != asarCID1 || pairs[2].ClientID != lsOnlyCID || pairs[4].ClientID != asarCID2 {
+		t.Fatalf("unexpected pair priority ordering: %+v", pairs)
+	}
+	foundLSOnlyWithSec2 := false
+	for _, p := range pairs {
+		if p.ClientID == lsOnlyCID && p.ClientSecret == lsSec2 {
+			foundLSOnlyWithSec2 = true
+			break
+		}
+	}
+	if !foundLSOnlyWithSec2 {
+		t.Fatalf("expected pair (%s, %s) to be discovered, got %+v", lsOnlyCID, lsSec2, pairs)
+	}
+}
+
+func TestDiscoverOAuthPairsFromDirs_TrimsPackedGoBinaryGOCSPXSecrets(t *testing.T) {
+	resDir := t.TempDir()
+	binDir := filepath.Join(resDir, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cid := "1098991175725-packedcid." + "apps.googleusercontent.com"
+	realSecret := "GOCSPX-" + "AbCdEfGhIjKlMnOpQrStUvWxYz12" // exactly 35 chars
+	// Simulate Go .rdata packing another string literal immediately after the secret without NUL.
+	packedBinary := cid + "some_other_symbol" + realSecret + "https://cloudcode-pa.googleapis.com"
+	if err := os.WriteFile(filepath.Join(binDir, "language_server.exe"), []byte(packedBinary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	pairs := discoverOAuthPairsFromDirs([]string{resDir})
+	if len(pairs) == 0 {
+		t.Fatal("expected discovered pairs")
+	}
+	if pairs[0].ClientID != cid || pairs[0].ClientSecret != realSecret {
+		t.Fatalf("expected first pair to have trimmed 35-char secret %q, got %+v", realSecret, pairs[0])
+	}
+}
+
 func TestManagerRefreshAllQuotas(t *testing.T) {
 	home := t.TempDir()
 	paths := &config.Paths{BaseDir: home}

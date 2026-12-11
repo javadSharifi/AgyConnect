@@ -22,6 +22,7 @@ import (
 func newProxyCmd(opts *rootOpts) *cobra.Command {
 	var strictPort bool
 	var upstreamRaw string
+	var capture bool
 
 	cmd := &cobra.Command{
 		Use:   "proxy",
@@ -62,6 +63,7 @@ func newProxyCmd(opts *rootOpts) *cobra.Command {
 				Resolver:       netutil.NewDoHResolver(),
 				VPNNotifier:    bridge,
 				ControlHandler: bridge,
+				TrafficCapture: capture,
 			})
 			if err != nil {
 				return err
@@ -83,6 +85,7 @@ func newProxyCmd(opts *rootOpts) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&strictPort, "strict-port", false, "Fail if preferred port is unavailable")
 	cmd.Flags().StringVar(&upstreamRaw, "upstream", "", "Optional upstream proxy URL")
+	cmd.Flags().BoolVar(&capture, "capture", true, "Record redacted Antigravity traffic to antigravity-traffic.jsonl")
 	return cmd
 }
 
@@ -147,6 +150,11 @@ func newUpCmd(opts *rootOpts) *cobra.Command {
 				fmt.Println("Auto-start service enabled.")
 			}
 			if launchApp {
+				unlock, lErr := accounts.AcquireSwitchLock(cmd.Context(), paths.AccountsDir())
+				if lErr != nil {
+					return lErr
+				}
+				defer unlock()
 				ctrl := &launcher.AppControllerAdapter{Paths: paths, PreferredPort: port, ExePath: exe}
 				if err := ctrl.Relaunch(true); err != nil {
 					return err
