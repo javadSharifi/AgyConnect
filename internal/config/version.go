@@ -5,7 +5,7 @@ var (
 	Version           = "2.0.0-dev"
 	Commit            = "none"
 	DefaultRepo       = "javadSharifi/AgyConnect"
-	ReleasePublicKeys = "" // Comma-separated base64 Ed25519 public keys injected via -ldflags
+	ReleasePublicKeys = "xido6+c1HoVCGzMNEN3Dpay61X3mEYrJZE0wR2+rU1g=" // Comma-separated trusted base64 Ed25519 public keys
 )
 
 const (
