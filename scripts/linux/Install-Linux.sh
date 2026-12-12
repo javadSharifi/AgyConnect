@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Escape the Desktop Entry string layer and the quoted Exec argument.
+desktop_exec_path() {
+  local path="$1"
+  path="${path//\\/\\\\\\\\}"
+  path="${path//\"/\\\\\"}"
+  path="${path//\`/\\\\\`}"
+  path="${path//\$/\\\\\$}"
+  path="${path//%/%%}"
+  path="${path//$'\n'/\\n}"
+  path="${path//$'\r'/\\r}"
+  path="${path//$'\t'/\\t}"
+  printf '"%s"' "$path"
+}
+
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 BIN_SRC="${SCRIPT_DIR}/agyconnect"
 
@@ -34,12 +48,13 @@ fi
 # Create desktop entry so AgyConnect can be launched with one click from app menu
 DESKTOP_DIR="${HOME}/.local/share/applications"
 mkdir -p "$DESKTOP_DIR"
+EXEC_PATH="$(desktop_exec_path "$(cd -- "${INSTALL_DIR}" && pwd -P)/agyconnect")"
 cat > "${DESKTOP_DIR}/agyconnect.desktop" << DESKTOP
 [Desktop Entry]
 Type=Application
 Name=AgyConnect
 Comment=Selective MITM Proxy, Built-in VPN & Account Switcher
-Exec=${INSTALL_DIR}/agyconnect
+Exec=${EXEC_PATH}
 Icon=agyconnect
 Terminal=false
 Categories=Network;Utility;
@@ -59,12 +74,15 @@ if [ -z "$USER_DESKTOP" ] || [ "$USER_DESKTOP" = "$HOME" ]; then
   USER_DESKTOP="${HOME}/Desktop"
 fi
 if [ -d "$USER_DESKTOP" ]; then
-  cp -f "${DESKTOP_DIR}/agyconnect.desktop" "${USER_DESKTOP}/agyconnect.desktop"
-  chmod +x "${USER_DESKTOP}/agyconnect.desktop"
-  if command -v gio >/dev/null 2>&1; then
-    gio set "${USER_DESKTOP}/agyconnect.desktop" metadata::trusted true 2>/dev/null || true
+  if cp -f "${DESKTOP_DIR}/agyconnect.desktop" "${USER_DESKTOP}/agyconnect.desktop" &&
+    chmod +x "${USER_DESKTOP}/agyconnect.desktop"; then
+    if command -v gio >/dev/null 2>&1; then
+      gio set "${USER_DESKTOP}/agyconnect.desktop" metadata::trusted true 2>/dev/null || true
+    fi
+    echo "Desktop shortcut created at ${USER_DESKTOP}/agyconnect.desktop"
+  else
+    echo "Warning: could not create an executable shortcut in ${USER_DESKTOP}" >&2
   fi
-  echo "Desktop shortcut created at ${USER_DESKTOP}/agyconnect.desktop"
 fi
 
 echo "Installed AgyConnect to ${INSTALL_DIR}/agyconnect"

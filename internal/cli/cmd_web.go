@@ -11,7 +11,6 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
-	"github.com/javadSharifi/AgyConnect/v2/internal/sysproxy"
 	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
 	"github.com/spf13/cobra"
 )
@@ -94,13 +93,6 @@ func runWebSession(
 		}
 		signalStartupReady()
 	}
-	defer func() {
-		_ = sysproxy.DisableIfActive(paths)
-		shCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = srv.Close(shCtx)
-	}()
-
 	fmt.Printf("AgyConnect Web UI: %s\n", uiURL)
 	host, port, _ := net.SplitHostPort(listenAddr)
 	if uPort := extractPort(uiURL); uPort != "" {
@@ -113,19 +105,16 @@ func runWebSession(
 		_ = api.OpenBrowser(uiURL)
 	}
 
+	var restart bool
 	select {
 	case <-ctx.Done():
-		if !launcher.ServiceStatus(paths).Enabled {
-			_ = launcher.StopProxyDaemon(paths, opts.port)
-		}
-		return false, "", nil
 	case <-shutdownCh:
-		if !launcher.ServiceStatus(paths).Enabled {
-			_ = launcher.StopProxyDaemon(paths, opts.port)
-		}
-		return false, "", nil
 	case <-restartCh:
-		_ = launcher.StopProxyDaemon(paths, opts.port)
+		restart = true
+	}
+	closeUISession(srv, paths, opts.port, restart)
+	if restart {
 		return true, srv.Token(), nil
 	}
+	return false, "", nil
 }

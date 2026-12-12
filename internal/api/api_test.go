@@ -1364,7 +1364,7 @@ func TestTrafficEndpointsLifecycle(t *testing.T) {
 	var tog map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&tog)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || tog["enabled"] != false {
+	if resp.StatusCode != http.StatusOK || tog["paused"] != true || tog["enabled"] != nil {
 		t.Fatalf("unexpected toggle response: status=%d body=%+v", resp.StatusCode, tog)
 	}
 
@@ -1375,6 +1375,13 @@ func TestTrafficEndpointsLifecycle(t *testing.T) {
 	resp, err = client.Do(req)
 	if err != nil {
 		t.Fatal(err)
+	}
+	var resumed map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&resumed); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resumed["paused"] != false || resumed["enabled"] != nil {
+		t.Fatalf("unexpected resume response: status=%d body=%+v", resp.StatusCode, resumed)
 	}
 	resp.Body.Close()
 
@@ -1388,7 +1395,7 @@ func TestTrafficEndpointsLifecycle(t *testing.T) {
 	var list map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&list)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || list["enabled"] != true {
+	if resp.StatusCode != http.StatusOK || list["paused"] != false || list["enabled"] != nil {
 		t.Fatalf("unexpected /api/traffic response: status=%d body=%+v", resp.StatusCode, list)
 	}
 	if entries, ok := list["entries"].([]any); !ok || len(entries) != 0 {

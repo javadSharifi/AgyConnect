@@ -92,7 +92,7 @@ func WatchStep(ctx context.Context, opts WatchOptions) (bool, error) {
 	if hasAccountRollbackMarker(opts.Paths) {
 		return false, nil
 	}
-	unattached := FindUnattachedAntigravity(opts.Paths)
+	unattached := findUnattachedAntigravity(opts.Paths, true)
 	if len(unattached) == 0 {
 		return false, nil
 	}
@@ -103,6 +103,9 @@ func WatchStep(ctx context.Context, opts WatchOptions) (bool, error) {
 
 	port, err := StartProxyDaemon(ctx, opts.Paths, opts.PreferredPort, opts.ExePath)
 	if err != nil {
+		return false, err
+	}
+	if err := ctx.Err(); err != nil {
 		return false, err
 	}
 	var certFile string

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -17,8 +18,8 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
 
-func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
-	paths, _ := config.ResolvePaths(t.TempDir())
+func newTrafficMITMClient(t *testing.T, paths *config.Paths, capture bool, handler http.HandlerFunc) (*http.Client, string) {
+	t.Helper()
 	caMgr, err := ca.NewManager(paths)
 	if err != nil {
 		t.Fatal(err)
@@ -27,18 +28,8 @@ func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		switch r.URL.Path {
-		case "/v1internal:loadCodeAssist":
-			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"aicode-consumers","ineligibleTiers":["x"],"access_token":"ya29.supersecret"}`))
-		case "/v1internal:retrieveUserQuotaSummary":
-			_, _ = w.Write([]byte(`{"groups":[{"displayName":"Gemini","buckets":[{"bucketId":"gemini-5h","remainingFraction":0.76}]}]}`))
-		default:
-			w.WriteHeader(http.StatusNotFound)
-		}
-	}))
-	defer upstream.Close()
+	upstream := httptest.NewTLSServer(handler)
+	t.Cleanup(upstream.Close)
 
 	u, _ := url.Parse(upstream.URL)
 	srv, err := NewServer(caMgr, Options{
@@ -47,17 +38,17 @@ func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
 		InterceptHosts:    map[string]bool{u.Hostname(): true},
 		InterceptAnyPort:  true,
 		UpstreamTLSConfig: &tls.Config{InsecureSkipVerify: true},
-		TrafficCapture:    true,
+		TrafficCapture:    capture,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	t.Cleanup(cancel)
 	if err := srv.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	t.Cleanup(func() { _ = srv.Close() })
 
 	proxyURL, _ := url.Parse("http://127.0.0.1:" + strings.Split(srv.ln.Addr().String(), ":")[1])
 	client := &http.Client{
@@ -68,6 +59,68 @@ func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
 		},
 	}
 
+	return client, upstream.URL
+}
+
+func TestMITMStreamWithoutCapture(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		capture bool
+		paused  bool
+		chunked bool
+	}{
+		{name: "capture disabled with content length"},
+		{name: "capture paused with chunked response", capture: true, paused: true, chunked: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			paths, _ := config.ResolvePaths(t.TempDir())
+			if tc.paused {
+				if err := SetTrafficPaused(paths, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			const body = "streamed response"
+			client, upstreamURL := newTrafficMITMClient(t, paths, tc.capture, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tc.chunked {
+					w.(http.Flusher).Flush()
+				} else {
+					w.Header().Set("Content-Length", "17")
+				}
+				_, _ = io.WriteString(w, body)
+			}))
+			resp, err := client.Get(upstreamURL + "/stream")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			got, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != http.StatusOK || string(got) != body {
+				t.Fatalf("stream response = (%d, %q, %v)", resp.StatusCode, got, err)
+			}
+			if chunked := len(resp.TransferEncoding) > 0 && resp.TransferEncoding[0] == "chunked"; chunked != tc.chunked {
+				t.Fatalf("Transfer-Encoding = %v, want chunked=%v", resp.TransferEncoding, tc.chunked)
+			}
+			if entries, err := TailTrafficLog(paths, 1); err != nil || len(entries) != 0 {
+				t.Fatalf("capture inactive, got %d log entries, err=%v", len(entries), err)
+			}
+		})
+	}
+}
+
+func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	client, upstreamURL := newTrafficMITMClient(t, paths, true, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Location", "/result?code=sample-response-code")
+		switch r.URL.Path {
+		case "/v1internal:loadCodeAssist":
+			_, _ = w.Write([]byte(`{"cloudaicompanionProject":"aicode-consumers","ineligibleTiers":["x"],"access_token":"ya29.supersecret"}`))
+		case "/v1internal:retrieveUserQuotaSummary":
+			_, _ = w.Write([]byte(`{"groups":[{"displayName":"Gemini","buckets":[{"bucketId":"gemini-5h","remainingFraction":0.76}]}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
 	for _, ep := range []struct {
 		path string
 		body string
@@ -75,9 +128,10 @@ func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
 		{"/v1internal:loadCodeAssist", `{"metadata":{"ideType":"ANTIGRAVITY"},"refresh_token":"1//secret-rt"}`},
 		{"/v1internal:retrieveUserQuotaSummary", `{"project":"aicode-consumers"}`},
 	} {
-		req, _ := http.NewRequest(http.MethodPost, upstream.URL+ep.path, strings.NewReader(ep.body))
+		req, _ := http.NewRequest(http.MethodPost, upstreamURL+ep.path, strings.NewReader(ep.body))
 		req.Header.Set("Authorization", "Bearer ya29.live-bearer-secret")
 		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Referer", "https://example.test/?api_key=sample-referrer-key")
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatalf("POST %s: %v", ep.path, err)
@@ -90,6 +144,7 @@ func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
 	}
 
 	var entries []TrafficEntry
+	var err error
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		entries, err = TailTrafficLog(paths, 20)
@@ -120,6 +175,16 @@ func TestTrafficRecorder_CapturesAndRedactsMITMStreams(t *testing.T) {
 		t.Fatalf("expected quota response body captured, got %q", entries[1].RespBody)
 	}
 
+	raw, err := os.ReadFile(paths.TrafficLogFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"ya29.supersecret", "1//secret-rt", "sample-response-code", "sample-referrer-key"} {
+		if strings.Contains(string(raw), secret) {
+			t.Error("unredacted credentials were written to the traffic log")
+		}
+	}
+
 	// Verify pause marker disables recording.
 	if err := SetTrafficPaused(paths, true); err != nil {
 		t.Fatal(err)
@@ -148,7 +213,7 @@ func TestTrafficRedactionAndFilteredTail(t *testing.T) {
 	if strings.Contains(rp, "ya29.abc") || strings.Contains(rp, "GOCSPX-") || !strings.Contains(rp, "safe=1") {
 		t.Fatalf("unexpected redactPath result: %q", rp)
 	}
-	rb, _ := redactBodyText([]byte("grant_type=refresh_token&refresh_token=1%2F%2Fsecret-rt&client_secret=GOCSPX-abc12345678901234567890"), "")
+	rb, _ := redactBodyText([]byte("grant_type=refresh_token&refresh_token=1%2F%2Fsecret-rt&client_secret=GOCSPX-abc12345678901234567890"), "", "")
 	if strings.Contains(rb, "secret-rt") || strings.Contains(rb, "GOCSPX-") || !strings.Contains(rb, "grant_type=refresh_token") {
 		t.Fatalf("unexpected redactBodyText form result: %q", rb)
 	}
@@ -296,5 +361,38 @@ func TestTrafficRecorder_SkipsPrivateHostPlainHTTPErrors(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("expected private/local plain HTTP errors not to be recorded, got %+v", entries)
+	}
+}
+
+func TestTrafficRedactionCoversCredentialKeysAndBoundaries(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, safe string
+	}{
+		{"JSON", `{"password":"sample-value","nested":{"api_key":42,"t\u006fken":"sample-value","secret":["sample-value"]},"safe":1}`, `"safe":1`},
+		{"form", "password=sample-value&%61pi_key=sample-value&token=sample-value&secret=sample-value&safe=1", "safe=1"},
+		{"incomplete JSON", `{"password":"sample-value`, ""},
+		{"capture boundary", `{"padding":"` + strings.Repeat("x", maxCaptureBodyBytes-38) + `","id_token":"sample-value"}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := redactBodyText([]byte(tc.body), "", "")
+			if strings.Contains(got, "sample-value") || strings.Contains(got, "42") || !strings.Contains(got, tc.safe) {
+				t.Errorf("unsafe or missing body data (length %d)", len(got))
+			}
+		})
+	}
+}
+
+func TestTrafficRedactionCoversURLs(t *testing.T) {
+	const credential = "sample-value"
+	if got := redactPath("/x?access_token=" + credential + "&bad=one;two"); got != "/x" {
+		t.Errorf("path with malformed query = %q, want /x", got)
+	}
+	hdr := redactHeaders(http.Header{
+		"Referer":   {"https://example.test/?access_token=" + credential},
+		"Location":  {"/callback?code=" + credential},
+		"X-Request": {"request-id"},
+	})
+	if strings.Contains(hdr["Referer"], credential) || strings.Contains(hdr["Location"], credential) || hdr["X-Request"] != "request-id" {
+		t.Errorf("unsafe or missing headers: %v", hdr)
 	}
 }

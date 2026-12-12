@@ -199,7 +199,15 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 			}
 		}
 	}
-	acctIdx := len(steps)
+	if accounts.IsQuotaRefreshDeferred(acctStep.Summary) {
+		acctStep.ErrorDetail = &accounts.GoogleAPIError{
+			Code:        accounts.ErrCodeAuthInvalid,
+			Category:    accounts.ErrCategoryAuth,
+			Message:     acctStep.Summary,
+			Explanation: "Stored access token has expired and AgyConnect defers OAuth refresh while Antigravity owns the running session.",
+			Suggestion:  "Close Antigravity briefly and re-run diagnostics or Refresh Credits to refresh and cache a new access token.",
+		}
+	}
 	steps = append(steps, acctStep)
 
 	// 6. Antigravity Language Server Log Inspection
@@ -212,10 +220,9 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 		LatencyMs: time.Since(lsStart).Milliseconds(),
 		Summary:   "language_server.log not found (IDE not launched yet)",
 	}
-	var lsSum launcher.LSLogSummary
 	if lsPath != "" {
 		if lsLines, err := launcher.TailAntigravityLSLog(lsPath, 200); err == nil {
-			lsSum = launcher.AnalyzeAntigravityLSLog(lsLines)
+			lsSum := launcher.AnalyzeAntigravityLSLog(lsLines)
 			lsStep.LatencyMs = time.Since(lsStart).Milliseconds()
 			lsStep.Summary = lsSum.Summary
 			if lsSum.IssueCode != "" {
@@ -240,21 +247,6 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 					Explanation: lsSum.Summary,
 					Suggestion:  lsSum.Suggestion,
 				}
-			}
-		}
-	}
-	if !steps[acctIdx].OK && accounts.IsQuotaRefreshDeferred(steps[acctIdx].Summary) && active.SignedIn && (doc == nil || doc.Healthy) {
-		if lsSum.Found && !lsSum.NotLoggedIn && !lsSum.Unauthorized401 && !lsSum.UnsupportedLocation {
-			steps[acctIdx].OK = true
-			steps[acctIdx].Summary = "Live Antigravity session active (OAuth refresh deferred while Antigravity is running)"
-			steps[acctIdx].ErrorDetail = nil
-		} else {
-			steps[acctIdx].ErrorDetail = &accounts.GoogleAPIError{
-				Code:        accounts.ErrCodeAuthInvalid,
-				Category:    accounts.ErrCategoryAuth,
-				Message:     steps[acctIdx].Summary,
-				Explanation: "Stored access token has expired and AgyConnect defers OAuth refresh while Antigravity owns the running session.",
-				Suggestion:  "Close Antigravity briefly and re-run diagnostics or Refresh Credits to refresh and cache a new access token.",
 			}
 		}
 	}

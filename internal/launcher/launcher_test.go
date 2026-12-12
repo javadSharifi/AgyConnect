@@ -88,6 +88,20 @@ func TestIsProxyHealthyFindPortAndStopCleanup(t *testing.T) {
 		t.Fatalf("FindHealthyPort = %d, want %d", p, srv.Port())
 	}
 
+	// An alias should discover the same running profile without changing path spelling.
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(paths.BaseDir, alias); err == nil {
+		aliasPaths, err := config.ResolvePaths(alias)
+		if err != nil || aliasPaths.BaseDir != alias {
+			t.Fatalf("ResolvePaths alias = %v, %v", aliasPaths, err)
+		}
+		if p := FindHealthyPort(srv.Port(), aliasPaths, false); p != srv.Port() {
+			t.Errorf("FindHealthyPort via alias = %d, want %d", p, srv.Port())
+		}
+	} else if runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+
 	// Verify StopProxyDaemon cleans up proxy.pid, proxy.port, and proxy.token.
 	_ = srv.Close()
 	_ = os.WriteFile(paths.PIDFile(), []byte("99999999"), 0o644)

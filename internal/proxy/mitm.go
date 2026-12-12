@@ -412,11 +412,13 @@ func (s *Server) forwardMITMStream(ctx context.Context, clientTLS *tls.Conn, req
 		s.notifySuccess(gen)
 	}
 
+	var captureWriter io.Writer
 	if captureOn {
 		respCap = &limitedCaptureBuffer{limit: maxCaptureBodyBytes + 1}
+		captureWriter = respCap
 	}
 	clientWantsKeepAlive := !req.Close && !strings.EqualFold(req.Header.Get("Connection"), "close") && resp.ContentLength >= 0
-	streamErr := writeStreamingResponse(clientTLS, resp, clientWantsKeepAlive, respCap)
+	streamErr := writeStreamingResponse(clientTLS, resp, clientWantsKeepAlive, captureWriter)
 	if streamErr != nil {
 		config.DefaultLogger().Log("WARN", "route", "MITM stream interrupted host=%s path=%s err=%q", host, req.URL.Path, streamErr.Error())
 		s.notifyFailure(gen, streamErr.Error())
@@ -438,7 +440,7 @@ type captureReadCloser struct {
 }
 
 func (c *captureReadCloser) Read(p []byte) (int, error) { return c.r.Read(p) }
-func (c *captureReadCloser) Close() error              { return c.c.Close() }
+func (c *captureReadCloser) Close() error               { return c.c.Close() }
 
 func readCaptureBytes(capBuf *limitedCaptureBuffer) ([]byte, bool) {
 	if capBuf == nil {
@@ -462,20 +464,21 @@ func (s *Server) recordMITMTraffic(
 	if !s.traffic.Enabled() {
 		return
 	}
-	var reqEnc, respEnc, method, reqPath string
+	var method, reqPath string
 	if req != nil {
 		method = req.Method
 		reqPath = redactPath(req.URL.RequestURI())
-		reqEnc = req.Header.Get("Content-Encoding")
 	}
-	if respHdr != nil {
-		respEnc = respHdr.Get("Content-Encoding")
+	var reqText, respText string
+	if !reqCapTrunc {
+		reqText, reqCapTrunc = redactBodyText(reqBytes, reqHdr.Get("Content-Encoding"), reqHdr.Get("Content-Type"))
 	}
-	reqText, reqBodyTrunc := redactBodyText(reqBytes, reqEnc)
-	respText, respBodyTrunc := redactBodyText(respBytes, respEnc)
+	if !respCapTrunc {
+		respText, respCapTrunc = redactBodyText(respBytes, respHdr.Get("Content-Encoding"), respHdr.Get("Content-Type"))
+	}
 	errMsg := ""
 	if err != nil {
-		errMsg = err.Error()
+		errMsg = redactTrafficError(err)
 	}
 	s.traffic.Record(TrafficEntry{
 		Kind:          kind,
@@ -490,8 +493,8 @@ func (s *Server) recordMITMTraffic(
 		RespHeaders:   redactHeaders(respHdr),
 		ReqBody:       reqText,
 		RespBody:      respText,
-		ReqTruncated:  reqBodyTrunc || reqCapTrunc,
-		RespTruncated: respBodyTrunc || respCapTrunc,
+		ReqTruncated:  reqCapTrunc,
+		RespTruncated: respCapTrunc,
 	})
 }
 
@@ -501,7 +504,7 @@ func (s *Server) recordConnectTraffic(host string, port int, status int, start t
 	}
 	errMsg := ""
 	if err != nil {
-		errMsg = err.Error()
+		errMsg = redactTrafficError(err)
 	}
 	s.traffic.Record(TrafficEntry{
 		Kind:      "connect",

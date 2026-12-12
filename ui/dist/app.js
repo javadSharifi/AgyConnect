@@ -2084,10 +2084,10 @@
       if (pathEl) pathEl.textContent = res.file ? `(${res.file})` : "";
       const toggleBtn = document.getElementById("btn-traffic-toggle");
       if (toggleBtn) {
-        const key = res.enabled ? "diag.trafficPause" : "diag.trafficResume";
+        const key = res.paused ? "diag.trafficResume" : "diag.trafficPause";
         toggleBtn.dataset.i18n = key;
         toggleBtn.textContent = t(key);
-        toggleBtn.dataset.enabled = res.enabled ? "1" : "0";
+        toggleBtn.dataset.paused = res.paused ? "1" : "0";
       }
       const entries = (res.entries || []).slice().reverse();
       outEl.innerHTML = entries.length
@@ -2108,9 +2108,9 @@
   document.getElementById("btn-refresh-traffic")?.addEventListener("click", () => refreshTraffic(true));
   document.getElementById("btn-traffic-toggle")?.addEventListener("click", async (ev) => {
     const btn = ev.currentTarget;
-    const currentlyEnabled = btn.dataset.enabled !== "0";
+    const currentlyPaused = btn.dataset.paused === "1";
     try {
-      await api("/api/traffic/toggle", { method: "POST", body: JSON.stringify({ paused: currentlyEnabled }) });
+      await api("/api/traffic/toggle", { method: "POST", body: JSON.stringify({ paused: !currentlyPaused }) });
       await refreshTraffic(true);
     } catch (e) { toast(e.message, true); }
   });

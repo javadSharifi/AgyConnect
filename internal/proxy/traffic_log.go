@@ -2,15 +2,8 @@ package proxy
 
 import (
 	"bytes"
-	"compress/flate"
-	"compress/gzip"
-	"compress/zlib"
 	"encoding/json"
-	"io"
-	"net/http"
-	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,44 +13,9 @@ import (
 )
 
 const (
-	maxTrafficLogBytes    = 8 * 1024 * 1024
-	maxCaptureBodyBytes   = 64 * 1024
-	trafficPauseCheckTTL  = 500 * time.Millisecond
-)
-
-var (
-	sensitiveHeaderNames = map[string]bool{
-		"authorization":       true,
-		"proxy-authorization": true,
-		"cookie":              true,
-		"set-cookie":          true,
-		"x-api-key":           true,
-		"x-goog-api-key":      true,
-		"x-agy-token":         true,
-	}
-	bearerTokenRe     = regexp.MustCompile(`(?i)\b(ya29\.[A-Za-z0-9._-]+|1//[A-Za-z0-9._-]+|GOCSPX-[A-Za-z0-9_-]+)\b`)
-	urlEncodedTokenRe = regexp.MustCompile(`(?i)\b(1%2F%2F[A-Za-z0-9._%-]+)\b`)
-	jsonSecretKeyRe   = regexp.MustCompile(`(?i)"(access_token|accessToken|refresh_token|refreshToken|id_token|idToken|client_secret|clientSecret|oauth_token|oauthToken)"\s*:\s*"((?:[^"\\]|\\.)*)"`)
-	formSecretKeyRe   = regexp.MustCompile(`(?i)(^|[&\s])(access_token|accessToken|refresh_token|refreshToken|id_token|idToken|client_secret|clientSecret|oauth_token|oauthToken)=([^&\s]*)`)
-	sensitiveQueryKey = map[string]bool{
-		"access_token":  true,
-		"accesstoken":   true,
-		"refresh_token": true,
-		"refreshtoken":  true,
-		"id_token":      true,
-		"idtoken":       true,
-		"client_secret": true,
-		"clientsecret":  true,
-		"oauth_token":   true,
-		"oauthtoken":    true,
-		"api_key":       true,
-		"apikey":        true,
-		"key":           true,
-		"token":         true,
-		"secret":        true,
-		"code":          true,
-		"password":      true,
-	}
+	maxTrafficLogBytes   = 8 * 1024 * 1024
+	maxCaptureBodyBytes  = 64 * 1024
+	trafficPauseCheckTTL = 500 * time.Millisecond
 )
 
 // TrafficEntry represents a single recorded Antigravity proxy/MITM event.
@@ -201,6 +159,7 @@ func TailTrafficLogFiltered(paths *config.Paths, limit int, filter string) ([]Tr
 		if json.Unmarshal([]byte(line), &e) != nil {
 			continue
 		}
+		redactStoredTraffic(&e)
 		if f != "" && !matchesTrafficFilter(e, f) {
 			continue
 		}
@@ -233,96 +192,6 @@ func ClearTrafficLog(paths *config.Paths) error {
 		return nil
 	}
 	return err
-}
-
-func redactHeaders(hdr http.Header) map[string]string {
-	if len(hdr) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(hdr))
-	for k, vals := range hdr {
-		if sensitiveHeaderNames[strings.ToLower(k)] {
-			out[k] = "[REDACTED]"
-			continue
-		}
-		out[k] = strings.Join(vals, ", ")
-	}
-	return out
-}
-
-func redactPath(rawURI string) string {
-	if rawURI == "" {
-		return ""
-	}
-	s := rawURI
-	if idx := strings.IndexByte(s, '?'); idx >= 0 {
-		base := s[:idx]
-		rawQuery := s[idx+1:]
-		if vals, err := url.ParseQuery(rawQuery); err == nil {
-			changed := false
-			for k := range vals {
-				if sensitiveQueryKey[strings.ToLower(k)] {
-					vals.Set(k, "[REDACTED]")
-					changed = true
-				}
-			}
-			if changed {
-				s = base + "?" + vals.Encode()
-			}
-		}
-	}
-	s = urlEncodedTokenRe.ReplaceAllString(s, "[REDACTED]")
-	s = bearerTokenRe.ReplaceAllString(s, "[REDACTED]")
-	return s
-}
-
-func redactBodyText(raw []byte, contentEncoding string) (string, bool) {
-	if len(raw) == 0 {
-		return "", false
-	}
-	plain := decodeCaptureEncoding(raw, contentEncoding)
-	truncated := len(plain) > maxCaptureBodyBytes
-	if truncated {
-		plain = plain[:maxCaptureBodyBytes]
-	}
-	s := string(plain)
-	s = jsonSecretKeyRe.ReplaceAllString(s, `"$1":"[REDACTED]"`)
-	s = formSecretKeyRe.ReplaceAllString(s, `$1$2=[REDACTED]`)
-	s = urlEncodedTokenRe.ReplaceAllString(s, "[REDACTED]")
-	s = bearerTokenRe.ReplaceAllString(s, "[REDACTED]")
-	return s, truncated
-}
-
-func decodeCaptureEncoding(raw []byte, enc string) []byte {
-	switch strings.ToLower(strings.TrimSpace(enc)) {
-	case "gzip", "x-gzip":
-		gr, err := gzip.NewReader(bytes.NewReader(raw))
-		if err != nil {
-			return raw
-		}
-		defer gr.Close()
-		out, err := io.ReadAll(io.LimitReader(gr, maxCaptureBodyBytes+1))
-		if err != nil && len(out) == 0 {
-			return raw
-		}
-		return out
-	case "deflate":
-		if zr, err := zlib.NewReader(bytes.NewReader(raw)); err == nil {
-			defer zr.Close()
-			if out, rErr := io.ReadAll(io.LimitReader(zr, maxCaptureBodyBytes+1)); rErr == nil || len(out) > 0 {
-				return out
-			}
-		}
-		fr := flate.NewReader(bytes.NewReader(raw))
-		defer fr.Close()
-		out, err := io.ReadAll(io.LimitReader(fr, maxCaptureBodyBytes+1))
-		if err != nil && len(out) == 0 {
-			return raw
-		}
-		return out
-	default:
-		return raw
-	}
 }
 
 type limitedCaptureBuffer struct {

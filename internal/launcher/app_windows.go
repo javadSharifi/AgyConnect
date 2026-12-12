@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
+	"golang.org/x/sys/windows"
 )
 
 const (
@@ -119,6 +120,10 @@ func ListAntigravityProcessPairs() [][2]int {
 }
 
 func listWindowsProcessSnapshot() ([][2]int, map[int]int) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		return nil, nil
+	}
 	snap, _, _ := procCreateToolhelpSnapshot.Call(th32csSnapProcess, 0)
 	if snap == 0 || snap == ^uintptr(0) {
 		return nil, nil
@@ -141,7 +146,7 @@ func listWindowsProcessSnapshot() ([][2]int, map[int]int) {
 			parentOf[pid] = ppid
 		}
 		exe := strings.ToLower(syscall.UTF16ToString(pe.ExeFile[:]))
-		if exe == "antigravity.exe" {
+		if exe == "antigravity.exe" && windowsProcessOwnedBy(pe.ProcessID, user.User.Sid) {
 			pairs = append(pairs, [2]int{pid, ppid})
 		}
 		pe.Size = uint32(unsafe.Sizeof(pe))
@@ -203,15 +208,14 @@ func StopProcessTree(pid int) error {
 	return cmd.Run()
 }
 
-// FindUnattachedAntigravity returns root PIDs of Antigravity instances not attached to the proxy.
-func FindUnattachedAntigravity(paths *config.Paths) []int {
+func findUnattachedAntigravity(paths *config.Paths, persist bool) []int {
 	pairs, parentOf := listWindowsProcessSnapshot()
 	if len(pairs) == 0 {
 		return nil
 	}
 	attached := ReadAttachedPIDs(paths)
 	unattached, updatedAttached, changed := findUnattachedFromSnapshot(pairs, parentOf, attached)
-	if changed {
+	if persist && changed {
 		var list []int
 		for pid := range updatedAttached {
 			list = append(list, pid)

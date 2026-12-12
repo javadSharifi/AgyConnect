@@ -62,16 +62,36 @@ func ListAntigravityPIDs() []int {
 		if err != nil || pid <= 0 || pid == self {
 			continue
 		}
-		exePath, _ := os.Readlink(filepath.Join("/proc", e.Name(), "exe"))
+		procDir := filepath.Join("/proc", e.Name())
+		if !isCurrentLinuxUserProcess(procDir) {
+			continue
+		}
+		exePath, _ := os.Readlink(filepath.Join(procDir, "exe"))
 		exePath = strings.TrimSuffix(exePath, " (deleted)")
 		exeBase := strings.ToLower(filepath.Base(exePath))
-		commBytes, _ := os.ReadFile(filepath.Join("/proc", e.Name(), "comm"))
+		commBytes, _ := os.ReadFile(filepath.Join(procDir, "comm"))
 		comm := strings.ToLower(strings.TrimSpace(string(commBytes)))
 		if exeBase == targetBase || comm == targetBase {
 			pids = append(pids, pid)
 		}
 	}
 	return pids
+}
+
+// Use the real UID from status. The ownership of /proc/PID itself changes
+// for non-dumpable processes, even when the process still belongs to this user.
+func isCurrentLinuxUserProcess(procDir string) bool {
+	status, err := os.ReadFile(filepath.Join(procDir, "status"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		if uids, ok := strings.CutPrefix(line, "Uid:"); ok {
+			fields := strings.Fields(uids)
+			return len(fields) > 0 && fields[0] == strconv.Itoa(os.Getuid())
+		}
+	}
+	return false
 }
 
 // PIDAlive reports whether pid is alive on Linux.
@@ -95,8 +115,7 @@ func StopProcessTree(pid int) error {
 	return nil
 }
 
-// FindUnattachedAntigravity returns PIDs not attached to the proxy.
-func FindUnattachedAntigravity(paths *config.Paths) []int {
+func findUnattachedAntigravity(paths *config.Paths, _ bool) []int {
 	pids := ListAntigravityPIDs()
 	if len(pids) == 0 {
 		return nil

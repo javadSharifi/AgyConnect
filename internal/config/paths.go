@@ -77,6 +77,9 @@ func ProxyDirTag(baseDir string) string {
 	if clean == "" || clean == "." {
 		return ""
 	}
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		clean = resolved
+	}
 	sum := sha256.Sum256([]byte(clean))
 	return hex.EncodeToString(sum[:6])
 }

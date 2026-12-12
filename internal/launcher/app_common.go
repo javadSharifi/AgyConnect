@@ -87,6 +87,11 @@ func AddAttachedPIDs(paths *config.Paths, pids []int) {
 	RecordAttachedPIDs(paths, all)
 }
 
+// FindUnattachedAntigravity reports unattached processes without updating launch records.
+func FindUnattachedAntigravity(paths *config.Paths) []int {
+	return findUnattachedAntigravity(paths, false)
+}
+
 // ProxyEnvForPort builds the environment variables needed to attach Antigravity to the local proxy.
 func ProxyEnvForPort(port int, caOnly bool, certFile string) map[string]string {
 	env := map[string]string{

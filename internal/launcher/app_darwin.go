@@ -54,7 +54,7 @@ func darwinAppName() string {
 
 // ListAntigravityPIDs returns PIDs of running Antigravity processes.
 func ListAntigravityPIDs() []int {
-	out, err := exec.Command("pgrep", "-x", darwinAppName()).Output()
+	out, err := exec.Command("pgrep", "-U", strconv.Itoa(os.Getuid()), "-x", darwinAppName()).Output()
 	if err != nil {
 		return nil
 	}
@@ -119,8 +119,7 @@ func StopProcessTree(pid int) error {
 	return nil
 }
 
-// FindUnattachedAntigravity returns PIDs not attached to the proxy.
-func FindUnattachedAntigravity(paths *config.Paths) []int {
+func findUnattachedAntigravity(paths *config.Paths, _ bool) []int {
 	pids := ListAntigravityPIDs()
 	if len(pids) == 0 {
 		return nil
@@ -143,7 +142,7 @@ func FindUnattachedAntigravity(paths *config.Paths) []int {
 
 func listAntigravityAppProcessPIDs() []int {
 	pattern := "/" + darwinAppName() + ".app/Contents/"
-	out, err := exec.Command("pgrep", "-f", pattern).Output()
+	out, err := exec.Command("pgrep", "-U", strconv.Itoa(os.Getuid()), "-f", pattern).Output()
 	if err != nil {
 		return nil
 	}
@@ -158,13 +157,17 @@ func listAntigravityAppProcessPIDs() []int {
 
 // QuitAntigravity quits Antigravity gracefully via osascript, falling back to SIGTERM then pkill -9.
 func QuitAntigravity(timeout time.Duration) bool {
+	if len(ListAntigravityPIDs()) == 0 && len(listAntigravityAppProcessPIDs()) == 0 {
+		return true
+	}
+	uid := strconv.Itoa(os.Getuid())
 	appName := darwinAppName()
 	waitUntil := timeout
 	if err := exec.Command("osascript", "-e", fmt.Sprintf(`tell application %q to quit`, appName)).Run(); err != nil {
 		// Without macOS Automation permission (-1743), osascript fails immediately;
 		// send SIGTERM and wait up to 3s instead of stalling the full timeout.
-		_ = exec.Command("pkill", "-TERM", "-x", appName).Run()
-		_ = exec.Command("pkill", "-TERM", "-f", "/"+appName+".app/Contents/").Run()
+		_ = exec.Command("pkill", "-TERM", "-U", uid, "-x", appName).Run()
+		_ = exec.Command("pkill", "-TERM", "-U", uid, "-f", "/"+appName+".app/Contents/").Run()
 		if waitUntil > 3*time.Second {
 			waitUntil = 3 * time.Second
 		}
@@ -176,8 +179,8 @@ func QuitAntigravity(timeout time.Duration) bool {
 		}
 		time.Sleep(150 * time.Millisecond)
 	}
-	_ = exec.Command("pkill", "-9", "-x", appName).Run()
-	_ = exec.Command("pkill", "-9", "-f", "/"+appName+".app/Contents/").Run()
+	_ = exec.Command("pkill", "-9", "-U", uid, "-x", appName).Run()
+	_ = exec.Command("pkill", "-9", "-U", uid, "-f", "/"+appName+".app/Contents/").Run()
 	killDeadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(killDeadline) {
 		if len(ListAntigravityPIDs()) == 0 && len(listAntigravityAppProcessPIDs()) == 0 {

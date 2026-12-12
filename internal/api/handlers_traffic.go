@@ -29,7 +29,7 @@ func (s *Server) handleTraffic(w http.ResponseWriter, r *http.Request) {
 			filePath = s.opts.Paths.TrafficLogFile()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"enabled": !proxy.IsTrafficPaused(s.opts.Paths),
+			"paused":  proxy.IsTrafficPaused(s.opts.Paths),
 			"file":    filePath,
 			"entries": entries,
 		})
@@ -64,7 +64,7 @@ func (s *Server) handleTrafficToggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":      true,
-		"enabled": !paused,
+		"ok":     true,
+		"paused": paused,
 	})
 }
