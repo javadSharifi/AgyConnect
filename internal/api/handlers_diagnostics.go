@@ -204,7 +204,7 @@ func (s *Server) handleGoogleDiagnostics(w http.ResponseWriter, r *http.Request)
 			Code:        accounts.ErrCodeAuthInvalid,
 			Category:    accounts.ErrCategoryAuth,
 			Message:     acctStep.Summary,
-			Explanation: "Stored access token has expired and AgyConnect defers OAuth refresh while Antigravity owns the running session.",
+			Explanation: "OAuth refresh is required but deferred while Antigravity owns the running session.",
 			Suggestion:  "Close Antigravity briefly and re-run diagnostics or Refresh Credits to refresh and cache a new access token.",
 		}
 	}

@@ -218,9 +218,11 @@ func findUnattachedAntigravity(paths *config.Paths, persist bool) []int {
 	if persist && changed {
 		var list []int
 		for pid := range updatedAttached {
-			list = append(list, pid)
+			if !attached[pid] {
+				list = append(list, pid)
+			}
 		}
-		RecordAttachedPIDs(paths, list)
+		AddAttachedPIDs(paths, list)
 	}
 	return unattached
 }

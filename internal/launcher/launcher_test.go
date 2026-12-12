@@ -491,3 +491,27 @@ func TestIsAccountOperationActive_DetectsRollbackMarker(t *testing.T) {
 		t.Fatal("expected isAccountOperationActive=false after .rollback.json removed")
 	}
 }
+
+func TestAddAttachedPIDsWaitsForProfileFileLock(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	unlock, err := acquireGlobalTakeoverLock(context.Background(), filepath.Join(paths.BaseDir, "attached.pids.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		AddAttachedPIDs(paths, []int{os.Getpid()})
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Error("attachment merge completed while another writer held the profile lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	unlock()
+	<-done
+	if !ReadAttachedPIDs(paths)[os.Getpid()] {
+		t.Fatal("attachment was not recorded after releasing the profile lock")
+	}
+}

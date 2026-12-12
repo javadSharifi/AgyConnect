@@ -396,3 +396,32 @@ func TestTrafficRedactionCoversURLs(t *testing.T) {
 		t.Errorf("unsafe or missing headers: %v", hdr)
 	}
 }
+
+func TestTrafficRedactsPlaintextCredentialLines(t *testing.T) {
+	body := []byte("status=ok\nrefresh_token=sample-value\nresult=success")
+	for _, contentType := range []string{"text/plain; charset=utf-8", ""} {
+		got, _ := redactBodyText(body, "", contentType)
+		if strings.Contains(got, "sample-value") || !strings.Contains(got, "status=ok") || !strings.Contains(got, "result=success") {
+			t.Errorf("unsafe or missing plaintext data for %q", contentType)
+		}
+	}
+}
+
+func TestTrafficTailRetainsDecodedJSONScalarBodies(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	body := `"a=%zz"`
+	recorder := NewTrafficRecorder(paths, true)
+	recorder.Record(TrafficEntry{
+		ReqHeaders:  map[string]string{"Content-Type": "application/json", "Content-Encoding": "gzip"},
+		RespHeaders: map[string]string{"content-type": "application/json"},
+		ReqBody:     body,
+		RespBody:    body,
+	})
+	got, err := TailTrafficLogFiltered(paths, 1, "a=%zz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ReqBody != body || got[0].RespBody != body {
+		t.Fatalf("JSON scalar was lost during redaction or filtering: %#v", got)
+	}
+}

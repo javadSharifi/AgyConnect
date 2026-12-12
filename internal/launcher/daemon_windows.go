@@ -13,3 +13,10 @@ func configureDetachedDaemon(cmd *exec.Cmd) {
 		HideWindow:    true,
 	}
 }
+
+func stopStartingDaemon(cmd *exec.Cmd) error {
+	if err := StopProcessTree(cmd.Process.Pid); err != nil {
+		return cmd.Process.Kill()
+	}
+	return nil
+}

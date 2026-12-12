@@ -34,6 +34,7 @@ var (
 	}
 	bearerTokenRe       = regexp.MustCompile(`(?i)\b(ya29\.[A-Za-z0-9._-]+|1//[A-Za-z0-9._-]+|GOCSPX-[A-Za-z0-9_-]+)\b`)
 	urlEncodedTokenRe   = regexp.MustCompile(`(?i)\b(1%2F%2F[A-Za-z0-9._%-]+)\b`)
+	plaintextKeyRE      = regexp.MustCompile(`(^|[&[:space:]])([[:alnum:]_%.-]+)[[:blank:]]*=`)
 	sensitiveTrafficKey = map[string]bool{
 		"access_token":  true,
 		"accesstoken":   true,
@@ -129,19 +130,38 @@ func redactBodyText(raw []byte, contentEncoding, contentType string) (string, bo
 	text := string(plain)
 	trimmed := strings.TrimSpace(text)
 	mediaType, _, _ := strings.Cut(strings.ToLower(contentType), ";")
+	mediaType = strings.TrimSpace(mediaType)
 	switch {
 	case mediaType == "text/event-stream" || strings.HasPrefix(trimmed, "data:"):
 		text = redactEventStream(text)
 	case mediaType == "application/json" || strings.HasSuffix(mediaType, "+json") ||
 		strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "["):
 		text = redactJSONBody(trimmed)
-	case mediaType == "application/x-www-form-urlencoded" || strings.Contains(trimmed, "="):
+	case mediaType == "application/x-www-form-urlencoded" ||
+		(mediaType == "" && strings.Contains(trimmed, "=") && !strings.ContainsAny(trimmed, " \t\n\r")):
 		text, _ = redactEncodedFields(trimmed)
-	case mediaType != "" && mediaType != "text/plain":
+	case mediaType == "" || mediaType == "text/plain":
+		text = redactPlaintextFields(text)
+	default:
 		// Other structured formats cannot be safely decoded by the traffic logger.
 		return "", false
 	}
 	return redactTokenPatterns(text), false
+}
+
+func redactPlaintextFields(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, line := range lines {
+		for _, match := range plaintextKeyRE.FindAllStringSubmatch(line, -1) {
+			key, err := url.QueryUnescape(match[2])
+			if err == nil && sensitiveTrafficKey[strings.ToLower(key)] {
+				// Free-form values can contain spaces or delimiters. Drop the whole line's content.
+				lines[i] = key + "=" + trafficRedacted
+				break
+			}
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 func redactJSONBody(text string) string {
@@ -242,11 +262,20 @@ func redactStoredTraffic(entry *TrafficEntry) {
 	if entry.ReqTruncated {
 		entry.ReqBody = ""
 	} else {
-		entry.ReqBody, entry.ReqTruncated = redactBodyText([]byte(entry.ReqBody), "", "")
+		entry.ReqBody, entry.ReqTruncated = redactBodyText([]byte(entry.ReqBody), "", storedContentType(entry.ReqHeaders))
 	}
 	if entry.RespTruncated {
 		entry.RespBody = ""
 	} else {
-		entry.RespBody, entry.RespTruncated = redactBodyText([]byte(entry.RespBody), "", "")
+		entry.RespBody, entry.RespTruncated = redactBodyText([]byte(entry.RespBody), "", storedContentType(entry.RespHeaders))
 	}
+}
+
+func storedContentType(headers map[string]string) string {
+	for name, value := range headers {
+		if strings.EqualFold(name, "Content-Type") {
+			return value
+		}
+	}
+	return ""
 }

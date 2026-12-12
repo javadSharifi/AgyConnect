@@ -143,7 +143,10 @@ func recordedProxyListener(paths *config.Paths, port, reportedPID int) int {
 }
 
 func restoreSystemProxy(paths *config.Paths, port int) error {
-	if err := sysproxy.Enable(paths, "127.0.0.1", port); err != nil {
+	if IsProxyPaused(paths) {
+		return nil
+	}
+	if err := sysproxy.RestoreAfterRestart(paths, "127.0.0.1", port); err != nil {
 		return fmt.Errorf("proxy daemon is ready on port %d, but restoring the system proxy failed: %w", port, err)
 	}
 	return nil
@@ -175,13 +178,8 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 	}
 	_ = SetProxyPaused(paths, false)
 	localDir := ""
-	wasSysProxyEnabled := false
-	stoppedStale := false
 	if paths != nil {
 		localDir = config.ProxyDirTag(paths.BaseDir)
-		if st, err := sysproxy.LoadState(paths); err == nil && st.Enabled {
-			wasSysProxyEnabled = true
-		}
 	}
 	if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
 		healthy, remotePID, hasCapture, remoteDir := probeProxyHealth(p, 250*time.Millisecond)
@@ -190,20 +188,23 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 			stale := !hasCapture || (paths != nil &&
 				(ReadPortFile(paths) != p || remotePID == 0 || remotePID != ReadPIDFile(paths.PIDFile())))
 			if !stale {
-				if st, err := sysproxy.LoadState(paths); err == nil && st.Enabled && st.Port != p {
-					if err := restoreSystemProxy(paths, p); err != nil {
-						return p, err
-					}
-				}
-				return p, nil
+				return p, restoreSystemProxy(paths, p)
 			}
 			if ownedPID := recordedProxyListener(paths, p, remotePID); ownedPID > 0 && ownedPID != os.Getpid() {
 				config.LogInfo("launcher", "replacing verified legacy proxy daemon pid=%d on port %d", ownedPID, p)
-				if err := StopProcessTree(ownedPID); err != nil {
-					return 0, fmt.Errorf("stop legacy proxy daemon: %w", err)
+				if err := ctx.Err(); err != nil {
+					return 0, err
 				}
-				stopProxyDaemon(paths, 0)
-				stoppedStale = true
+				if err := sysproxy.SuspendForRestart(paths); err != nil {
+					return 0, fmt.Errorf("suspend the system proxy before replacing the legacy daemon: %w", err)
+				}
+				// Changing OS proxy settings can take time. Verify socket ownership again before signaling.
+				if recordedProxyListener(paths, p, remotePID) == ownedPID {
+					if err := StopProcessTree(ownedPID); err != nil {
+						return 0, fmt.Errorf("stop legacy proxy daemon: %w", err)
+					}
+					cleanProxyRuntime(paths, 0)
+				}
 			} else {
 				config.LogInfo("launcher", "leaving unverified listener on port %d in place", p)
 			}
@@ -241,8 +242,10 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 		if ready {
 			_ = cmd.Process.Release()
 		} else {
-			// A canceled startup may not have published a PID file yet.
-			_ = cmd.Process.Kill()
+			// A canceled startup may have started VPN children without publishing runtime files.
+			if err := stopStartingDaemon(cmd); err != nil {
+				config.LogError("launcher", "terminate failed proxy startup: %v", err)
+			}
 			_ = cmd.Wait()
 		}
 	}()
@@ -262,12 +265,7 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 				caPEM := filepath.Join(paths.CADir(), "ca.pem")
 				if _, err := os.Stat(caPEM); err == nil {
 					ready = true
-					if st, sErr := sysproxy.LoadState(paths); (stoppedStale && wasSysProxyEnabled) || (sErr == nil && st.Enabled && st.Port != p) {
-						if err := restoreSystemProxy(paths, p); err != nil {
-							return p, err
-						}
-					}
-					return p, nil
+					return p, restoreSystemProxy(paths, p)
 				}
 			}
 		}
@@ -284,13 +282,14 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 // resets vpn runtime, and removes runtime files (preserving watch.pid for OS service).
 func StopProxyDaemon(paths *config.Paths, _ int) error {
 	if paths != nil {
-		stopProxyDaemon(paths, ReadPIDFile(paths.PIDFile()))
+		pid := ReadPIDFile(paths.PIDFile())
+		_ = sysproxy.DisableIfActive(paths)
+		cleanProxyRuntime(paths, pid)
 	}
 	return nil
 }
 
-func stopProxyDaemon(paths *config.Paths, proxyPID int) {
-	_ = sysproxy.DisableIfActive(paths)
+func cleanProxyRuntime(paths *config.Paths, proxyPID int) {
 	xrayPath := filepath.Join(paths.BaseDir, "vpn_xray.pid")
 	for _, pid := range []int{proxyPID, ReadPIDFile(xrayPath)} {
 		if pid > 0 && pid != os.Getpid() && PIDAlive(pid) {
@@ -351,5 +350,8 @@ func SetProxyPaused(paths *config.Paths, paused bool) error {
 		}
 		return err
 	}
-	return config.AtomicWriteFile(p, []byte("1\n"), 0o644)
+	if err := config.AtomicWriteFile(p, []byte("1\n"), 0o644); err != nil {
+		return err
+	}
+	return sysproxy.CancelPendingRestore(paths)
 }

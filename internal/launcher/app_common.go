@@ -54,6 +54,22 @@ func RecordAttachedPIDs(paths *config.Paths, pids []int) {
 	if paths == nil {
 		return
 	}
+	unlock, err := lockAttachedPIDs(paths)
+	if err != nil {
+		config.LogError("launcher", "lock attachment records: %v", err)
+		return
+	}
+	defer unlock()
+	writeAttachedPIDs(paths, pids)
+}
+
+func lockAttachedPIDs(paths *config.Paths) (func(), error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return acquireGlobalTakeoverLock(ctx, filepath.Join(paths.BaseDir, attachedPIDsFile+".lock"))
+}
+
+func writeAttachedPIDs(paths *config.Paths, pids []int) {
 	seen := make(map[int]bool)
 	var lines []string
 	for _, pid := range pids {
@@ -74,6 +90,12 @@ func AddAttachedPIDs(paths *config.Paths, pids []int) {
 	if paths == nil || len(pids) == 0 {
 		return
 	}
+	unlock, err := lockAttachedPIDs(paths)
+	if err != nil {
+		config.LogError("launcher", "lock attachment records: %v", err)
+		return
+	}
+	defer unlock()
 	merged := ReadAttachedPIDs(paths)
 	for _, pid := range pids {
 		if pid > 0 && PIDAlive(pid) {
@@ -84,7 +106,7 @@ func AddAttachedPIDs(paths *config.Paths, pids []int) {
 	for pid := range merged {
 		all = append(all, pid)
 	}
-	RecordAttachedPIDs(paths, all)
+	writeAttachedPIDs(paths, all)
 }
 
 // FindUnattachedAntigravity reports unattached processes without updating launch records.

@@ -48,7 +48,7 @@ fi
 # Create desktop entry so AgyConnect can be launched with one click from app menu
 DESKTOP_DIR="${HOME}/.local/share/applications"
 mkdir -p "$DESKTOP_DIR"
-EXEC_PATH="$(desktop_exec_path "$(cd -- "${INSTALL_DIR}" && pwd -P)/agyconnect")"
+EXEC_PATH="$(CDPATH= cd -P -- "${INSTALL_DIR}" && desktop_exec_path "$PWD/agyconnect")"
 cat > "${DESKTOP_DIR}/agyconnect.desktop" << DESKTOP
 [Desktop Entry]
 Type=Application

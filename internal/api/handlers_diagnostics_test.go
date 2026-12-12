@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,6 +68,9 @@ func TestGoogleDiagnosticsKeepsQuotaRefreshDeferredWithStartupLog(t *testing.T) 
 		if step.Layer == "account_session" {
 			if step.OK || !accounts.IsQuotaRefreshDeferred(step.Summary) || step.ErrorDetail == nil {
 				t.Fatalf("expired session reported as %+v", step)
+			}
+			if !strings.Contains(step.ErrorDetail.Explanation, "refresh is required") {
+				t.Errorf("deferred refresh should describe the required refresh: %q", step.ErrorDetail.Explanation)
 			}
 			return
 		}

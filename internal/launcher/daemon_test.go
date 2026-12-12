@@ -65,19 +65,31 @@ func TestCanceledProxyStartupStopsChildWithoutRuntimeFiles(t *testing.T) {
 		t.Skip("uses a POSIX shell as the starting child")
 	}
 	tmp := t.TempDir()
+	t.Setenv("HOME", tmp)
+	t.Setenv("AG_LS_PROXY", "")
+	t.Setenv("PATH", tmp+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if err := os.WriteFile(filepath.Join(tmp, "launchctl"), []byte("#!/bin/sh\nexit 0\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	paths, _ := config.ResolvePaths(tmp)
 	pidFile := filepath.Join(tmp, "starting.pid")
+	descendantFile := filepath.Join(tmp, "descendant.pid")
+	t.Setenv("AGY_TEST_DESCENDANT_PID_FILE", descendantFile)
 	t.Setenv("AGY_TEST_STARTING_PID_FILE", pidFile)
 	fixture := filepath.Join(tmp, "starting-proxy")
 	if err := os.WriteFile(fixture, []byte(`#!/bin/sh
+/bin/sleep 30 &
+printf '%s' "$!" > "$AGY_TEST_DESCENDANT_PID_FILE"
 printf '%s' "$$" > "$AGY_TEST_STARTING_PID_FILE"
-exec /bin/sleep 30
+wait
 `), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		if pid := ReadPIDFile(pidFile); pid > 0 && PIDAlive(pid) {
-			_ = StopProcessTree(pid)
+		for _, path := range []string{pidFile, descendantFile} {
+			if pid := ReadPIDFile(path); pid > 0 && PIDAlive(pid) {
+				_ = StopProcessTree(pid)
+			}
 		}
 	})
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -104,5 +116,16 @@ exec /bin/sleep 30
 	}
 	if PIDAlive(pid) {
 		t.Fatalf("starting proxy PID %d survived cancellation before publishing runtime state", pid)
+	}
+	descendant := ReadPIDFile(descendantFile)
+	if descendant == 0 {
+		t.Fatal("proxy fixture did not start a child")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for PIDAlive(descendant) && time.Now().Before(deadline) {
+		time.Sleep(25 * time.Millisecond)
+	}
+	if PIDAlive(descendant) {
+		t.Fatalf("descendant PID %d survived proxy startup cancellation", descendant)
 	}
 }

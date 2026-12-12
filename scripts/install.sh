@@ -143,7 +143,7 @@ else
     fi
     mkdir -p "$ICON_DIR" "$DESKTOP_DIR"
     curl -fsSL "https://raw.githubusercontent.com/${AGY_REPO}/main/assets/icon.png" -o "${ICON_DIR}/agyconnect.png" 2>/dev/null || true
-    EXEC_PATH="$(desktop_exec_path "$(cd -- "${AGY_INSTALL_DIR}" && pwd -P)/agyconnect")"
+    EXEC_PATH="$(CDPATH= cd -P -- "${AGY_INSTALL_DIR}" && desktop_exec_path "$PWD/agyconnect")"
     cat > "${DESKTOP_DIR}/agyconnect.desktop" << DESKTOP
 [Desktop Entry]
 Type=Application
