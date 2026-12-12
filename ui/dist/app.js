@@ -191,6 +191,9 @@
       activateTab(tabName);
       if (tabName === "dashboard" || tabName === "accounts") {
         autoRefreshQuota(false);
+      } else if (tabName === "diagnostics") {
+        refreshLogs();
+        refreshTraffic();
       }
     });
   });
@@ -203,6 +206,15 @@
       autoRefreshQuota(false);
     }
   }, 60000);
+
+  setInterval(() => {
+    if (document.hidden) return;
+    const activeTab = document.querySelector(".tab.active");
+    const tabName = activeTab && activeTab.dataset ? activeTab.dataset.tab : "";
+    if (tabName === "diagnostics") {
+      refreshTraffic();
+    }
+  }, 4000);
 
   async function refreshAll() {
     const refreshBtn = document.getElementById("btn-refresh");
@@ -315,9 +327,26 @@
       caCertEl.textContent = st.ca_ready ? t("dash.proxy.ready") : t("dash.proxy.missing");
       caCertEl.className = "dash-metric-md " + (st.ca_ready ? "dash-text-primary" : "dash-text-error");
     }
+    const pidCount = (st.app_pids || []).length;
+    const unattachedCount = (st.unattached_pids || []).length;
     if (agyPidsEl) {
-      const pidCount = (st.app_pids || []).length;
-      agyPidsEl.textContent = t(pidCount === 1 ? "dash.proxy.pidSingular" : "dash.proxy.pidPlural", { count: pidCount });
+      const pidLabel = t(pidCount === 1 ? "dash.proxy.pidSingular" : "dash.proxy.pidPlural", { count: pidCount });
+      if (pidCount > 0 && unattachedCount > 0) {
+        agyPidsEl.textContent = `${pidLabel} · ${t("dash.proxy.notAttached")}`;
+        agyPidsEl.className = "dash-metric-md dash-text-secondary";
+      } else if (pidCount > 0) {
+        agyPidsEl.textContent = `${pidLabel} · ${t("dash.proxy.attached")}`;
+        agyPidsEl.className = "dash-metric-md dash-text-primary";
+      } else {
+        agyPidsEl.textContent = pidLabel;
+        agyPidsEl.className = "dash-metric-md";
+      }
+    }
+    const launchLabelEl = document.getElementById("dash-agy-launch-label");
+    if (launchLabelEl) {
+      const wantKey = (pidCount > 0 && unattachedCount > 0) ? "dash.proxy.refreshAttach" : "dash.proxy.launch";
+      launchLabelEl.dataset.i18n = wantKey;
+      launchLabelEl.textContent = t(wantKey);
     }
 
     const rt = st.vpn_runtime || {};
@@ -958,8 +987,10 @@
       }
     });
   }
-  document.getElementById("btn-app-launch").addEventListener("click", async () => {
-    try { await api("/api/app/launch", { method: "POST" }); toast(t("toast.launchedAgy")); refreshAll(); } catch (e) { toast(e.message, true); }
+  const appLaunchBtn = document.getElementById("btn-app-launch");
+  appLaunchBtn.addEventListener("click", async () => {
+    appLaunchBtn.disabled = true;
+    try { await api("/api/app/launch", { method: "POST" }); toast(t("toast.launchedAgy")); await refreshAll(); } catch (e) { toast(e.message, true); } finally { appLaunchBtn.disabled = false; }
   });
   function renderIPReport(res) {
     const el = document.getElementById("ip-report");
@@ -1613,7 +1644,9 @@
       return `<span class="acct-quota-err">${esc(t("acct.reauthRequired"))}</span>`;
     }
     if (quota.error && (!quota.groups || quota.groups.length === 0)) {
-      return `<span class="acct-quota-err" title="${esc(quota.error)}">${esc(quota.error)}</span>`;
+      const isDeferred = /OAuth refresh deferred while Antigravity is running/i.test(quota.error);
+      const displayErr = isDeferred ? t("acct.refreshDeferred") : quota.error;
+      return `<span class="acct-quota-err" title="${esc(quota.error)}">${esc(displayErr)}</span>`;
     }
     const rows = [];
     for (const g of (quota.groups || [])) {
@@ -1971,11 +2004,123 @@
     await refreshLogs();
     toast(t("diag.logsRefreshed"));
   });
+  function downloadTextFile(filename, text, mime) {
+    const blob = new Blob([text], { type: mime || "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  document.getElementById("btn-save-logs")?.addEventListener("click", async () => {
+    try {
+      const res = await api("/api/logs?category=all");
+      const lines = (res.lines && res.lines.length) ? res.lines.join("\n") : "";
+      if (!lines) { toast(t("diag.noLogs"), true); return; }
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      downloadTextFile(`agyconnect-logs-${stamp}.log`, lines + "\n", "text/plain;charset=utf-8");
+      toast(t("diag.logsSaved"));
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btn-save-traffic")?.addEventListener("click", async () => {
+    try {
+      const res = await api("/api/traffic?limit=1000");
+      const entries = res.entries || [];
+      if (!entries.length) { toast(t("diag.trafficEmpty"), true); return; }
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const jsonl = entries.map((e) => JSON.stringify(e)).join("\n") + "\n";
+      downloadTextFile(`antigravity-traffic-${stamp}.jsonl`, jsonl, "application/x-ndjson;charset=utf-8");
+      toast(t("diag.logsSaved"));
+    } catch (e) { toast(e.message, true); }
+  });
   document.getElementById("btn-clear-logs").addEventListener("click", async () => {
     try {
       await api("/api/logs", { method: "DELETE" });
       document.getElementById("logs-output").textContent = t("diag.noLogs");
       toast(t("diag.logsCleared"));
+    } catch (e) { toast(e.message, true); }
+  });
+
+  function renderTrafficEntryHTML(e) {
+    const target = e.path ? `${e.host}${e.path}` : (e.port ? `${e.host}:${e.port}` : (e.host || ""));
+    const st = Number(e.status || 0);
+    const stClass = st >= 200 && st < 300 ? "is-ok" : (st >= 400 ? "is-err" : "is-warn");
+    const tsShort = (e.ts || "").replace(/^.*T/, "").replace(/\.\d+Z$/, "Z");
+    const hasBody = !!(e.req_body || e.resp_body || e.error);
+    const capSnippet = (s) => (s && s.length > 4000) ? (s.slice(0, 4000) + "\n... (truncated)") : (s || "");
+    const bodyHtml = hasBody ? `<div class="traffic-body">
+      ${e.req_body ? `<pre class="traffic-pre">REQ: ${esc(capSnippet(e.req_body))}</pre>` : ""}
+      ${e.resp_body ? `<pre class="traffic-pre">RESP: ${esc(capSnippet(e.resp_body))}</pre>` : ""}
+      ${e.error ? `<pre class="traffic-pre">ERR: ${esc(e.error)}</pre>` : ""}
+    </div>` : "";
+    return `<details class="traffic-item">
+      <summary class="traffic-summary">
+        <span class="traffic-badge ${stClass}">${st || "-"}</span>
+        <span class="traffic-badge">${esc(e.kind || "")}</span>
+        <span>${esc(e.method || "")}</span>
+        <span class="traffic-target" title="${esc(target)}">${esc(target)}</span>
+        <span class="traffic-meta">${esc(String(e.latency_ms ?? 0))}ms · ${esc(tsShort)}</span>
+      </summary>
+      ${bodyHtml}
+    </details>`;
+  }
+
+  let trafficReqSeq = 0;
+  let trafficFilterTimer = null;
+  async function refreshTraffic(force) {
+    const outEl = document.getElementById("traffic-output");
+    if (!outEl) return;
+    if (!force && outEl.querySelector("details[open]")) return;
+    const seq = ++trafficReqSeq;
+    try {
+      const filterEl = document.getElementById("traffic-filter");
+      const q = filterEl ? filterEl.value.trim() : "";
+      const res = await api(`/api/traffic?limit=150&filter=${encodeURIComponent(q)}`);
+      if (seq !== trafficReqSeq) return;
+      const pathEl = document.getElementById("traffic-path");
+      if (pathEl) pathEl.textContent = res.file ? `(${res.file})` : "";
+      const toggleBtn = document.getElementById("btn-traffic-toggle");
+      if (toggleBtn) {
+        const key = res.paused ? "diag.trafficResume" : "diag.trafficPause";
+        toggleBtn.dataset.i18n = key;
+        toggleBtn.textContent = t(key);
+        toggleBtn.dataset.paused = res.paused ? "1" : "0";
+      }
+      const entries = (res.entries || []).slice().reverse();
+      outEl.innerHTML = entries.length
+        ? entries.map(renderTrafficEntryHTML).join("")
+        : `<div class="diag-codebox">${esc(t("diag.trafficEmpty"))}</div>`;
+    } catch (e) {
+      if (seq !== trafficReqSeq) return;
+      outEl.innerHTML = `<div class="diag-codebox">${esc(e.message)}</div>`;
+    }
+  }
+  document.getElementById("traffic-filter")?.addEventListener("input", () => {
+    if (trafficFilterTimer) clearTimeout(trafficFilterTimer);
+    trafficFilterTimer = setTimeout(() => {
+      trafficFilterTimer = null;
+      refreshTraffic(true);
+    }, 180);
+  });
+  document.getElementById("btn-refresh-traffic")?.addEventListener("click", () => refreshTraffic(true));
+  document.getElementById("btn-traffic-toggle")?.addEventListener("click", async (ev) => {
+    const btn = ev.currentTarget;
+    const currentlyPaused = btn.dataset.paused === "1";
+    try {
+      await api("/api/traffic/toggle", { method: "POST", body: JSON.stringify({ paused: !currentlyPaused }) });
+      await refreshTraffic(true);
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btn-clear-traffic")?.addEventListener("click", async () => {
+    ++trafficReqSeq;
+    try {
+      await api("/api/traffic", { method: "DELETE" });
+      const outEl = document.getElementById("traffic-output");
+      if (outEl) outEl.innerHTML = `<div class="diag-codebox">${esc(t("diag.trafficEmpty"))}</div>`;
+      toast(t("diag.trafficCleared"));
     } catch (e) { toast(e.message, true); }
   });
 
@@ -2763,6 +2908,7 @@
       startHealthMonitoring();
       pollIPHealth();
       refreshLogs();
+      refreshTraffic();
       api("/api/vpn/scan/status").then((s) => {
         if (s?.state === "running") {
           updateScanProgress("running", s.completed || 0, s.total || 0, s.ok_count || 0);

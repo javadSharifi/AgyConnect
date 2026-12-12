@@ -1300,3 +1300,117 @@ func TestAccountsSwitch_DefaultsRestartTrue(t *testing.T) {
 		t.Fatalf("expected omitted restart to default true, got out=%+v quits=%d", out, app.quits)
 	}
 }
+
+func TestStatusIncludesAppAttachFields(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+
+	base := strings.Split(rawURL, "/?")[0]
+	req, _ := http.NewRequest(http.MethodGet, base+"/api/status", nil)
+	req.Header.Set("X-Agy-Token", srv.Token())
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/api/status = %d, want 200", resp.StatusCode)
+	}
+	var body map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := body["app_attached"]; !ok {
+		t.Fatalf("expected app_attached field in /api/status response: %+v", body)
+	}
+	if _, ok := body["unattached_pids"]; !ok {
+		t.Fatalf("expected unattached_pids field in /api/status response: %+v", body)
+	}
+}
+
+func TestTrafficEndpointsLifecycle(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	srv, err := NewServer(Options{Paths: paths, ListenAddr: "127.0.0.1:0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	rawURL, err := srv.Start(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close(ctx)
+
+	base := strings.Split(rawURL, "/?")[0]
+	client := &http.Client{Timeout: 3 * time.Second}
+
+	// Pause capture via toggle
+	req, _ := http.NewRequest(http.MethodPost, base+"/api/traffic/toggle", strings.NewReader(`{"paused":true}`))
+	req.Header.Set("X-Agy-Token", srv.Token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tog map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&tog)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || tog["paused"] != true || tog["enabled"] != nil {
+		t.Fatalf("unexpected toggle response: status=%d body=%+v", resp.StatusCode, tog)
+	}
+
+	// Resume capture
+	req, _ = http.NewRequest(http.MethodPost, base+"/api/traffic/toggle", strings.NewReader(`{"paused":false}`))
+	req.Header.Set("X-Agy-Token", srv.Token())
+	req.Header.Set("Content-Type", "application/json")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resumed map[string]any
+	if err := json.NewDecoder(resp.Body).Decode(&resumed); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || resumed["paused"] != false || resumed["enabled"] != nil {
+		t.Fatalf("unexpected resume response: status=%d body=%+v", resp.StatusCode, resumed)
+	}
+	resp.Body.Close()
+
+	// GET /api/traffic
+	req, _ = http.NewRequest(http.MethodGet, base+"/api/traffic?limit=10", nil)
+	req.Header.Set("X-Agy-Token", srv.Token())
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&list)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || list["paused"] != false || list["enabled"] != nil {
+		t.Fatalf("unexpected /api/traffic response: status=%d body=%+v", resp.StatusCode, list)
+	}
+	if entries, ok := list["entries"].([]any); !ok || len(entries) != 0 {
+		t.Fatalf("expected empty JSON array for entries, got %#v", list["entries"])
+	}
+
+	// DELETE /api/traffic
+	req, _ = http.NewRequest(http.MethodDelete, base+"/api/traffic", nil)
+	req.Header.Set("X-Agy-Token", srv.Token())
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE /api/traffic = %d, want 200", resp.StatusCode)
+	}
+}

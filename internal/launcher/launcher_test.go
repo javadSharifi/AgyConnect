@@ -33,6 +33,27 @@ func TestPIDAliveAndAttachedPIDsRoundTrip(t *testing.T) {
 	if got[99999999] {
 		t.Fatalf("expected dead pid 99999999 to be pruned, got %v", got)
 	}
+
+	// AddAttachedPIDs must merge without dropping existing live PIDs.
+	cmd := exec.Command("cmd", "/c", "ping -n 10 127.0.0.1 > nul")
+	if runtime.GOOS != "windows" {
+		cmd = exec.Command("sleep", "10")
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	otherPID := cmd.Process.Pid
+	go func() { _ = cmd.Wait() }()
+	t.Cleanup(func() {
+		if PIDAlive(otherPID) {
+			_ = StopProcessTree(otherPID)
+		}
+	})
+	AddAttachedPIDs(paths, []int{otherPID})
+	merged := ReadAttachedPIDs(paths)
+	if !merged[os.Getpid()] || !merged[otherPID] {
+		t.Fatalf("expected both %d and %d in merged attached.pids, got %v", os.Getpid(), otherPID, merged)
+	}
 }
 
 func TestIsProxyHealthyFindPortAndStopCleanup(t *testing.T) {
@@ -60,8 +81,25 @@ func TestIsProxyHealthyFindPortAndStopCleanup(t *testing.T) {
 	if !IsProxyHealthy(srv.Port(), time.Second) {
 		t.Fatalf("expected proxy on port %d to be healthy", srv.Port())
 	}
+	if ok, pid, hasCap, dirTag := probeProxyHealth(srv.Port(), time.Second); !ok || pid != os.Getpid() || !hasCap || dirTag != config.ProxyDirTag(paths.BaseDir) {
+		t.Fatalf("probeProxyHealth = (%v, %d, %v, %q), want (true, %d, true, %q)", ok, pid, hasCap, dirTag, os.Getpid(), config.ProxyDirTag(paths.BaseDir))
+	}
 	if p := FindHealthyPort(srv.Port(), paths, false); p != srv.Port() {
 		t.Fatalf("FindHealthyPort = %d, want %d", p, srv.Port())
+	}
+
+	// An alias should discover the same running profile without changing path spelling.
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(paths.BaseDir, alias); err == nil {
+		aliasPaths, err := config.ResolvePaths(alias)
+		if err != nil || aliasPaths.BaseDir != alias {
+			t.Fatalf("ResolvePaths alias = %v, %v", aliasPaths, err)
+		}
+		if p := FindHealthyPort(srv.Port(), aliasPaths, false); p != srv.Port() {
+			t.Errorf("FindHealthyPort via alias = %d, want %d", p, srv.Port())
+		}
+	} else if runtime.GOOS != "windows" {
+		t.Fatal(err)
 	}
 
 	// Verify StopProxyDaemon cleans up proxy.pid, proxy.port, and proxy.token.
@@ -451,5 +489,29 @@ func TestIsAccountOperationActive_DetectsRollbackMarker(t *testing.T) {
 	_ = os.Remove(rbPath)
 	if isAccountOperationActive(paths) {
 		t.Fatal("expected isAccountOperationActive=false after .rollback.json removed")
+	}
+}
+
+func TestAddAttachedPIDsWaitsForProfileFileLock(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	unlock, err := acquireGlobalTakeoverLock(context.Background(), filepath.Join(paths.BaseDir, "attached.pids.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		AddAttachedPIDs(paths, []int{os.Getpid()})
+		close(done)
+	}()
+	select {
+	case <-done:
+		t.Error("attachment merge completed while another writer held the profile lock")
+	case <-time.After(100 * time.Millisecond):
+	}
+	unlock()
+	<-done
+	if !ReadAttachedPIDs(paths)[os.Getpid()] {
+		t.Fatal("attachment was not recorded after releasing the profile lock")
 	}
 }

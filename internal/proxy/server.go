@@ -33,6 +33,7 @@ type Options struct {
 	VPNNotifier       VPNNotifier
 	ControlHandler    ControlHandler
 	MaxConns          int
+	TrafficCapture    bool
 }
 
 // Server is the local selective MITM HTTP/HTTPS proxy.
@@ -41,6 +42,8 @@ type Server struct {
 	opts           Options
 	upstream       *UpstreamStore
 	interceptHosts map[string]bool
+	traffic        *TrafficRecorder
+	dirTag         string
 
 	ln    net.Listener
 	port  int
@@ -84,11 +87,17 @@ func NewServer(caMgr *ca.Manager, opts Options) (*Server, error) {
 		return nil, err
 	}
 
+	var dirTag string
+	if opts.Paths != nil {
+		dirTag = config.ProxyDirTag(opts.Paths.BaseDir)
+	}
 	return &Server{
 		ca:             caMgr,
 		opts:           opts,
 		upstream:       NewUpstreamStore(),
 		interceptHosts: hosts,
+		traffic:        NewTrafficRecorder(opts.Paths, opts.TrafficCapture),
+		dirTag:         dirTag,
 		token:          tok,
 		sem:            make(chan struct{}, opts.MaxConns),
 		quit:           make(chan struct{}),

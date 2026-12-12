@@ -24,13 +24,13 @@ type oauthClientPair struct {
 
 const (
 	localOAuthEmptyRetryTTL = 5 * time.Minute
-	maxLocalOAuthPairs      = 16
+	maxLocalOAuthPairs      = 32
 )
 
 var (
-	localOAuthMu        sync.Mutex
-	localOAuthLastScan  time.Time
-	localOAuthClients   []oauthClientPair
+	localOAuthMu       sync.Mutex
+	localOAuthLastScan time.Time
+	localOAuthClients  []oauthClientPair
 
 	winningPairMu sync.RWMutex
 	winningPair   *oauthClientPair
@@ -66,24 +66,27 @@ func discoverLocalOAuthPairs() []oauthClientPair {
 	}
 	localOAuthLastScan = time.Now()
 
-	resDirs := antigravityResourceDirs()
-	var cids, secrets []string
-	seenCID := make(map[string]bool)
+	pairs := discoverOAuthPairsFromDirs(antigravityResourceDirs())
+	if len(pairs) == 0 {
+		return nil
+	}
+	localOAuthClients = pairs
+	return localOAuthClients
+}
+
+// discoverOAuthPairsFromDirs scans Antigravity resource directories for OAuth client IDs and secrets.
+// It prioritizes client IDs found in language_server binaries (alongside client secrets) before app.asar IDs.
+func discoverOAuthPairsFromDirs(resDirs []string) []oauthClientPair {
+	var asarCIDs, lsCIDs, secrets []string
+	seenAsarCID := make(map[string]bool)
+	seenLSCID := make(map[string]bool)
 	seenSec := make(map[string]bool)
 
-	addCIDs := func(found []string) {
-		for _, id := range found {
-			if !seenCID[id] {
-				seenCID[id] = true
-				cids = append(cids, id)
-			}
-		}
-	}
-	addSecrets := func(found []string) {
-		for _, s := range found {
-			if !seenSec[s] {
-				seenSec[s] = true
-				secrets = append(secrets, s)
+	addUnique := func(dst *[]string, seen map[string]bool, found []string) {
+		for _, item := range found {
+			if !seen[item] {
+				seen[item] = true
+				*dst = append(*dst, item)
 			}
 		}
 	}
@@ -91,7 +94,10 @@ func discoverLocalOAuthPairs() []oauthClientPair {
 	for _, resDir := range resDirs {
 		asarPath := filepath.Join(resDir, "app.asar")
 		if found, err := scanFileRegex(asarPath, googleClientIDRe); err == nil {
-			addCIDs(found)
+			addUnique(&asarCIDs, seenAsarCID, found)
+		}
+		if found, err := scanFileRegex(asarPath, googleClientSecretRe); err == nil {
+			addUnique(&secrets, seenSec, found)
 		}
 		for _, binDir := range []string{
 			filepath.Join(resDir, "bin"),
@@ -106,36 +112,68 @@ func discoverLocalOAuthPairs() []oauthClientPair {
 					continue
 				}
 				p := filepath.Join(binDir, e.Name())
-				if len(cids) == 0 {
-					if found, err := scanFileRegex(p, googleClientIDRe); err == nil {
-						addCIDs(found)
-					}
+				if found, err := scanFileRegex(p, googleClientIDRe); err == nil {
+					addUnique(&lsCIDs, seenLSCID, found)
 				}
 				if found, err := scanFileRegex(p, googleClientSecretRe); err == nil {
-					addSecrets(found)
+					addUnique(&secrets, seenSec, found)
 				}
 			}
 		}
-		if len(cids) > 0 && len(secrets) > 0 {
+		if (len(lsCIDs) > 0 || len(asarCIDs) > 0) && len(secrets) > 0 {
 			break
 		}
 	}
 
-	if len(cids) == 0 || len(secrets) == 0 {
+	// Prioritize client IDs co-located in language_server binaries, then append any additional IDs from app.asar.
+	cids := make([]string, 0, len(lsCIDs)+len(asarCIDs))
+	seenCID := make(map[string]bool, len(lsCIDs)+len(asarCIDs))
+	addUnique(&cids, seenCID, lsCIDs)
+	addUnique(&cids, seenCID, asarCIDs)
+
+	orderedSecrets := normalizeDiscoveredSecrets(secrets)
+	if len(cids) == 0 || len(orderedSecrets) == 0 {
 		return nil
 	}
-	pairs := make([]oauthClientPair, 0, min(len(cids)*len(secrets), maxLocalOAuthPairs))
+	pairs := make([]oauthClientPair, 0, min(len(cids)*len(orderedSecrets), maxLocalOAuthPairs))
 	for _, cid := range cids {
-		for _, sec := range secrets {
+		for _, sec := range orderedSecrets {
 			pairs = append(pairs, oauthClientPair{ClientID: cid, ClientSecret: sec})
 			if len(pairs) >= maxLocalOAuthPairs {
-				localOAuthClients = pairs
-				return localOAuthClients
+				return pairs
 			}
 		}
 	}
-	localOAuthClients = pairs
-	return localOAuthClients
+	return pairs
+}
+
+const standardGOCSPXSecretLen = 35 // "GOCSPX-" (7) + 28 characters
+
+// normalizeDiscoveredSecrets splits packed Go binary string literals where googleClientSecretRe
+// greedily matched characters from an adjacent string literal after the 35-char GOCSPX- secret.
+func normalizeDiscoveredSecrets(raw []string) []string {
+	if len(raw) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(raw)*2)
+	seen := make(map[string]bool, len(raw)*2)
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+		}
+	}
+	for _, s := range raw {
+		if len(s) > standardGOCSPXSecretLen && strings.HasPrefix(s, "GOCSPX-") {
+			add(s[:standardGOCSPXSecretLen])
+		} else {
+			add(s)
+		}
+	}
+	for _, s := range raw {
+		add(s)
+	}
+	return out
 }
 
 func antigravityResourceDirs() []string {

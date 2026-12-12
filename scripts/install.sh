@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Escape the Desktop Entry string layer and the quoted Exec argument.
+desktop_exec_path() {
+  local path="$1"
+  path="${path//\\/\\\\\\\\}"
+  path="${path//\"/\\\\\"}"
+  path="${path//\`/\\\\\`}"
+  path="${path//\$/\\\\\$}"
+  path="${path//%/%%}"
+  path="${path//$'\n'/\\n}"
+  path="${path//$'\r'/\\r}"
+  path="${path//$'\t'/\\t}"
+  printf '"%s"' "$path"
+}
+
 AGY_REPO="${AGY_REPO:-javadSharifi/AgyConnect}"
 AGY_VERSION="${AGY_VERSION:-latest}"
 
@@ -47,13 +61,10 @@ curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DIR}/${ASSET}"
 curl -fsSL "${BASE_URL}/checksums.txt" -o "${TMP_DIR}/checksums.txt"
 
 EXPECTED="$(awk -v name="$ASSET" '{ f=$2; sub(/^\*/, "", f); sub(/^\.\//, "", f); if (f == name) { print tolower($1); exit } }' "${TMP_DIR}/checksums.txt")"
-case "$EXPECTED" in
-  [0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;;
-  *)
-    echo "Valid SHA-256 entry for ${ASSET} not found in checksums.txt" >&2
-    exit 1
-    ;;
-esac
+if [[ ! "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "Valid SHA-256 entry for ${ASSET} not found in checksums.txt" >&2
+  exit 1
+fi
 
 if command -v sha256sum >/dev/null 2>&1; then
   ACTUAL="$(sha256sum "${TMP_DIR}/${ASSET}" | awk '{print tolower($1)}')"
@@ -122,6 +133,51 @@ if [ -n "$APP_BUNDLE" ]; then
 else
   install_atomic "${TMP_DIR}/${ASSET}" "${AGY_INSTALL_DIR}/agyconnect"
   echo "Installed agyconnect to ${AGY_INSTALL_DIR}/agyconnect"
+  if [ "$OS" = "linux" ] && { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ] || [ -d "${HOME}/Desktop" ]; }; then
+    if [ "$(id -u)" -eq 0 ]; then
+      ICON_DIR="/usr/local/share/icons/hicolor/512x512/apps"
+      DESKTOP_DIR="/usr/local/share/applications"
+    else
+      ICON_DIR="${HOME}/.local/share/icons/hicolor/512x512/apps"
+      DESKTOP_DIR="${HOME}/.local/share/applications"
+    fi
+    mkdir -p "$ICON_DIR" "$DESKTOP_DIR"
+    curl -fsSL "https://raw.githubusercontent.com/${AGY_REPO}/main/assets/icon.png" -o "${ICON_DIR}/agyconnect.png" 2>/dev/null || true
+    EXEC_PATH="$(CDPATH= cd -P -- "${AGY_INSTALL_DIR}" && desktop_exec_path "$PWD/agyconnect")"
+    cat > "${DESKTOP_DIR}/agyconnect.desktop" << DESKTOP
+[Desktop Entry]
+Type=Application
+Name=AgyConnect
+Comment=Selective MITM Proxy, Built-in VPN & Account Switcher
+Exec=${EXEC_PATH}
+Icon=agyconnect
+Terminal=false
+Categories=Network;Utility;
+StartupNotify=false
+DESKTOP
+    chmod +x "${DESKTOP_DIR}/agyconnect.desktop"
+    if command -v update-desktop-database >/dev/null 2>&1; then
+      update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+    fi
+    USER_DESKTOP=""
+    if command -v xdg-user-dir >/dev/null 2>&1; then
+      USER_DESKTOP="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    fi
+    if [ -z "$USER_DESKTOP" ] || [ "$USER_DESKTOP" = "$HOME" ]; then
+      USER_DESKTOP="${HOME}/Desktop"
+    fi
+    if [ "$(id -u)" -ne 0 ] && [ -d "$USER_DESKTOP" ]; then
+      if cp -f "${DESKTOP_DIR}/agyconnect.desktop" "${USER_DESKTOP}/agyconnect.desktop" &&
+        chmod +x "${USER_DESKTOP}/agyconnect.desktop"; then
+        if command -v gio >/dev/null 2>&1; then
+          gio set "${USER_DESKTOP}/agyconnect.desktop" metadata::trusted true 2>/dev/null || true
+        fi
+      else
+        echo "Warning: could not create an executable shortcut in ${USER_DESKTOP}" >&2
+      fi
+    fi
+    echo "Application menu entry created at ${DESKTOP_DIR}/agyconnect.desktop"
+  fi
 fi
 case ":${PATH}:" in
   *":${AGY_INSTALL_DIR}:"*) ;;

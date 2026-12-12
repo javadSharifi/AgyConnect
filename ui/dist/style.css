@@ -1858,12 +1858,16 @@ html.light .acct-footer {
   justify-content: space-between;
   gap: 20px;
   min-height: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .diag-main-stack {
   display: flex;
   flex-direction: column;
   gap: 20px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .diag-grid-2 {
@@ -1881,6 +1885,9 @@ html.light .acct-footer {
   border: 1px solid var(--border);
   border-radius: 16px;
   padding: 24px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 
 .diag-action-card {
@@ -2221,6 +2228,8 @@ html.light .diag-list-row {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 10px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .diag-codebox {
@@ -2233,9 +2242,111 @@ html.light .diag-list-row {
   font-size: 12px;
   line-height: 18px;
   color: var(--sub);
-  overflow-x: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  min-width: 0;
+  max-width: 100%;
   max-height: 240px;
+}
+
+.traffic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 360px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.traffic-item {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.traffic-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text);
+  direction: ltr;
+  text-align: left;
+  min-width: 0;
+}
+
+.traffic-summary::-webkit-details-marker { display: none; }
+
+.traffic-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 600;
+  flex-shrink: 0;
+  background: rgba(148, 163, 184, 0.14);
+  color: var(--sub);
+}
+.traffic-badge.is-ok { background: rgba(34, 197, 94, 0.14); color: var(--primary); }
+.traffic-badge.is-warn { background: rgba(245, 158, 11, 0.16); color: var(--warn); }
+.traffic-badge.is-err { background: rgba(239, 68, 68, 0.16); color: var(--danger); }
+
+.traffic-target {
+  flex: 1 1 220px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.traffic-meta {
+  font-size: 11px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.traffic-body {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  direction: ltr;
+  text-align: left;
+  min-width: 0;
+}
+
+.traffic-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--surface-low);
+  border: 1px solid var(--border);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--sub);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .diag-footer {

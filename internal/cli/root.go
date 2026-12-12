@@ -97,6 +97,7 @@ func Execute() int {
 		newWebCmd(opts),
 		newExecCmd(opts),
 		newMenuCmd(opts),
+		newTrafficCmd(opts),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -185,6 +186,7 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 			PreferredPort: opts.port,
 			ListenAddr:    listenAddr,
 			ExePath:       exe,
+			AutoAttach:    true,
 			ShutdownCh:    shutdownCh,
 			RestartCh:     restartCh,
 		})
@@ -222,21 +224,26 @@ func runDefaultSession(ctx context.Context, opts *rootOpts, paths *config.Paths,
 		}
 		signalStartupReady()
 	}
-	defer func() {
-		_ = sysproxy.DisableIfActive(paths)
-		shCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = srv.Close(shCtx)
-	}()
-
 	runTerminalDashboard(ctx, paths, opts.port, uiURL, shutdownCh)
-	if wantRestart.Load() || !launcher.ServiceStatus(paths).Enabled {
-		_ = launcher.StopProxyDaemon(paths, opts.port)
-	}
-	if wantRestart.Load() {
+	restart := wantRestart.Load()
+	closeUISession(srv, paths, opts.port, restart)
+	if restart {
 		return true, srv.Token(), nil
 	}
 	return false, "", nil
+}
+
+func closeUISession(srv *api.Server, paths *config.Paths, port int, restart bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// Close joins the auto-attach worker before the final daemon cleanup.
+	if err := srv.Close(ctx); err != nil {
+		config.LogInfo("cli", "UI shutdown: %v", err)
+	}
+	_ = sysproxy.DisableIfActive(paths)
+	if restart || !launcher.ServiceStatus(paths).Enabled {
+		_ = launcher.StopProxyDaemon(paths, port)
+	}
 }
 
 func printHeadlessSummary(paths *config.Paths, preferredPort int) {

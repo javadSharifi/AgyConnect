@@ -85,6 +85,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		Code:    "XRAY_MISSING",
 	})
 
+	appPIDs := launcher.ListAntigravityPIDs()
+	unattachedPIDs := launcher.FindUnattachedAntigravity(s.opts.Paths)
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":           config.Version,
 		"server_boot_id":    s.bootID,
@@ -99,7 +102,9 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"xray_download_url": "https://github.com/XTLS/Xray-core/releases/latest/download/" + xrayAsset,
 		"xray_install":      s.getXrayInstallState(),
 		"service":           launcher.ServiceStatus(s.opts.Paths),
-		"app_pids":          launcher.ListAntigravityPIDs(),
+		"app_pids":          appPIDs,
+		"unattached_pids":   unattachedPIDs,
+		"app_attached":      len(appPIDs) > 0 && len(unattachedPIDs) == 0,
 		"vpn_state":         vpnState,
 		"vpn_runtime":       vpnRT,
 		"active_account":    activeAcct,
@@ -250,6 +255,20 @@ func (s *Server) handleAppLaunch(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
+	}
+	release, err := s.opCoord.BeginOp(opKindAccount)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
+	if s.opts.Paths != nil {
+		unlock, lErr := accounts.AcquireSwitchLock(r.Context(), s.opts.Paths.AccountsDir())
+		if lErr != nil {
+			writeJSONError(w, http.StatusConflict, lErr.Error())
+			return
+		}
+		defer unlock()
 	}
 	ctrl := &launcher.AppControllerAdapter{
 		Paths:         s.opts.Paths,

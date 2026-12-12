@@ -14,31 +14,46 @@ import (
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
-	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 	"github.com/javadSharifi/AgyConnect/v2/internal/sysproxy"
 	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 )
 
 // IsProxyHealthy checks GET /_agy_proxy_health for 200 OK and X-Agy-Proxy: 1.
 func IsProxyHealthy(port int, timeout time.Duration) bool {
+	healthy, _, _, _ := probeProxyHealth(port, timeout)
+	return healthy
+}
+
+func probeProxyHealth(port int, timeout time.Duration) (healthy bool, pid int, hasCapture bool, dirTag string) {
 	if port <= 0 {
-		return false
+		return false, 0, false, ""
 	}
 	if timeout <= 0 {
 		timeout = 150 * time.Millisecond
 	}
 	client := &http.Client{
-		Timeout:   timeout,
-		Transport: &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		Timeout:       timeout,
+		Transport:     &http.Transport{Proxy: nil, DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/_agy_proxy_health", port))
 	if err != nil {
-		return false
+		return false, 0, false, ""
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 	_ = resp.Body.Close()
-	return resp.StatusCode == http.StatusOK && resp.Header.Get("X-Agy-Proxy") == "1"
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Agy-Proxy") != "1" {
+		return false, 0, false, ""
+	}
+	if rawPID := strings.TrimSpace(resp.Header.Get("X-Agy-Proxy-PID")); rawPID != "" {
+		if parsed, convErr := strconv.Atoi(rawPID); convErr == nil && parsed > 0 {
+			pid = parsed
+		}
+	}
+	hasCapture = resp.Header.Get("X-Agy-Proxy-Capture") == "1"
+	dirTag = strings.TrimSpace(resp.Header.Get("X-Agy-Proxy-Dir"))
+	return true, pid, hasCapture, dirTag
 }
 
 // ReadPortFile reads proxy.port, returning 0 if missing or invalid.
@@ -70,12 +85,24 @@ func ReadPIDFile(path string) int {
 	return pid
 }
 
+func isHealthyPortForDir(port int, timeout time.Duration, localDir string) bool {
+	ok, _, _, remoteDir := probeProxyHealth(port, timeout)
+	if !ok {
+		return false
+	}
+	return localDir == "" || remoteDir == "" || remoteDir == localDir
+}
+
 // FindHealthyPort checks proxy.port, preferred, and optionally config.FallbackPorts concurrently.
 func FindHealthyPort(preferred int, paths *config.Paths, checkFallbacks bool) int {
-	if p := ReadPortFile(paths); p > 0 && IsProxyHealthy(p, 150*time.Millisecond) {
+	localDir := ""
+	if paths != nil {
+		localDir = config.ProxyDirTag(paths.BaseDir)
+	}
+	if p := ReadPortFile(paths); p > 0 && isHealthyPortForDir(p, 150*time.Millisecond, localDir) {
 		return p
 	}
-	if preferred > 0 && IsProxyHealthy(preferred, 150*time.Millisecond) {
+	if preferred > 0 && isHealthyPortForDir(preferred, 150*time.Millisecond, localDir) {
 		return preferred
 	}
 	if !checkFallbacks {
@@ -90,7 +117,7 @@ func FindHealthyPort(preferred int, paths *config.Paths, checkFallbacks bool) in
 		wg.Add(1)
 		go func(port int) {
 			defer wg.Done()
-			if IsProxyHealthy(port, 150*time.Millisecond) {
+			if isHealthyPortForDir(port, 150*time.Millisecond, localDir) {
 				mu.Lock()
 				if found == 0 || port < found {
 					found = port
@@ -103,31 +130,90 @@ func FindHealthyPort(preferred int, paths *config.Paths, checkFallbacks bool) in
 	return found
 }
 
+// recordedProxyListener ties a healthy port to local profile state and a kernel-owned socket.
+func recordedProxyListener(paths *config.Paths, port, reportedPID int) int {
+	if paths == nil || ReadPortFile(paths) != port {
+		return 0
+	}
+	pid := ReadPIDFile(paths.PIDFile())
+	if pid == 0 || (reportedPID != 0 && reportedPID != pid) || !ownsProxyListener(pid, port) {
+		return 0
+	}
+	return pid
+}
+
+func restoreSystemProxy(paths *config.Paths, port int) error {
+	if IsProxyPaused(paths) {
+		return nil
+	}
+	if err := sysproxy.RestoreAfterRestart(paths, "127.0.0.1", port); err != nil {
+		return fmt.Errorf("proxy daemon is ready on port %d, but restoring the system proxy failed: %w", port, err)
+	}
+	return nil
+}
+
 // StartProxyDaemon ensures a healthy proxy daemon is running, spawning one if needed.
 func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort int, exePath string) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	if preferredPort <= 0 {
 		preferredPort = config.DefaultPort
 	}
 	if paths != nil && paths.BaseDir != "" {
-		_ = config.EnsureDir(paths.BaseDir, 0o700)
+		if err := config.EnsureDir(paths.BaseDir, 0o700); err != nil {
+			return 0, err
+		}
 		lockCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		unlock, lErr := acquireGlobalTakeoverLock(lockCtx, filepath.Join(paths.BaseDir, "proxy_start.lock"))
 		cancel()
-		if lErr == nil {
-			defer unlock()
+		if lErr != nil {
+			return 0, fmt.Errorf("lock proxy startup: %w", lErr)
 		}
+		defer unlock()
 	}
 	if conflicts := DetectConflictingUnlockers(preferredPort, paths); len(conflicts) > 0 {
 		config.LogInfo("launcher", "auto-resolving conflicting unlockers: %s", strings.Join(conflicts, ", "))
 		_ = ResolveConflictingUnlockers()
 	}
 	_ = SetProxyPaused(paths, false)
-	if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
-		if st, err := sysproxy.LoadState(paths); err == nil && st.Enabled && st.Port != p {
-			_ = sysproxy.Enable(paths, "127.0.0.1", p)
-		}
-		return p, nil
+	localDir := ""
+	if paths != nil {
+		localDir = config.ProxyDirTag(paths.BaseDir)
 	}
+	if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
+		healthy, remotePID, hasCapture, remoteDir := probeProxyHealth(p, 250*time.Millisecond)
+		otherProfile := localDir != "" && remoteDir != "" && remoteDir != localDir
+		if healthy && !otherProfile {
+			stale := !hasCapture || (paths != nil &&
+				(ReadPortFile(paths) != p || remotePID == 0 || remotePID != ReadPIDFile(paths.PIDFile())))
+			if !stale {
+				return p, restoreSystemProxy(paths, p)
+			}
+			if ownedPID := recordedProxyListener(paths, p, remotePID); ownedPID > 0 && ownedPID != os.Getpid() {
+				config.LogInfo("launcher", "replacing verified legacy proxy daemon pid=%d on port %d", ownedPID, p)
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
+				if err := sysproxy.SuspendForRestart(paths); err != nil {
+					return 0, fmt.Errorf("suspend the system proxy before replacing the legacy daemon: %w", err)
+				}
+				// Changing OS proxy settings can take time. Verify socket ownership again before signaling.
+				if recordedProxyListener(paths, p, remotePID) == ownedPID {
+					if err := StopProcessTree(ownedPID); err != nil {
+						return 0, fmt.Errorf("stop legacy proxy daemon: %w", err)
+					}
+					cleanProxyRuntime(paths, 0)
+				}
+			} else {
+				config.LogInfo("launcher", "leaving unverified listener on port %d in place", p)
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+
 	if exePath == "" {
 		var err error
 		exePath, err = os.Executable()
@@ -135,10 +221,6 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 			return 0, fmt.Errorf("resolve executable path: %w", err)
 		}
 	}
-	if paths != nil {
-		_ = config.EnsureDir(paths.BaseDir, 0o700)
-	}
-
 	args := []string{"proxy", "--port", strconv.Itoa(preferredPort)}
 	cmd := exec.Command(exePath, args...)
 	configureDetachedDaemon(cmd)
@@ -155,26 +237,43 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 	if err := cmd.Start(); err != nil {
 		return 0, fmt.Errorf("start proxy daemon: %w", err)
 	}
-	_ = cmd.Process.Release()
+	ready := false
+	defer func() {
+		if ready {
+			_ = cmd.Process.Release()
+		} else {
+			// A canceled startup may have started VPN children without publishing runtime files.
+			if err := stopStartingDaemon(cmd); err != nil {
+				config.LogError("launcher", "terminate failed proxy startup: %v", err)
+			}
+			_ = cmd.Wait()
+		}
+	}()
 
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
-		if p := FindHealthyPort(preferredPort, paths, true); p > 0 {
-			if paths == nil {
+		if paths == nil {
+			if p := FindHealthyPort(preferredPort, nil, true); p > 0 {
+				ready = true
 				return p, nil
 			}
-			caPEM := filepath.Join(paths.CADir(), "ca.pem")
-			if _, err := os.Stat(caPEM); err == nil {
-				if st, sErr := sysproxy.LoadState(paths); sErr == nil && st.Enabled && st.Port != p {
-					_ = sysproxy.Enable(paths, "127.0.0.1", p)
+		} else if p := ReadPortFile(paths); p > 0 {
+			if ok, pid, _, remoteDir := probeProxyHealth(p, 150*time.Millisecond); ok && pid == cmd.Process.Pid && remoteDir == localDir {
+				caPEM := filepath.Join(paths.CADir(), "ca.pem")
+				if _, err := os.Stat(caPEM); err == nil {
+					ready = true
+					return p, restoreSystemProxy(paths, p)
 				}
-				return p, nil
 			}
 		}
-		time.Sleep(150 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(150 * time.Millisecond):
+		}
 	}
 	return 0, fmt.Errorf("proxy daemon did not become healthy within 8s")
 }
@@ -182,25 +281,26 @@ func StartProxyDaemon(ctx context.Context, paths *config.Paths, preferredPort in
 // StopProxyDaemon disables active system proxy, stops proxy/xray processes,
 // resets vpn runtime, and removes runtime files (preserving watch.pid for OS service).
 func StopProxyDaemon(paths *config.Paths, _ int) error {
-	if paths == nil {
-		return nil
+	if paths != nil {
+		pid := ReadPIDFile(paths.PIDFile())
+		_ = sysproxy.DisableIfActive(paths)
+		cleanProxyRuntime(paths, pid)
 	}
-	_ = sysproxy.DisableIfActive(paths)
-	for _, pidPath := range []string{
-		paths.PIDFile(),
-		filepath.Join(paths.BaseDir, "vpn_xray.pid"),
-	} {
-		if pid := ReadPIDFile(pidPath); pid > 0 && PIDAlive(pid) {
+	return nil
+}
+
+func cleanProxyRuntime(paths *config.Paths, proxyPID int) {
+	xrayPath := filepath.Join(paths.BaseDir, "vpn_xray.pid")
+	for _, pid := range []int{proxyPID, ReadPIDFile(xrayPath)} {
+		if pid > 0 && pid != os.Getpid() && PIDAlive(pid) {
 			_ = StopProcessTree(pid)
 		}
-		_ = os.Remove(pidPath)
 	}
-
+	_ = os.Remove(xrayPath)
 	_ = vpn.SaveVPNRuntime(paths, vpn.DefaultVPNRuntime())
 	_ = os.Remove(paths.PIDFile())
 	_ = os.Remove(paths.PortFile())
 	_ = os.Remove(paths.TokenFile())
-	return nil
 }
 
 // ProxyPausedPath returns the marker file path indicating the user manually stopped the proxy.
@@ -250,113 +350,8 @@ func SetProxyPaused(paths *config.Paths, paused bool) error {
 		}
 		return err
 	}
-	return config.AtomicWriteFile(p, []byte("1\n"), 0o644)
-}
-
-var (
-	diagLogMu   sync.Mutex
-	lastDiagLog = make(map[string]string)
-)
-
-func logDiagnosticTransitions(checks []DiagnosticCheck) {
-	diagLogMu.Lock()
-	defer diagLogMu.Unlock()
-	for _, c := range checks {
-		if !c.OK {
-			state := c.Code + ":" + c.Summary
-			if lastDiagLog[c.Name] == state {
-				continue
-			}
-			lastDiagLog[c.Name] = state
-			comp := "antigravity"
-			if c.Name == "tun_conflict" {
-				comp = "route"
-			}
-			config.DefaultLogger().Log("WARN", comp, "diagnostic check failed name=%s code=%s summary=%q", c.Name, c.Code, c.Summary)
-		} else {
-			delete(lastDiagLog, c.Name)
-		}
+	if err := config.AtomicWriteFile(p, []byte("1\n"), 0o644); err != nil {
+		return err
 	}
-}
-
-// RunDiagnostics runs environment and daemon health checks.
-func RunDiagnostics(paths *config.Paths, preferredPort int) []DiagnosticCheck {
-	return RunDiagnosticsWithPort(paths, preferredPort, -1)
-}
-
-// RunDiagnosticsWithPort runs environment and daemon health checks, reusing knownPort if >= 0.
-func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) []DiagnosticCheck {
-	var checks []DiagnosticCheck
-
-	port := knownPort
-	if port < 0 {
-		port = FindHealthyPort(preferredPort, paths, true)
-	}
-	checks = append(checks, DiagnosticCheck{
-		Name:    "proxy",
-		OK:      port > 0,
-		Summary: fmt.Sprintf("port=%d", port),
-		Code:    "PROXY_DOWN",
-		Hint:    "Run 'agyconnect up' to start the proxy daemon.",
-	})
-
-	caOK := false
-	if paths != nil {
-		_, e1 := os.Stat(filepath.Join(paths.CADir(), "ca.pem"))
-		_, e2 := os.Stat(paths.CABundle())
-		caOK = e1 == nil && e2 == nil
-	}
-	checks = append(checks, DiagnosticCheck{
-		Name:    "ca",
-		OK:      caOK,
-		Summary: fmt.Sprintf("ready=%v", caOK),
-		Code:    "CA_MISSING",
-	})
-
-	appPath := FindAntigravityApp()
-	checks = append(checks, DiagnosticCheck{
-		Name:    "antigravity_app",
-		OK:      appPath != "",
-		Summary: appPath,
-		Code:    "APP_NOT_FOUND",
-	})
-
-	conflicts := DetectConflictingUnlockers(preferredPort, paths)
-	checks = append(checks, DiagnosticCheck{
-		Name:    "unlockers",
-		OK:      len(conflicts) == 0,
-		Summary: strings.Join(conflicts, ", "),
-		Code:    "CONFLICTING_UNLOCKER",
-	})
-
-	tunIP := netutil.DetectTUNConflict()
-	vpnState, _ := vpn.LoadVPNState(paths)
-	vpnRT, _ := vpn.LoadVPNRuntime(paths)
-	builtInVPN := vpnState.Enabled || vpnRT.Running
-	tunOK := tunIP == "" || !builtInVPN
-	tunSummary := ""
-	if tunIP != "" {
-		if builtInVPN {
-			tunSummary = fmt.Sprintf("%s (conflicts with built-in VPN)", tunIP)
-		} else {
-			tunSummary = fmt.Sprintf("External VPN active (%s)", tunIP)
-		}
-	}
-	checks = append(checks, DiagnosticCheck{
-		Name:    "tun_conflict",
-		OK:      tunOK,
-		Summary: tunSummary,
-		Code:    "TUN_CONFLICT",
-		Hint:    "Disable external TUN/VPN (e.g. NordVPN) while using AgyConnect's built-in VPN.",
-	})
-
-	svc := ServiceStatus(paths)
-	checks = append(checks, DiagnosticCheck{
-		Name:    "service",
-		OK:      true,
-		Summary: fmt.Sprintf("%s installed=%v enabled=%v", svc.Kind, svc.Installed, svc.Enabled),
-	})
-
-	logDiagnosticTransitions(checks)
-	return checks
+	return sysproxy.CancelPendingRestore(paths)
 }

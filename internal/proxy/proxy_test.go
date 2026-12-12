@@ -443,3 +443,53 @@ func TestIsGoogleOrCloudCodeHost_IncludesGeminiTLD(t *testing.T) {
 		}
 	}
 }
+
+type failingChunkReader struct {
+	sent bool
+}
+
+func (f *failingChunkReader) Read(p []byte) (int, error) {
+	if !f.sent {
+		f.sent = true
+		n := copy(p, "data: partial\n\n")
+		return n, nil
+	}
+	return 0, io.ErrUnexpectedEOF
+}
+
+func (f *failingChunkReader) Close() error { return nil }
+
+func TestWriteStreamingResponse_PropagatesReadErrorWithoutFakeEOF(t *testing.T) {
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+
+	var readBuf bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(&readBuf, c2)
+	}()
+
+	resp := &http.Response{
+		Status:        "200 OK",
+		StatusCode:    http.StatusOK,
+		Header:        http.Header{"Content-Type": []string{"text/event-stream"}},
+		ContentLength: -1,
+		Body:          &failingChunkReader{},
+	}
+	err := writeStreamingResponse(c1, resp, false, nil)
+	_ = c1.Close()
+	<-done
+
+	if err == nil {
+		t.Fatal("expected writeStreamingResponse to return upstream read error, got nil")
+	}
+	out := readBuf.String()
+	if !strings.Contains(out, "data: partial\n\n") {
+		t.Fatalf("expected partial chunk to be flushed, got %q", out)
+	}
+	if strings.HasSuffix(out, "0\r\n\r\n") {
+		t.Fatalf("expected no clean chunked EOF terminator on mid-stream error, got %q", out)
+	}
+}

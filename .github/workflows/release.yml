@@ -138,8 +138,65 @@ jobs:
           name: mac-assets
           path: mac-dist/*
 
+  package-windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Download base assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: base-assets
+          path: base-dist
+
+      - name: Build Windows Setup installers
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup -y
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) not found"
+          }
+
+          $rawVersion = if ($env:GITHUB_REF_NAME) { $env:GITHUB_REF_NAME } else { "2.0.0-dev" }
+          $cleanVersion = ($rawVersion -replace '^v', '') -replace '-.*$', ''
+          if (-not $cleanVersion) { $cleanVersion = "2.0.0" }
+
+          New-Item -ItemType Directory -Force -Path "win-dist" | Out-Null
+
+          & $iscc `
+            "/DAppVersion=$cleanVersion" `
+            "/DExePath=..\..\base-dist\agyconnect-windows-amd64.exe" `
+            "/DOutputDir=..\..\win-dist" `
+            "/DOutputBase=AgyConnect-Windows-PC-Setup-$rawVersion" `
+            "/DArchAllowed=x64compatible" `
+            "/DArch64Bit=x64compatible" `
+            "scripts\windows\AgyConnect.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          & $iscc `
+            "/DAppVersion=$cleanVersion" `
+            "/DExePath=..\..\base-dist\agyconnect-windows-arm64.exe" `
+            "/DOutputDir=..\..\win-dist" `
+            "/DOutputBase=AgyConnect-Windows-Snapdragon-Setup-$rawVersion" `
+            "/DArchAllowed=arm64" `
+            "/DArch64Bit=arm64" `
+            "scripts\windows\AgyConnect.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload Windows installer assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: win-assets
+          path: win-dist/*
+
   build-and-release:
-    needs: [build, package-macos]
+    needs: [build, package-macos, package-windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -154,6 +211,12 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: mac-assets
+          path: dist
+
+      - name: Download Windows installer assets
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: win-assets
           path: dist
 
       - name: Generate checksums
@@ -180,8 +243,10 @@ jobs:
 
             | OS / سیستم‌عامل | File / فایل (Click to Download) | For who? / مناسب چه کسانی؟ |
             |---|---|---|
-            | 🪟 **Windows** (Normal PC / Laptop) | [⬇️ **AgyConnect-Windows-PC-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-PC-${{ github.ref_name }}.exe) | Almost all Windows PCs & laptops (Intel / AMD) — just double-click! |
-            | 🪟 **Windows** (Snapdragon / Copilot+ PC) | [⬇️ **AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe) | Surface Pro X & Snapdragon ARM laptops |
+            | 🪟 **Windows** (Normal PC / Laptop - Installer) | [⬇️ **AgyConnect-Windows-PC-Setup-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-PC-Setup-${{ github.ref_name }}.exe) | Recommended for most Windows PCs & laptops (Intel / AMD) — installs app & creates Desktop + Start Menu shortcuts |
+            | 🪟 **Windows** (Normal PC / Laptop - Portable) | [⬇️ **AgyConnect-Windows-PC-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-PC-${{ github.ref_name }}.exe) | Portable single-file `.exe` without installer |
+            | 🪟 **Windows** (Snapdragon / Copilot+ PC - Installer) | [⬇️ **AgyConnect-Windows-Snapdragon-Setup-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-Snapdragon-Setup-${{ github.ref_name }}.exe) | Recommended for Surface Pro X & Snapdragon ARM laptops — installs app & creates Desktop + Start Menu shortcuts |
+            | 🪟 **Windows** (Snapdragon / Copilot+ PC - Portable) | [⬇️ **AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Windows-Snapdragon-${{ github.ref_name }}.exe) | Portable single-file `.exe` for ARM64 without installer |
             | 🍎 **macOS** (Apple M-Series) | [⬇️ **AgyConnect-macOS-M-Series-${{ github.ref_name }}.dmg**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-M-Series-${{ github.ref_name }}.dmg) | All M-series Macs (M1, M2, M3, M4, M5, ...). Open DMG and drag `AgyConnect.app` to `Applications` (or run `Install-Mac.command`). |
             | 🍎 **macOS** (Intel) | [⬇️ **AgyConnect-macOS-Intel-${{ github.ref_name }}.dmg**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-macOS-Intel-${{ github.ref_name }}.dmg) | Older Intel Macs. Open DMG and drag `AgyConnect.app` to `Applications` (or run `Install-Mac.command`). |
             | 🐧 **Linux** (PC / Server) | [⬇️ **AgyConnect-Linux-PC-${{ github.ref_name }}.tar.gz**](https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/AgyConnect-Linux-PC-${{ github.ref_name }}.tar.gz) | Standard Linux PCs & servers. Extract and run `Install-Linux.sh`. |

@@ -121,6 +121,12 @@ func (c *QuotaClient) FetchQuotaForState(ctx context.Context, state *LiveState) 
 
 var errQuotaRefreshDeferred = errors.New("OAuth refresh deferred while Antigravity is running or changing accounts")
 
+// IsQuotaRefreshDeferred reports whether msg indicates OAuth refresh was deferred
+// because Antigravity is currently running or an account switch is in progress.
+func IsQuotaRefreshDeferred(msg string) bool {
+	return strings.TrimSpace(msg) == errQuotaRefreshDeferred.Error()
+}
+
 func (c *QuotaClient) fetchQuotaForState(ctx context.Context, state *LiveState, canRefresh func() bool) (*QuotaSnapshot, bool) {
 	now := c.now()
 	snap := &QuotaSnapshot{
@@ -447,6 +453,7 @@ func (c *QuotaClient) refreshWithDiscoveredClients(ctx context.Context, refresh 
 	}
 
 	var triedWinning *oauthClientPair
+	var reauthErr error
 	if w, ok := getWinningOAuthPair(); ok {
 		access, result, err := tryPair(w)
 		if err == nil {
@@ -454,7 +461,7 @@ func (c *QuotaClient) refreshWithDiscoveredClients(ctx context.Context, refresh 
 		}
 		var reauth *reauthRequiredError
 		if errors.As(err, &reauth) {
-			return "", nil, err
+			reauthErr = err
 		}
 		triedWinning = &w
 	}
@@ -471,10 +478,12 @@ func (c *QuotaClient) refreshWithDiscoveredClients(ctx context.Context, refresh 
 		}
 		lastErr = err
 		var reauth *reauthRequiredError
-		if errors.As(err, &reauth) {
-			setWinningOAuthPair(p)
-			return "", nil, err
+		if errors.As(err, &reauth) && reauthErr == nil {
+			reauthErr = err
 		}
+	}
+	if reauthErr != nil {
+		return "", nil, reauthErr
 	}
 	if lastErr != nil {
 		return "", nil, lastErr

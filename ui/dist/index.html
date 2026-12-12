@@ -311,7 +311,7 @@
                         <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
                         <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
                       </svg>
-                      <span data-i18n="dash.proxy.launch">Launch Antigravity</span>
+                      <span id="dash-agy-launch-label" data-i18n="dash.proxy.launch">Launch Antigravity</span>
                     </button>
                     <button id="btn-proxy-enable" type="button" class="dash-btn dash-btn-secondary hidden" data-i18n="dash.proxy.enable">Enable Proxy</button>
                     <button id="btn-proxy-disable" type="button" class="dash-btn dash-btn-secondary" data-i18n="dash.proxy.disable">Disable Proxy</button>
@@ -899,6 +899,7 @@
                   <option value="errors">Errors &amp; Warnings</option>
                 </select>
                 <button id="btn-refresh-logs" type="button" class="diag-btn diag-btn-secondary-sm" data-i18n="diag.refreshLogs">Refresh Logs</button>
+                <button id="btn-save-logs" type="button" class="diag-btn diag-btn-secondary-sm" data-i18n="diag.saveLogs">Save All</button>
                 <button id="btn-clear-logs" type="button" class="diag-btn diag-btn-danger-sm" title="Clear logs" aria-label="Clear logs" data-i18n-title="diag.clearLogs" data-i18n-aria="diag.clearLogs" data-i18n="diag.clearLogs">Clear</button>
               </div>
             </header>
@@ -916,6 +917,29 @@
               </div>
             </header>
             <div id="google-diag-output" class="diag-codebox">Click "Run Google Diagnostics" to inspect DNS, TLS/CA, Proxy, OAuth, and CloudCode reachability.</div>
+          </section>
+
+          <!-- Card 6: Antigravity Traffic Listener -->
+          <section aria-label="Antigravity Traffic Listener" class="diag-card diag-list-card">
+            <header class="diag-card-header">
+              <div class="diag-logs-title">
+                <div class="diag-title-group">
+                  <svg class="diag-icon-primary" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M2 12h4l3-9 6 18 3-9h4" />
+                  </svg>
+                  <h2 class="diag-heading" data-i18n="diag.trafficTitle">Antigravity Traffic Listener</h2>
+                </div>
+                <span id="traffic-path" class="diag-mono-outline" style="overflow-wrap:anywhere;word-break:break-all;"></span>
+              </div>
+              <div class="diag-btn-group" style="flex-wrap:wrap;">
+                <input id="traffic-filter" type="text" class="diag-btn diag-btn-secondary-sm" placeholder="Filter (quota, loadCodeAssist...)" data-i18n-placeholder="diag.trafficFilterPlaceholder" style="width:190px;max-width:100%;text-align:start;cursor:text;" />
+                <button id="btn-traffic-toggle" type="button" class="diag-btn diag-btn-secondary-sm" data-i18n="diag.trafficPause">Pause</button>
+                <button id="btn-refresh-traffic" type="button" class="diag-btn diag-btn-secondary-sm" data-i18n="diag.trafficRefresh">Refresh</button>
+                <button id="btn-save-traffic" type="button" class="diag-btn diag-btn-secondary-sm" data-i18n="diag.saveLogs">Save All</button>
+                <button id="btn-clear-traffic" type="button" class="diag-btn diag-btn-danger-sm" data-i18n="diag.clearLogs">Clear</button>
+              </div>
+            </header>
+            <div id="traffic-output" class="traffic-list"><div class="diag-codebox">No captured Antigravity traffic yet.</div></div>
           </section>
         </div>
 

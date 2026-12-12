@@ -16,13 +16,14 @@ import (
 // State persists the AgyConnect-managed system proxy configuration and
 // the user's previous OS proxy settings for clean restoration.
 type State struct {
-	Enabled      bool     `json:"enabled"`
-	Host         string   `json:"host,omitempty"`
-	Port         int      `json:"port,omitempty"`
-	PrevEnabled  bool     `json:"prev_enabled"`
-	PrevServer   string   `json:"prev_server,omitempty"`
-	PrevOverride string   `json:"prev_override,omitempty"`
-	Services     []string `json:"services,omitempty"`
+	Enabled        bool     `json:"enabled"`
+	RestorePending bool     `json:"restore_pending,omitempty"`
+	Host           string   `json:"host,omitempty"`
+	Port           int      `json:"port,omitempty"`
+	PrevEnabled    bool     `json:"prev_enabled"`
+	PrevServer     string   `json:"prev_server,omitempty"`
+	PrevOverride   string   `json:"prev_override,omitempty"`
+	Services       []string `json:"services,omitempty"`
 }
 
 // StatusInfo describes the live system proxy state for the API and UI.
@@ -100,6 +101,14 @@ func isOwnProxyAddr(addr, host string, port int) bool {
 
 // Enable configures the OS system proxy to route traffic through host:port.
 func Enable(paths *config.Paths, host string, port int) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	st, _ := LoadState(paths)
+	return enableLocked(paths, st, host, port)
+}
+
+func enableLocked(paths *config.Paths, st State, host string, port int) error {
 	if !IsSupported() {
 		return fmt.Errorf("system proxy toggle is not supported on this environment")
 	}
@@ -110,20 +119,13 @@ func Enable(paths *config.Paths, host string, port int) error {
 		host = "127.0.0.1"
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
-
-	st, _ := LoadState(paths)
-	if !st.Enabled {
+	if !st.Enabled && !st.RestorePending {
 		prev, err := queryOSProxy()
-		if err == nil {
-			// Do not snapshot our own previous proxy address as a user-configured upstream.
-			if !isOwnProxyAddr(prev.Server, host, port) {
-				st.PrevEnabled = prev.Enabled
-				st.PrevServer = prev.Server
-				st.PrevOverride = prev.Override
-				st.Services = prev.Services
-			}
+		if err == nil && !isOwnProxyAddr(prev.Server, host, port) {
+			st.PrevEnabled = prev.Enabled
+			st.PrevServer = prev.Server
+			st.PrevOverride = prev.Override
+			st.Services = prev.Services
 		}
 	}
 
@@ -132,47 +134,105 @@ func Enable(paths *config.Paths, host string, port int) error {
 	}
 
 	st.Enabled = true
+	st.RestorePending = false
 	st.Host = host
 	st.Port = port
 	return SaveState(paths, st)
 }
 
-// Disable turns off the AgyConnect-managed OS system proxy and restores previous settings if any.
-func Disable(paths *config.Paths) error {
-	if !IsSupported() {
-		return nil
-	}
+// SuspendForRestart restores the previous OS proxy while a replacement daemon starts.
+func SuspendForRestart(paths *config.Paths) error {
+	mu.Lock()
+	defer mu.Unlock()
 
+	st, err := LoadState(paths)
+	if err != nil || !st.Enabled {
+		return err
+	}
+	return suspendLocked(paths, st)
+}
+
+func suspendLocked(paths *config.Paths, st State) error {
+	if !IsSupported() {
+		return fmt.Errorf("system proxy toggle is not supported on this environment")
+	}
+	if !st.RestorePending {
+		// Record intent before changing OS settings so it survives a startup failure.
+		st.RestorePending = true
+		if err := SaveState(paths, st); err != nil {
+			return err
+		}
+	}
+	if err := restoreOSProxy(st); err != nil {
+		return err
+	}
+	st.Enabled = false
+	return SaveState(paths, st)
+}
+
+// RestoreAfterRestart applies pending intent, or moves an active system proxy to the healthy port.
+func RestoreAfterRestart(paths *config.Paths, host string, port int) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	st, err := LoadState(paths)
+	if err != nil || (!st.RestorePending && (!st.Enabled || st.Port == port)) {
+		return err
+	}
+	return enableLocked(paths, st, host, port)
+}
+
+// CancelPendingRestore discards intent when the user explicitly pauses the proxy.
+func CancelPendingRestore(paths *config.Paths) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	st, err := LoadState(paths)
+	if err != nil || !st.RestorePending {
+		return err
+	}
+	st.RestorePending = false
+	if !st.Enabled {
+		st = State{}
+	}
+	return SaveState(paths, st)
+}
+
+// Disable turns off the AgyConnect-managed OS proxy and clears any pending restore.
+func Disable(paths *config.Paths) error {
 	mu.Lock()
 	defer mu.Unlock()
 
 	st, _ := LoadState(paths)
-	if err := restoreOSProxy(st); err != nil {
-		return err
+	if st.RestorePending && !st.Enabled {
+		return SaveState(paths, State{})
 	}
-
-	st.Enabled = false
-	st.Host = ""
-	st.Port = 0
-	st.PrevEnabled = false
-	st.PrevServer = ""
-	st.PrevOverride = ""
-	st.Services = nil
-	return SaveState(paths, st)
+	return disableLocked(paths, st)
 }
 
-// DisableIfActive disables the OS system proxy only if AgyConnect currently has it enabled.
-func DisableIfActive(paths *config.Paths) error {
+func disableLocked(paths *config.Paths, st State) error {
 	if !IsSupported() {
 		return nil
 	}
-	mu.Lock()
-	st, _ := LoadState(paths)
-	mu.Unlock()
-	if !st.Enabled {
-		return nil
+	if err := restoreOSProxy(st); err != nil {
+		return err
 	}
-	return Disable(paths)
+	return SaveState(paths, State{})
+}
+
+// DisableIfActive restores previous settings while preserving pending replacement intent.
+func DisableIfActive(paths *config.Paths) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	st, err := LoadState(paths)
+	if err != nil || !st.Enabled {
+		return err
+	}
+	if st.RestorePending {
+		return suspendLocked(paths, st)
+	}
+	return disableLocked(paths, st)
 }
 
 // Status returns the live system proxy status, cross-checking OS settings against persisted state.
