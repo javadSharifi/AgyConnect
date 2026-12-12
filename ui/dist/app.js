@@ -1840,6 +1840,8 @@
     if (!res) return;
     latestUpdate = res;
     writeSessionJSON("agy_cache_update", res);
+    const failed = res.status !== "ok" || !!res.error;
+    const available = !failed && res.update_available;
     const outEl = document.getElementById("update-output");
     if (outEl && showRaw) {
       outEl.textContent = JSON.stringify(res, null, 2);
@@ -1847,29 +1849,29 @@
     }
     const applyBtn = document.getElementById("btn-apply-update");
     if (applyBtn) {
-      applyBtn.classList.toggle("hidden", !res.update_available);
+      applyBtn.classList.toggle("hidden", !available);
       applyBtn.textContent = res.staged ? t("diag.installUpdateReady") : t("diag.applyUpdate");
     }
     const latestVer = res.latest || res.latest_version || "new";
     const topUpdateBtn = document.getElementById("btn-topbar-update");
     const topUpdateText = document.getElementById("btn-topbar-update-text");
     if (topUpdateBtn) {
-      topUpdateBtn.classList.toggle("hidden", !(res.update_available && res.staged));
+      topUpdateBtn.classList.toggle("hidden", !available);
       if (topUpdateText) {
-        topUpdateText.textContent = t("topbar.updateReady", { ver: latestVer });
+        topUpdateText.textContent = t(res.staged ? "topbar.updateReady" : "topbar.updateAvailable", { ver: latestVer });
       }
     }
     const currentVer = res.current || res.current_version || document.getElementById("diag-core-version")?.textContent || "latest";
     const badgeEl = document.getElementById("update-badge");
     if (badgeEl) {
-      badgeEl.textContent = res.update_available
+      badgeEl.textContent = failed ? t("diag.updateCheckFailed") : available
         ? (res.staged ? t("diag.updateReady", { ver: latestVer }) : t("diag.updateAvailable", { ver: latestVer }))
         : t("diag.upToDateVer", { ver: currentVer });
-      badgeEl.classList.toggle("is-warn", !!res.update_available);
+      badgeEl.classList.toggle("is-warn", failed || available);
     }
     const diagFooter = document.getElementById("diag-footer-status");
     if (diagFooter) {
-      diagFooter.textContent = res.update_available
+      diagFooter.textContent = failed ? t("diag.updateCheckFailedFooter", { err: res.error || t("diag.updateCheckFailed") }) : available
         ? (res.staged ? t("diag.updateDownloadedFooter", { ver: latestVer }) : t("diag.updateAvailableFooter", { ver: latestVer }))
         : t("diag.noUpdatesFooter");
     }
@@ -1881,41 +1883,55 @@
       return;
     }
     stagingInProgress = true;
+    const applyButtons = ["btn-topbar-update", "btn-apply-update"].map((id) => document.getElementById(id));
+    for (const button of applyButtons) {
+      if (button) button.disabled = true;
+    }
     try {
-      await api("/api/update/stage", { method: "POST", body: JSON.stringify(res) });
-      res.staged = true;
-      renderUpdateResult(res, false);
+      const { operation_id } = await api("/api/update/stage", { method: "POST", body: JSON.stringify(res) });
+      for (let attempt = 0; operation_id && attempt < 120; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        const status = await api("/api/update/status");
+        if (status.operation_id !== operation_id || status.state === "failed" || status.state === "cancelled") break;
+        if (status.state === "completed") {
+          if (latestUpdate === res && status.sha256_verified) {
+            res.staged = true;
+            renderUpdateResult(res, false);
+          }
+          break;
+        }
+      }
     } catch (_) {
       // Non-fatal: user can still click Apply Update to retry download & install.
     } finally {
       stagingInProgress = false;
+      for (const button of applyButtons) {
+        if (button) button.disabled = false;
+      }
     }
   }
 
-  async function checkForUpdatesOnStartup() {
+  let checkingForUpdates = false;
+  async function checkForUpdates(showRaw = false) {
+    if (checkingForUpdates || stagingInProgress) return;
+    checkingForUpdates = true;
+    let res;
     try {
-      const res = await api("/api/update/check", { method: "POST" });
-      if (res && !res.error) {
+      res = await api("/api/update/check", { method: "POST" });
+      if (res?.status === "ok" && !res.error) {
         try { sessionStorage.setItem("agy_update_checked_at", String(Date.now())); } catch {}
       }
-      renderUpdateResult(res, false);
-      if (res && res.update_available && !res.staged) {
-        stageUpdateInBackground(res);
-      }
-    } catch (_) {
-      // Non-fatal on startup if offline or GitHub is unreachable.
+    } catch (e) {
+      res = { status: "error", error: e.message };
+      if (showRaw) toast(e.message, true);
+    } finally {
+      checkingForUpdates = false;
     }
+    renderUpdateResult(res, showRaw);
+    if (res?.status === "ok" && !res.error) stageUpdateInBackground(res);
   }
 
-  document.getElementById("btn-check-update").addEventListener("click", async () => {
-    try {
-      const res = await api("/api/update/check", { method: "POST" });
-      renderUpdateResult(res, true);
-      if (res && res.update_available && !res.staged) {
-        stageUpdateInBackground(res);
-      }
-    } catch (e) { toast(e.message, true); }
-  });
+  document.getElementById("btn-check-update").addEventListener("click", () => checkForUpdates(true));
   const diagCopyBtn = document.getElementById("btn-diag-copy-exclusion");
   if (diagCopyBtn) {
     diagCopyBtn.addEventListener("click", async () => {
@@ -1933,7 +1949,7 @@
   }
   let applyingUpdate = false;
   async function applyUpdateAndRestart() {
-    if (!latestUpdate || applyingUpdate) return;
+    if (!latestUpdate?.update_available || stagingInProgress || applyingUpdate) return;
     applyingUpdate = true;
     const topBtn = document.getElementById("btn-topbar-update");
     const topText = document.getElementById("btn-topbar-update-text");
@@ -1973,7 +1989,7 @@
       if (topBtn) topBtn.disabled = false;
       if (applyBtn) applyBtn.disabled = false;
       if (topText && latestUpdate) {
-        topText.textContent = t("topbar.updateReady", { ver: latestUpdate.latest || latestUpdate.latest_version || "new" });
+        topText.textContent = t(latestUpdate.staged ? "topbar.updateReady" : "topbar.updateAvailable", { ver: latestUpdate.latest || latestUpdate.latest_version || "new" });
       }
     } finally {
       applyingUpdate = false;
@@ -2915,7 +2931,7 @@
         }
       }).catch(() => {});
       if (shouldCheckUpdatesNow()) {
-        checkForUpdatesOnStartup();
+        checkForUpdates();
       }
     }
   }

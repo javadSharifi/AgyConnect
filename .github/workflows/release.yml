@@ -50,6 +50,13 @@ jobs:
           CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "$LDFLAGS" -o dist/agyconnect-linux-amd64 ./cmd/agyconnect
           CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags "$LDFLAGS" -o dist/agyconnect-linux-arm64 ./cmd/agyconnect
 
+      - name: Sign updater manifest
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          AGY_RELEASE_SIGNING_KEY: ${{ secrets.AGY_RELEASE_SIGNING_KEY }}
+        run: go run ./scripts/release-manifest -repo "$GITHUB_REPOSITORY" -version "$GITHUB_REF_NAME"
+
       - name: Package Windows and Linux bundles
         shell: bash
         run: |
@@ -236,6 +243,7 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
         with:
           draft: true
+          fail_on_unmatched_files: true
           name: "AgyConnect ${{ github.ref_name }}"
           generate_release_notes: true
           body: |
@@ -257,6 +265,8 @@ jobs:
             dist/agyconnect-*
             dist/AgyConnect-*
             dist/checksums.txt
+            dist/release-manifest.json
+            dist/release-manifest.json.sig
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/')

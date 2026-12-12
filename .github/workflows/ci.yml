@@ -24,6 +24,9 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race -count=1 ./...
+      - name: Test dashboard update status
+        if: runner.os == 'Linux'
+        run: node --test ui/update-status.test.cjs
 
   lint:
     runs-on: ubuntu-latest
