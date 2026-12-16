@@ -55,7 +55,7 @@
     {
       "@type": "HowToStep",
       "name": "Launch terminal menu or remote Web UI",
-      "text": "Run agyconnect menu or bind with agyconnect --listen 0.0.0.0 --password."
+      "text": "Run agyconnect menu or bind with agyconnect web --listen 0.0.0.0:8990 --password \"your-strong-password\"."
     },
     {
       "@type": "HowToStep",
@@ -112,7 +112,7 @@ agyconnect menu</code></pre>
       <p class="text-slate-300 leading-relaxed">
         Prefer using the Web Control Center from your local machine? Either forward port <code>8990</code> over SSH (<code>ssh -L 8990:127.0.0.1:8990 user@vps</code>) or bind with authentication:
       </p>
-      <pre class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-sm text-cyan-300 overflow-x-auto"><code>agyconnect --listen 0.0.0.0 --password "your-strong-password"</code></pre>
+      <pre class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-sm text-cyan-300 overflow-x-auto"><code>agyconnect web --listen 0.0.0.0:8990 --password "your-strong-password"</code></pre>
     </section>
 
     <section class="space-y-4">

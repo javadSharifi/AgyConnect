@@ -69,7 +69,7 @@
             "name": "Why do DNS-only changers or setting NODE_TLS_REJECT_UNAUTHORIZED=0 not fix UNSUPPORTED_LOCATION?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "DNS-only tools do not change your exit IP or strip ineligibleTiers from /v1internal:loadCodeAssist, and disabling TLS verification exposes all traffic without fixing region checks. AgyConnect keeps full TLS verification intact using a local-only Root CA scoped to 3 hosts."
+              "text": "DNS-only tools do not change your exit IP or strip ineligibleTiers from /v1internal:loadCodeAssist, and disabling TLS verification exposes all traffic without fixing region checks. AgyConnect keeps full TLS verification intact using a locally generated Root CA while the proxy itself restricts MITM interception strictly to 3 hosts."
             }
           },
           {
@@ -273,7 +273,7 @@ agyconnect</code></pre>
         <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
           <h3 class="font-semibold text-white mb-1">Why do DNS-only changers or setting NODE_TLS_REJECT_UNAUTHORIZED=0 not fix UNSUPPORTED_LOCATION?</h3>
           <p class="text-sm text-slate-400 leading-relaxed">
-            DNS-only tools do not change your exit IP or strip <code>ineligibleTiers</code> from <code>/v1internal:loadCodeAssist</code>, and disabling TLS verification exposes all traffic without fixing region checks. AgyConnect keeps full TLS verification intact using a local-only Root CA scoped to 3 hosts.
+            DNS-only tools do not change your exit IP or strip <code>ineligibleTiers</code> from <code>/v1internal:loadCodeAssist</code>, and disabling TLS verification exposes all traffic without fixing region checks. AgyConnect keeps full TLS verification intact using a locally generated Root CA while the proxy itself restricts MITM interception strictly to 3 hosts.
           </p>
         </div>
         <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
