@@ -136,6 +136,17 @@
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
           <strong class="text-white">Windows Firewall prompt:</strong> Allow access on Private networks if prompted so the local proxy and built-in Xray core can bind to loopback.
         </li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
+          <strong class="text-white">Verify SHA-256 checksum (optional):</strong> Run <code>Get-FileHash .\AgyConnect-Windows-PC-Setup.exe -Algorithm SHA256</code> in PowerShell and compare with <code>checksums.txt</code> on GitHub Releases.
+        </li>
+      </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">How to uninstall AgyConnect on Windows</h2>
+      <ul class="space-y-3 text-slate-300">
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">Setup Installer:</strong> Open <strong>Windows Settings → Apps → Installed apps</strong>, search for <strong>AgyConnect</strong>, and click <strong>Uninstall</strong>.</li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">Portable .exe:</strong> Quit AgyConnect (so system proxy settings are cleanly restored), delete the <code>.exe</code>, and optionally remove <code>%USERPROFILE%\.config\agy-proxy</code>.</li>
       </ul>
     </section>
 

@@ -63,6 +63,22 @@
               "@type": "Answer",
               "text": "AgyConnect runs as a single static Go binary with zero Python or OpenSSL dependencies on Windows (64-bit and ARM64), macOS (Apple Silicon and Intel), and Linux Desktop or headless VPS."
             }
+          },
+          {
+            "@type": "Question",
+            "name": "Why do DNS-only changers or setting NODE_TLS_REJECT_UNAUTHORIZED=0 not fix UNSUPPORTED_LOCATION?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "DNS-only tools do not change your exit IP or strip ineligibleTiers from /v1internal:loadCodeAssist, and disabling TLS verification exposes all traffic without fixing region checks. AgyConnect keeps full TLS verification intact using a local-only Root CA scoped to 3 hosts."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Can I switch Google accounts if my current account is still blocked?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Yes. AgyConnect includes a 4-Store Atomic Multi-Account Switcher that swaps OS Keyring, .gemini, app_storage.json, and SQLite state.vscdb safely with automatic rollback."
+            }
           }
         ]
       }
@@ -156,7 +172,10 @@
         When Google Antigravity IDE or <code>agy</code> CLI starts, it calls Google's internal CloudCode endpoint (<code>/v1internal:loadCodeAssist</code> on <code>cloudcode-pa.googleapis.com</code>). If the server detects an unsupported region, a flagged datacenter IP, or an ineligible tier, the JSON response includes <code>ineligibleTiers</code> / <code>ineligible_tiers</code> with the reason <code>UNSUPPORTED_LOCATION</code>, blocking the workspace from loading.
       </p>
       <p class="text-slate-300 leading-relaxed">
-        Even with a normal VPN enabled, Antigravity's Electron/IDE network stack often leaks direct connections or hits a datacenter IP that Google still rejects. AgyConnect solves both halves at once: it scans for a clean upstream node and runs a strict 3-host selective local MITM proxy that cleans the <code>loadCodeAssist</code> response without touching any unrelated HTTPS traffic. <a href="https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html" class="text-cyan-400 hover:underline">Read the architecture deep dive →</a>
+        Even with a normal VPN enabled, Antigravity's Electron/IDE network stack often leaks direct connections or hits a datacenter IP that Google still rejects. Common workarounds like DNS-only changers fail because Google evaluates your actual exit IP and ASN, while global VPNs route unrelated tools (Git, npm, Docker) through slow tunnels. AgyConnect solves both halves at once: it scans for a clean upstream node and runs a strict 3-host selective local MITM proxy that cleans the <code>loadCodeAssist</code> response without touching any unrelated HTTPS traffic. <a href="https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html" class="text-cyan-400 hover:underline">Read the architecture deep dive →</a>
+      </p>
+      <p class="text-slate-300 leading-relaxed">
+        In CLI output and logs, the block may appear as <code>UNSUPPORTED_LOCATION</code>, <code>reason: "UNSUPPORTED_LOCATION"</code> inside <code>ineligibleTiers</code>, or alongside <code>HTTP 403</code> / <code>Error 1008</code>.
       </p>
     </section>
 
@@ -249,6 +268,18 @@ agyconnect</code></pre>
           <h3 class="font-semibold text-white mb-1">Which operating systems are supported?</h3>
           <p class="text-sm text-slate-400 leading-relaxed">
             AgyConnect runs as a single static Go binary with zero Python or OpenSSL dependencies on Windows (64-bit and ARM64), macOS (Apple Silicon and Intel), and Linux Desktop or headless VPS.
+          </p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
+          <h3 class="font-semibold text-white mb-1">Why do DNS-only changers or setting NODE_TLS_REJECT_UNAUTHORIZED=0 not fix UNSUPPORTED_LOCATION?</h3>
+          <p class="text-sm text-slate-400 leading-relaxed">
+            DNS-only tools do not change your exit IP or strip <code>ineligibleTiers</code> from <code>/v1internal:loadCodeAssist</code>, and disabling TLS verification exposes all traffic without fixing region checks. AgyConnect keeps full TLS verification intact using a local-only Root CA scoped to 3 hosts.
+          </p>
+        </div>
+        <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
+          <h3 class="font-semibold text-white mb-1">Can I switch Google accounts if my current account is still blocked?</h3>
+          <p class="text-sm text-slate-400 leading-relaxed">
+            Yes. AgyConnect includes a <a href="https://javadsharifi.github.io/AgyConnect/account-switcher.html" class="text-cyan-400 hover:underline">4-Store Atomic Multi-Account Switcher</a> that swaps OS Keyring, <code>.gemini</code>, <code>app_storage.json</code>, and SQLite <code>state.vscdb</code> safely with automatic rollback.
           </p>
         </div>
       </div>
