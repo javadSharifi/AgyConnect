@@ -36,7 +36,8 @@ func runAgyShim(args []string) int {
 		return 1
 	}
 
-	paths, err := config.ResolvePaths("")
+	overrideDir := shimProfileOverrideDir(os.Args[0])
+	paths, err := config.ResolvePaths(overrideDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "Error: resolve agyconnect state dir: %v\n", err)
 		return 1
@@ -81,6 +82,32 @@ func runAgyShim(args []string) int {
 		}
 	}
 	return code
+}
+
+func shimProfileOverrideDir(arg0 string) string {
+	if strings.TrimSpace(os.Getenv("AGY_PROXY_DIR")) != "" {
+		return ""
+	}
+	arg0 = strings.TrimSpace(arg0)
+	if arg0 == "" {
+		return ""
+	}
+	if !strings.ContainsAny(arg0, `/\`) {
+		return ""
+	}
+	abs, err := filepath.Abs(arg0)
+	if err != nil {
+		return ""
+	}
+	shimsDir := filepath.Dir(abs)
+	if !strings.EqualFold(filepath.Base(shimsDir), "shims") {
+		return ""
+	}
+	baseDir := filepath.Dir(shimsDir)
+	if baseDir == "" || baseDir == shimsDir {
+		return ""
+	}
+	return baseDir
 }
 
 func resolveAgyConnectExe() string {

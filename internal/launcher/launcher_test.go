@@ -375,15 +375,16 @@ func TestListTakeoverTargetPIDsIncludesLegacyAndDaemonPIDs(t *testing.T) {
 	_ = os.WriteFile(paths.PIDFile(), []byte("33333"), 0o644)
 
 	targets := listTakeoverTargetPIDs(paths, legacyPID)
-	want := map[int]bool{11111: false, 22222: false, 33333: false}
+	found := make(map[int]bool, len(targets))
 	for _, pid := range targets {
-		if _, ok := want[pid]; ok {
-			want[pid] = true
-		}
+		found[pid] = true
 	}
-	for pid, found := range want {
-		if !found {
-			t.Errorf("expected PID %d in takeover targets, got %v", pid, targets)
+	if found[11111] {
+		t.Errorf("expected unverified legacy PID 11111 to be skipped, got %v", targets)
+	}
+	for _, pid := range []int{22222, 33333} {
+		if !found[pid] {
+			t.Errorf("expected daemon PID %d in takeover targets, got %v", pid, targets)
 		}
 	}
 	if _, err := os.Stat(legacyPID); err != nil {
@@ -405,6 +406,19 @@ func TestIsTemporaryMountPathAndNonDefaultProfileGuard(t *testing.T) {
 	customPaths, _ := config.ResolvePaths(t.TempDir())
 	if shouldRefreshEnabledService(customPaths, "/Applications/AgyConnect.app/Contents/MacOS/agyconnect") {
 		t.Fatal("expected non-default profile not to refresh global OS service")
+	}
+}
+
+func TestSplitCommandLineAndApostropheArgs(t *testing.T) {
+	winCmd := `agyconnect --dir C:\Users\O'Brien\state exec -- agy chat`
+	args := extractArgsAfterExe(winCmd, "agyconnect")
+	if isPersistentAgyConnectArgs(args) {
+		t.Fatalf("expected unquoted apostrophe exec command not to be persistent: %v", args)
+	}
+	quoted := `"C:\Program Files\AgyConnect\agyconnect.exe" --dir "C:\Users\O'Brien\state" exec -- agy chat`
+	qArgs := extractArgsAfterExe(quoted, `C:\Program Files\AgyConnect\agyconnect.exe`)
+	if isPersistentAgyConnectArgs(qArgs) || len(qArgs) != 6 || qArgs[1] != `C:\Users\O'Brien\state` {
+		t.Fatalf("unexpected double-quoted apostrophe args: %v", qArgs)
 	}
 }
 

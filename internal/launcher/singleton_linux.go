@@ -44,6 +44,11 @@ func ListOverlappingInstancePIDs() []int {
 		if len(parts) == 0 {
 			continue
 		}
+		// Exclude transparent `agy` shim invocations (which symlink to `agyconnect`).
+		invBase := strings.TrimSuffix(strings.ToLower(filepath.Base(strings.TrimSpace(parts[0]))), ".exe")
+		if invBase == "agy" {
+			continue
+		}
 		if isPersistentAgyConnectArgs(parts[1:]) {
 			pids = append(pids, pid)
 		}

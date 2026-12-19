@@ -117,6 +117,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"system_proxy":      sysproxy.Status(s.opts.Paths, port),
 		"cli_shim":          launcher.ShimStatus(s.opts.Paths),
 		"cli_exec_cmd":      cliExecFallbackCmd(exePath),
+		"cli_exec_cmd_ps":   cliExecPowerShellCmdForOS(exePath, runtime.GOOS, exec.LookPath),
 		"diagnostics":       diags,
 		"star_prompt": map[string]any{
 			"show":         updater.ShouldShowStarPrompt(s.opts.Paths, time.Now()),
@@ -1120,4 +1121,12 @@ func cliExecFallbackCmdForOS(exePath, goos string, lookPath func(string) (string
 		return "'" + strings.ReplaceAll(exePath, "'", `'\''`) + "' exec -- agy"
 	}
 	return exePath + " exec -- agy"
+}
+
+func cliExecPowerShellCmdForOS(exePath, goos string, lookPath func(string) (string, error)) string {
+	cmd := cliExecFallbackCmdForOS(exePath, goos, lookPath)
+	if goos == "windows" && strings.HasPrefix(cmd, `"`) {
+		return "& " + cmd
+	}
+	return cmd
 }

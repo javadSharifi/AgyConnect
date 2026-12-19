@@ -55,9 +55,33 @@ func serviceMatchesExecutable(_ *config.Paths, exePath string) bool {
 	if err != nil {
 		return true
 	}
-	text := string(data)
-	escaped := strings.ReplaceAll(exePath, "%", "%%")
-	return strings.Contains(text, exePath) || strings.Contains(text, escaped)
+	return linuxServiceContentMatchesExe(string(data), exePath, !cfg.isRoot && hasSystemctl != nil)
+}
+
+func linuxServiceContentMatchesExe(content, exePath string, isDesktop bool) bool {
+	key := "ExecStart="
+	if isDesktop {
+		key = "Exec="
+	}
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if !strings.HasPrefix(line, key) {
+			continue
+		}
+		val := strings.TrimSpace(strings.TrimPrefix(line, key))
+		if !isDesktop {
+			val = strings.TrimLeft(val, "-@:+!")
+		}
+		tokens := splitCommandLine(val)
+		if len(tokens) == 0 {
+			continue
+		}
+		execToken := strings.ReplaceAll(tokens[0], "%%", "%")
+		if execToken == exePath {
+			return true
+		}
+	}
+	return false
 }
 
 func serviceStatusLinux(cfg linuxServicePathsConfig, hasSystemctl bool) ServiceInfo {

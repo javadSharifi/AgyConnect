@@ -81,6 +81,32 @@ OLD_COMM=""
 if [ -n "$OLD_PID" ] && kill -0 "$OLD_PID" 2>/dev/null; then
   OLD_COMM="$(ps -p "$OLD_PID" -o comm= 2>/dev/null || echo '')"
 fi
+is_persistent_args() {
+  local raw="$1"
+  # shellcheck disable=SC2086
+  set -- $raw
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --self-test|--help|-h|--version|-v)
+        return 1
+        ;;
+      --port|--dir)
+        shift 2 2>/dev/null || return 0
+        ;;
+      --port=*|--dir=*|-*)
+        shift
+        ;;
+      web|menu|proxy|watch)
+        return 0
+        ;;
+      *)
+        return 1
+        ;;
+    esac
+  done
+  return 0
+}
+
 FOREIGN_PIDS=()
 if pgrep -x agyconnect >/dev/null 2>&1; then
   while IFS= read -r line; do
@@ -94,12 +120,9 @@ if pgrep -x agyconnect >/dev/null 2>&1; then
     if [ "$proc_comm" != "$BIN" ]; then
       proc_cmd="$(ps -p "$pid" -o command= 2>/dev/null || echo '')"
       proc_args="${proc_cmd#"$proc_comm"}"
-      case " ${proc_args} " in
-        *" exec "*|*" shim "*|*" status "*|*" doctor "*|*" version "*|*" update "*|*" --self-test "*|*" --help "*|*" -h "*)
-          continue
-          ;;
-      esac
-      FOREIGN_PIDS+=("$pid")
+      if is_persistent_args "$proc_args"; then
+        FOREIGN_PIDS+=("$pid")
+      fi
     fi
   done < <(ps -axo pid=,comm= | sed 's/^[[:space:]]*//')
 fi

@@ -75,6 +75,10 @@ func AcquireSingleInstance(ctx context.Context, paths *config.Paths, preferredPo
 			if err := EnableService(paths, exeReal); err != nil {
 				config.LogInfo("launcher", "refresh auto-start service to %s failed: %v", exeReal, err)
 			}
+		} else if exeReal != "" && isDefaultProfilePaths(paths) {
+			// On Windows, Startup VBS is one-shot (no service manager auto-restart), so
+			// restart the enabled watcher after takeover even when the service definition matches.
+			ensureWatchRunningAfterTakeover(paths, exeReal)
 		}
 	}
 	instanceMu.Lock()
@@ -103,9 +107,16 @@ func legacyGlobalInstancePIDPath() string {
 }
 
 func listTakeoverTargetPIDs(paths *config.Paths, legacyPath string) []int {
+	overlapping := ListOverlappingInstancePIDs()
+	overlappingSet := make(map[int]bool, len(overlapping))
+	for _, pid := range overlapping {
+		overlappingSet[pid] = true
+	}
 	var pids []int
 	if legacyPath != "" {
-		if pid := ReadPIDFile(legacyPath); pid > 0 {
+		// Only terminate a legacy PID if it still identifies a persistent AgyConnect process,
+		// preventing termination of an unrelated process that reused the PID after a crash.
+		if pid := ReadPIDFile(legacyPath); pid > 0 && overlappingSet[pid] {
 			pids = append(pids, pid)
 		}
 	}
@@ -119,7 +130,7 @@ func listTakeoverTargetPIDs(paths *config.Paths, legacyPath string) []int {
 			}
 		}
 	}
-	pids = append(pids, ListOverlappingInstancePIDs()...)
+	pids = append(pids, overlapping...)
 	return pids
 }
 
@@ -315,7 +326,7 @@ func extractArgsAfterExe(cmdLine, knownExe string) []string {
 	if s == "" {
 		return nil
 	}
-	if s[0] == '"' || s[0] == '\'' {
+	if s[0] == '"' {
 		tokens := splitCommandLine(s)
 		if len(tokens) > 0 {
 			return tokens[1:]
@@ -340,20 +351,20 @@ func extractArgsAfterExe(cmdLine, knownExe string) []string {
 func splitCommandLine(s string) []string {
 	var out []string
 	var cur strings.Builder
-	var quote byte
+	inDoubleQuote := false
 	inToken := false
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if quote != 0 {
-			if c == quote {
-				quote = 0
+		if inDoubleQuote {
+			if c == '"' {
+				inDoubleQuote = false
 			} else {
 				cur.WriteByte(c)
 			}
 			continue
 		}
-		if c == '"' || c == '\'' {
-			quote = c
+		if c == '"' {
+			inDoubleQuote = true
 			inToken = true
 			continue
 		}

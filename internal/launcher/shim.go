@@ -274,6 +274,9 @@ func EnsureAgyShimAuto(paths *config.Paths, exePath string) {
 	if IsShimDisabled(paths) || !isDefaultProfilePaths(paths) {
 		return
 	}
+	if runtime.GOOS == "darwin" && isTemporaryMountPath(exePath) {
+		return
+	}
 	if _, err := InstallAgyShim(paths, exePath); err != nil {
 		config.LogInfo("launcher", "auto-install agy shim skipped: %v", err)
 	}

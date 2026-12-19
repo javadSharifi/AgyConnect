@@ -58,3 +58,20 @@ func TestIsOfflineInfoArgs(t *testing.T) {
 		}
 	}
 }
+
+func TestShimProfileOverrideDir(t *testing.T) {
+	t.Setenv("AGY_PROXY_DIR", "")
+	if got := shimProfileOverrideDir("/tmp/custom-profile/shims/agy"); got != "/tmp/custom-profile" {
+		t.Fatalf("shimProfileOverrideDir() = %q, want /tmp/custom-profile", got)
+	}
+	if got := shimProfileOverrideDir("agy"); got != "" {
+		t.Fatalf("expected bare arg0 not to override profile, got %q", got)
+	}
+	if got := shimProfileOverrideDir("/usr/local/bin/agy"); got != "" {
+		t.Fatalf("expected non-shims dir not to override profile, got %q", got)
+	}
+	t.Setenv("AGY_PROXY_DIR", "/env/override")
+	if got := shimProfileOverrideDir("/tmp/custom-profile/shims/agy"); got != "" {
+		t.Fatalf("expected AGY_PROXY_DIR env to take precedence, got %q", got)
+	}
+}

@@ -1442,4 +1442,9 @@ func TestCliExecFallbackCmdForOS(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
 		}
 	}
+	psGot := cliExecPowerShellCmdForOS(`C:\Program Files\AgyConnect\agyconnect.exe`, "windows", notFound)
+	psWant := `& "C:\Program Files\AgyConnect\agyconnect.exe" exec -- agy`
+	if psGot != psWant {
+		t.Errorf("windows powershell fallback: got %q, want %q", psGot, psWant)
+	}
 }

@@ -135,6 +135,10 @@ func ListOverlappingInstancePIDs() []int {
 	return pids
 }
 
+func ensureWatchRunningAfterTakeover(paths *config.Paths, exePath string) {
+	startWatchDetached(paths, exePath)
+}
+
 // ListSelfBinaryPIDs returns PIDs of all other running AgyConnect processes on Windows.
 func ListSelfBinaryPIDs() []int {
 	snap, _, _ := procCreateToolhelpSnapshot.Call(th32csSnapProcess, 0)

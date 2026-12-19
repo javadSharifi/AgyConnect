@@ -123,7 +123,7 @@ func renderPOSIXShimBlock(home, shimsDir string) string {
 
 func renderFishShimBlock(home, shimsDir string) string {
 	pathVal := shellHomeExpr(home, shimsDir)
-	return fmt.Sprintf("%s\nfish_add_path -p %q\n%s\n", shimMarkerStart, pathVal, shimMarkerEnd)
+	return fmt.Sprintf("%s\nfish_add_path -p %s\n%s\n", shimMarkerStart, quoteDoubleShellKeepHome(pathVal), shimMarkerEnd)
 }
 
 func shellHomeExpr(home, target string) string {
@@ -135,19 +135,46 @@ func shellHomeExpr(home, target string) string {
 	return cleanTarget
 }
 
+func quoteDoubleShellKeepHome(pathVal string) string {
+	const homePrefix = "$HOME/"
+	hasHomePrefix := strings.HasPrefix(pathVal, homePrefix)
+	body := pathVal
+	if hasHomePrefix {
+		body = strings.TrimPrefix(pathVal, homePrefix)
+	}
+	replacer := strings.NewReplacer(
+		`\`, `\\`,
+		`"`, `\"`,
+		`$`, `\$`,
+		"`", "\\`",
+	)
+	escaped := replacer.Replace(body)
+	if hasHomePrefix {
+		return `"` + homePrefix + escaped + `"`
+	}
+	return `"` + escaped + `"`
+}
+
 func quotePOSIXPathPrepend(pathVal string) string {
-	escaped := strings.ReplaceAll(pathVal, `\`, `\\`)
-	escaped = strings.ReplaceAll(escaped, `"`, `\"`)
-	return fmt.Sprintf(`"%s:$PATH"`, escaped)
+	quoted := quoteDoubleShellKeepHome(pathVal)
+	return quoted[:len(quoted)-1] + `:$PATH"`
 }
 
 func upsertGuardedBlock(rcPath, block string, add bool) (bool, error) {
 	writePath := rcPath
 	perm := os.FileMode(0o644)
-	if info, statErr := os.Stat(rcPath); statErr == nil {
-		perm = info.Mode().Perm()
-		if resolved, symErr := filepath.EvalSymlinks(rcPath); symErr == nil && resolved != "" {
+	if linfo, lerr := os.Lstat(rcPath); lerr == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			resolved, symErr := filepath.EvalSymlinks(rcPath)
+			if symErr != nil || resolved == "" {
+				return false, fmt.Errorf("symlink target for %q is unavailable: %w", rcPath, symErr)
+			}
 			writePath = resolved
+			if info, statErr := os.Stat(writePath); statErr == nil {
+				perm = info.Mode().Perm()
+			}
+		} else {
+			perm = linfo.Mode().Perm()
 		}
 	}
 	rawBytes, err := os.ReadFile(writePath)
