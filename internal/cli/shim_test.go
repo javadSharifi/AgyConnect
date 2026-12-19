@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -61,17 +62,20 @@ func TestIsOfflineInfoArgs(t *testing.T) {
 
 func TestShimProfileOverrideDir(t *testing.T) {
 	t.Setenv("AGY_PROXY_DIR", "")
-	if got := shimProfileOverrideDir("/tmp/custom-profile/shims/agy"); got != "/tmp/custom-profile" {
-		t.Fatalf("shimProfileOverrideDir() = %q, want /tmp/custom-profile", got)
+	profile := t.TempDir()
+	shimPath := filepath.Join(profile, "shims", "agy")
+	if got := shimProfileOverrideDir(shimPath); got != profile {
+		t.Fatalf("shimProfileOverrideDir(%q) = %q, want %q", shimPath, got, profile)
 	}
 	if got := shimProfileOverrideDir("agy"); got != "" {
 		t.Fatalf("expected bare arg0 not to override profile, got %q", got)
 	}
-	if got := shimProfileOverrideDir("/usr/local/bin/agy"); got != "" {
+	nonShim := filepath.Join(profile, "bin", "agy")
+	if got := shimProfileOverrideDir(nonShim); got != "" {
 		t.Fatalf("expected non-shims dir not to override profile, got %q", got)
 	}
 	t.Setenv("AGY_PROXY_DIR", "/env/override")
-	if got := shimProfileOverrideDir("/tmp/custom-profile/shims/agy"); got != "" {
+	if got := shimProfileOverrideDir(shimPath); got != "" {
 		t.Fatalf("expected AGY_PROXY_DIR env to take precedence, got %q", got)
 	}
 }
