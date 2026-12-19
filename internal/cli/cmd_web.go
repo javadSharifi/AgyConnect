@@ -58,6 +58,10 @@ func runWebSession(
 		return false, "", err
 	}
 	defer launcher.ReleaseSingleInstance()
+	if _, err := launcher.StartProxyDaemon(ctx, paths, opts.port, exe); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: proxy daemon did not start (%v); opening Web UI for diagnostics.\n", err)
+	}
+	launcher.EnsureAgyShimAuto(paths, exe)
 
 	shutdownCh := make(chan struct{}, 1)
 	restartCh := make(chan struct{}, 1)

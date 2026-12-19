@@ -41,6 +41,25 @@ func ServiceStatus(_ *config.Paths) ServiceInfo {
 	return serviceStatusLinux(defaultLinuxServicePaths(), hasSystemctl == nil)
 }
 
+func serviceMatchesExecutable(_ *config.Paths, exePath string) bool {
+	if strings.TrimSpace(exePath) == "" {
+		return true
+	}
+	cfg := defaultLinuxServicePaths()
+	_, hasSystemctl := exec.LookPath("systemctl")
+	target := cfg.unitPath
+	if !cfg.isRoot && hasSystemctl != nil && cfg.autostartPath != "" {
+		target = cfg.autostartPath
+	}
+	data, err := os.ReadFile(target)
+	if err != nil {
+		return true
+	}
+	text := string(data)
+	escaped := strings.ReplaceAll(exePath, "%", "%%")
+	return strings.Contains(text, exePath) || strings.Contains(text, escaped)
+}
+
 func serviceStatusLinux(cfg linuxServicePathsConfig, hasSystemctl bool) ServiceInfo {
 	kind := "systemd-user"
 	if cfg.isRoot {
