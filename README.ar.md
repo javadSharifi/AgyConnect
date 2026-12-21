@@ -18,7 +18,7 @@
 
 **اللغة:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
-**التوثيق:** [صفحة التوثيق و `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [مرجع Go (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+**التوثيق:** [الدليل العربي (`ar.html`)](https://javadsharifi.github.io/AgyConnect/ar.html) • [صفحة التوثيق و `llms.txt`](https://javadsharifi.github.io/AgyConnect/) • [مرجع Go (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
 
 </div>
 

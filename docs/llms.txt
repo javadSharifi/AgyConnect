@@ -38,6 +38,10 @@
 - Clean-IP & V2Ray Config Checker: https://javadsharifi.github.io/AgyConnect/clean-ip-checker.html
 - Changelog & Update Guide: https://javadsharifi.github.io/AgyConnect/changelog.html
 - Persian Guide (راهنمای فارسی): https://javadsharifi.github.io/AgyConnect/fa.html
+- Russian Guide (Русский): https://javadsharifi.github.io/AgyConnect/ru.html
+- Simplified Chinese Guide (简体中文): https://javadsharifi.github.io/AgyConnect/zh.html
+- Turkish Guide (Türkçe): https://javadsharifi.github.io/AgyConnect/tr.html
+- Arabic Guide (العربية): https://javadsharifi.github.io/AgyConnect/ar.html
 
 ## Secondary Links (Repository & Specs)
 - GitHub Repository: https://github.com/javadSharifi/AgyConnect

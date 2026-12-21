@@ -18,7 +18,7 @@
 
 **Language:** 🇬🇧 [English](README.md) • 🇮🇷 [فارسی](README.fa.md) • 🇷🇺 [Русский](README.ru.md) • 🇨🇳 [简体中文](README.zh-CN.md) • 🇹🇷 [Türkçe](README.tr.md) • 🇸🇦 [العربية](README.ar.md)
 
-**Project Docs:** [Documentation](https://javadsharifi.github.io/AgyConnect/) • [`llms.txt`](https://javadsharifi.github.io/AgyConnect/llms.txt) • [`llms-full.txt`](https://javadsharifi.github.io/AgyConnect/llms-full.txt) • [Fix `UNSUPPORTED_LOCATION` Guide](https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html) • [Architecture Deep Dive](https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html) • [Go Reference (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
+**Project Docs:** [Documentation](https://javadsharifi.github.io/AgyConnect/) • [فارسی](https://javadsharifi.github.io/AgyConnect/fa.html) • [Русский](https://javadsharifi.github.io/AgyConnect/ru.html) • [简体中文](https://javadsharifi.github.io/AgyConnect/zh.html) • [Türkçe](https://javadsharifi.github.io/AgyConnect/tr.html) • [العربية](https://javadsharifi.github.io/AgyConnect/ar.html) • [`llms.txt`](https://javadsharifi.github.io/AgyConnect/llms.txt) • [`llms-full.txt`](https://javadsharifi.github.io/AgyConnect/llms-full.txt) • [Fix `UNSUPPORTED_LOCATION` Guide](https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html) • [Architecture Deep Dive](https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html) • [Go Reference (`pkg.go.dev`)](https://pkg.go.dev/github.com/javadSharifi/AgyConnect/v2)
 
 </div>
 

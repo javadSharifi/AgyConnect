@@ -98,3 +98,12 @@ URL: https://javadsharifi.github.io/AgyConnect/compare.html
 - **`agy-unlock`:** Best if you prefer an open-source unlocker without a bundled Xray/V2Ray Anti-DPI scanner or account switcher.
 - **API Proxies:** Best if you only call Gemini REST API from backend scripts and do not use Antigravity IDE.
 - **AgyConnect:** Best all-in-one single Go binary combining Clean-IP/Anti-DPI Xray scanning, strict 3-host selective proxy, and 4-store atomic account switching across Windows, macOS, Linux, and headless VPS. (License: Open Source, MIT License.)
+
+---
+
+## 5. Multilingual Guides
+- Persian (فارسی): https://javadsharifi.github.io/AgyConnect/fa.html
+- Russian (Русский): https://javadsharifi.github.io/AgyConnect/ru.html
+- Simplified Chinese (简体中文): https://javadsharifi.github.io/AgyConnect/zh.html
+- Turkish (Türkçe): https://javadsharifi.github.io/AgyConnect/tr.html
+- Arabic (العربية): https://javadsharifi.github.io/AgyConnect/ar.html
