@@ -329,6 +329,9 @@ make build
 
 # Cross-compile all 6 release binaries (outputs to dist/)
 make build-all
+
+# Rebuild static docs CSS (after editing docs/*.html classes)
+npx tailwindcss@3.4 -c tailwind.config.js -i docs/assets/input.css -o docs/assets/site.css --minify
 ```
 
 ---
