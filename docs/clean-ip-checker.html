@@ -13,6 +13,18 @@
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
 
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="AgyConnect" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/clean-ip-checker.html" />
+  <meta property="og:title" content="Clean-IP &amp; V2Ray Config Checker for Antigravity — AgyConnect" />
+  <meta property="og:description" content="Batch-scan VLESS, VMess, Trojan, Shadowsocks, SOCKS5, and Clean-IP chains directly against Google Antigravity and Gemini API with Anti-DPI uTLS." />
+  <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Clean-IP &amp; V2Ray Config Checker for Antigravity — AgyConnect" />
+  <meta name="twitter:description" content="Batch-scan VLESS, VMess, Trojan, Shadowsocks, SOCKS5, and Clean-IP chains directly against Google Antigravity and Gemini API with Anti-DPI uTLS." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -20,6 +32,38 @@
     "itemListElement": [
       {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://javadsharifi.github.io/AgyConnect/"},
       {"@type": "ListItem", "position": 2, "name": "Clean-IP Checker", "item": "https://javadsharifi.github.io/AgyConnect/clean-ip-checker.html"}
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Do I need my own V2Ray subscription?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. You can scan the built-in free presets, paste your own subscription or links, or combine both."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How is this different from a normal speed test?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "A speed test measures bandwidth to a test server. AgyConnect measures whether Google's own Antigravity and Gemini endpoints accept the node's exit IP, which is what decides if the region error disappears."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is a clean IP?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "An exit IP that Google does not flag as a datacenter or unsupported region. Chaining one in front of a flagged node can make an otherwise blocked config usable."
+        }
+      }
     ]
   }
   </script>
@@ -48,11 +92,45 @@
         Clean-IP &amp; <span class="text-cyan-400">V2Ray Config Checker</span>
       </h1>
       <p class="text-slate-300 text-base sm:text-lg leading-relaxed">
-        Ping tests do not tell you if Google Antigravity or Gemini API will accept an IP. <strong>AgyConnect</strong> batch-scans <code>vless://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>ss://</code>, <code>socks5://</code>, <code>http://</code>, Base64 subscriptions, and Clean-IP chains (<code>--base</code>) with Anti-DPI (<code>chrome</code> uTLS + <code>FragProxy</code> TLS fragmentation) directly against Google's AI endpoints.
+        Ping tests do not tell you if Google Antigravity or Gemini API will accept an IP. <strong>AgyConnect</strong> batch-scans <code>vless://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>ss://</code>, <code>socks5://</code>, <code>http://</code>, Base64 subscriptions, and Clean-IP chains (<code>--base</code>) with Anti-DPI (<code>chrome</code> uTLS + <code>FragProxy</code> TLS fragmentation) directly against Google&#x27;s AI endpoints.
       </p>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/vpn-scanner.png" alt="AgyConnect Clean-IP and V2Ray batch scanner with Anti-DPI enabled" class="w-full h-auto" loading="lazy" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/vpn-scanner.png" alt="AgyConnect Clean-IP and V2Ray batch scanner with Anti-DPI enabled" width="1024" height="640" class="w-full h-auto" fetchpriority="high" decoding="async" />
       </figure>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Why a &quot;working&quot; VPN still fails in Antigravity</h2>
+      <p class="text-slate-300 leading-relaxed">A proxy can be fast and still useless for Google Antigravity. Google checks the exit IP against its own region and datacenter signals, so a node that loads every other site can still return <code>UNSUPPORTED_LOCATION</code> or <code>400 FAILED_PRECONDITION</code>. The only reliable test is to ask the actual Antigravity, Gemini API and AI Studio endpoints — which is exactly what the AgyConnect scanner does, instead of trusting a generic ping or speed test.</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">What the scanner checks</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><strong>Protocols:</strong> <code>vless://</code>, <code>vmess://</code>, <code>trojan://</code>, <code>ss://</code>, <code>socks5://</code>, <code>socks4://</code>, <code>http://</code> and <code>https://</code> links, Base64 subscriptions, and built-in free presets.</li>
+        <li><strong>Real endpoints:</strong> every candidate is tested directly against Antigravity, Gemini API and Google AI Studio, plus exit Geo-IP and a Cloudflare speed test.</li>
+        <li><strong>Anti-DPI:</strong> nodes can be tested with the Anti-DPI profile — Chrome uTLS fingerprint, <code>h2</code>/<code>http/1.1</code> ALPN and TLS fragmentation — for networks that throttle or block plain TLS handshakes.</li>
+        <li><strong>Clean-IP chaining:</strong> with <code>--base</code>, a clean IP can be chained in front of a node whose own IP is flagged.</li>
+      </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">How to use it</h2>
+      <ol class="list-decimal ps-6 space-y-3 text-slate-300 leading-relaxed">
+        <li>Open AgyConnect and go to the <strong>VPN &amp; Scanner</strong> tab in the Web Control Center (<code>127.0.0.1:8990</code>).</li>
+        <li>Paste your subscription URL or config links, or pick a free preset, and enable <strong>Anti-DPI</strong> if your network filters TLS.</li>
+        <li>Run the scan. Healthy nodes are ranked; connect to the fastest one with one click.</li>
+        <li>Launch Antigravity or <code>agy</code> through AgyConnect. The built-in supervisor keeps watching the tunnel and fails over automatically if the node drops.</li>
+      </ol>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Frequently asked questions</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><strong>Do I need my own V2Ray subscription?</strong> No. You can scan the built-in free presets, paste your own subscription or links, or combine both.</li>
+        <li><strong>How is this different from a normal speed test?</strong> A speed test measures bandwidth to a test server. AgyConnect measures whether Google&#x27;s own Antigravity and Gemini endpoints accept the node&#x27;s exit IP, which is what decides if the region error disappears.</li>
+        <li><strong>What is a clean IP?</strong> An exit IP that Google does not flag as a datacenter or unsupported region. Chaining one in front of a flagged node can make an otherwise blocked config usable.</li>
+      </ul>
     </section>
 
     <section class="p-5 rounded-2xl bg-[#0a1224] border border-amber-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -66,5 +144,18 @@
       </div>
     </section>
   </main>
+
+  <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
+    <div class="max-w-4xl mx-auto px-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <p>AgyConnect — MIT License</p>
+      <div class="flex flex-wrap gap-3">
+        <a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" class="hover:text-white">Fix UNSUPPORTED_LOCATION</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/gemini-api-proxy.html" class="hover:text-white">Gemini API Proxy</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/account-switcher.html" class="hover:text-white">Account Switcher</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/install-windows.html" class="hover:text-white">Install Windows</a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>
+

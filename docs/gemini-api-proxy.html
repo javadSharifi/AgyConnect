@@ -13,6 +13,18 @@
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
 
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="AgyConnect" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/gemini-api-proxy.html" />
+  <meta property="og:title" content="Gemini API Region Bypass &amp; Anti-DPI Proxy — AgyConnect" />
+  <meta property="og:description" content="Bypass Gemini API and Google AI Studio region blocks (400 FAILED_PRECONDITION, User location is not supported) with AgyConnect's Clean-IP and Anti-DPI proxy." />
+  <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Gemini API Region Bypass &amp; Anti-DPI Proxy — AgyConnect" />
+  <meta name="twitter:description" content="Bypass Gemini API and Google AI Studio region blocks (400 FAILED_PRECONDITION, User location is not supported) with AgyConnect's Clean-IP and Anti-DPI proxy." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -20,6 +32,38 @@
     "itemListElement": [
       {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://javadsharifi.github.io/AgyConnect/"},
       {"@type": "ListItem", "position": 2, "name": "Gemini API Proxy", "item": "https://javadsharifi.github.io/AgyConnect/gemini-api-proxy.html"}
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Does this work for AI Studio as well as the API?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. The scanner verifies nodes against Antigravity, Gemini API and Google AI Studio endpoints, and the same local proxy serves all three."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is my API key or traffic exposed?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No. The proxy runs locally, inspects only the three CloudCode hosts, and passes all other traffic through untouched. CA keys never leave your device."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I run it on a VPS?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. On headless Linux you can manage it over SSH with the terminal menu or the password-protected Web UI."
+        }
+      }
     ]
   }
   </script>
@@ -51,8 +95,37 @@
         <strong>AgyConnect</strong> scans your V2Ray/Xray and Clean-IP nodes using Gemini reachability, Antigravity, and geolocation probes via <code>CheckConnection</code>, helping resolve <code>"User location is not supported for the API use"</code> and <code>400 FAILED_PRECONDITION</code> without routing unrelated traffic. Once connected, you can also route Google AI Studio traffic through the active proxy node.
       </p>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/vpn-scanner.png" alt="AgyConnect Gemini API region bypass and Clean-IP proxy scanner" class="w-full h-auto" loading="lazy" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/vpn-scanner.png" alt="AgyConnect Gemini API region bypass and Clean-IP proxy scanner" width="1024" height="640" class="w-full h-auto" fetchpriority="high" decoding="async" />
       </figure>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Why Gemini API rejects your request</h2>
+      <p class="text-slate-300 leading-relaxed">When Gemini API or Google AI Studio answers <code>400 FAILED_PRECONDITION</code> with &quot;User location is not supported for the API use&quot;, Google&#x27;s gateway has decided that your public exit IP is in an unsupported region. It does not matter that your account, API key and code are correct, and a random VPN node often makes it worse, because datacenter IPs are flagged even inside supported countries. The fix is a verified exit IP that Google accepts, used only for the Google traffic that needs it.</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">How AgyConnect routes Gemini traffic</h2>
+      <p class="text-slate-300 leading-relaxed">AgyConnect runs a local selective proxy on <code>127.0.0.1:8899</code>. Only three Google CloudCode hosts on port 443 are inspected, to strip the region-eligibility fields (<code>ineligibleTiers</code>) from <code>loadCodeAssist</code> responses; everything else passes through as raw TCP without decryption. Upstream, traffic can go direct or through the built-in Xray/V2Ray VPN with Anti-DPI and clean-IP chaining, using nodes the scanner has already verified against the Gemini and AI Studio endpoints.</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Setup</h2>
+      <ol class="list-decimal ps-6 space-y-3 text-slate-300 leading-relaxed">
+        <li>Install AgyConnect for Windows, macOS or Linux from the download buttons, or with the one-line installer on macOS/Linux.</li>
+        <li>Open the <strong>VPN &amp; Scanner</strong> tab and scan presets or your own configs; connect to the fastest node that passes the Gemini endpoint test.</li>
+        <li>Point your Antigravity, <code>agy</code> CLI or Gemini client at the local proxy, or launch it through AgyConnect so the routing is automatic.</li>
+        <li>If the node drops mid-session, the supervisor fails over to the next healthy node without restarting your client.</li>
+      </ol>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Frequently asked questions</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><strong>Does this work for AI Studio as well as the API?</strong> Yes. The scanner verifies nodes against Antigravity, Gemini API and Google AI Studio endpoints, and the same local proxy serves all three.</li>
+        <li><strong>Is my API key or traffic exposed?</strong> No. The proxy runs locally, inspects only the three CloudCode hosts, and passes all other traffic through untouched. CA keys never leave your device.</li>
+        <li><strong>Can I run it on a VPS?</strong> Yes. On headless Linux you can manage it over SSH with the terminal menu or the password-protected Web UI.</li>
+      </ul>
     </section>
 
     <section class="p-5 rounded-2xl bg-[#0a1224] border border-amber-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -66,5 +139,18 @@
       </div>
     </section>
   </main>
+
+  <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
+    <div class="max-w-4xl mx-auto px-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <p>AgyConnect — MIT License</p>
+      <div class="flex flex-wrap gap-3">
+        <a href="https://javadsharifi.github.io/AgyConnect/fix-user-location-not-supported.html" class="hover:text-white">User Location Not Supported</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fix-400-failed-precondition.html" class="hover:text-white">400 FAILED_PRECONDITION</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/clean-ip-checker.html" class="hover:text-white">Clean-IP Checker</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/install-vps.html" class="hover:text-white">Headless VPS</a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>
+
