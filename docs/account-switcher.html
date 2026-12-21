@@ -13,14 +13,57 @@
   <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
 
+  <meta property="og:type" content="article" />
+  <meta property="og:site_name" content="AgyConnect" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/account-switcher.html" />
+  <meta property="og:title" content="Antigravity Multi-Account Switcher — 4-Store Atomic Sync" />
+  <meta property="og:description" content="Safely switch between multiple Google accounts in Google Antigravity without corrupted sessions. 4-store atomic sync with DPAPI/0600 protection and rollback." />
+  <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Antigravity Multi-Account Switcher — 4-Store Atomic Sync" />
+  <meta name="twitter:description" content="Safely switch between multiple Google accounts in Google Antigravity without corrupted sessions. 4-store atomic sync with DPAPI/0600 protection and rollback." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@type": "BreadcrumbList",
     "itemListElement": [
       {"@type": "ListItem", "position": 1, "name": "Home", "item": "https://javadsharifi.github.io/AgyConnect/"},
-      {"@type": "ListItem", "position": 2, "name": "Features", "item": "https://javadsharifi.github.io/AgyConnect/account-switcher.html"},
-      {"@type": "ListItem", "position": 3, "name": "Account Switcher", "item": "https://javadsharifi.github.io/AgyConnect/account-switcher.html"}
+      {"@type": "ListItem", "position": 2, "name": "Account Switcher", "item": "https://javadsharifi.github.io/AgyConnect/account-switcher.html"}
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Will switching corrupt my session?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "The switcher is built to prevent exactly that: all four stores move together under lock, with automatic rollback on failure."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Where are tokens stored?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Locally, encrypted with DPAPI on Windows or 0600 file permissions on macOS and Linux. Nothing is uploaded."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Can I see quota before switching?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes. The Accounts tab shows tier and remaining quota across saved accounts."
+        }
+      }
     ]
   }
   </script>
@@ -62,8 +105,43 @@
         <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">4. SQLite <code>state.vscdb</code></strong><p class="text-slate-400 mt-1">Workspace and extension authentication entries updated atomically.</p></div>
       </div>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/accounts-switcher.png" alt="AgyConnect 4-store atomic multi-account switcher showing live Gemini weekly and 5h quota bars" class="w-full h-auto" loading="lazy" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/accounts-switcher.png" alt="AgyConnect 4-store atomic multi-account switcher showing live Gemini weekly and 5h quota bars" width="1024" height="640" class="w-full h-auto" loading="lazy" decoding="async" />
       </figure>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Why manual account switching breaks Antigravity</h2>
+      <p class="text-slate-300 leading-relaxed">Antigravity does not keep your session in one file. Auth state is spread across the OS Keyring, <code>.gemini</code> files, <code>app_storage.json</code> and the SQLite <code>state.vscdb</code> database. Copying only some of them — the usual manual approach — leaves the stores disagreeing with each other, which shows up as broken logins, wrong quotas or an account that will not load. A safe switch has to move all four stores together, under lock, or not at all.</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">How the atomic switcher works</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><strong>Snapshot:</strong> the current session is captured from all four stores before anything changes.</li>
+        <li><strong>Atomic sync:</strong> stores are written under OS file locks so Antigravity never reads a half-switched state.</li>
+        <li><strong>Protection:</strong> tokens are encrypted with Windows DPAPI or stored with <code>0600</code> permissions on macOS and Linux.</li>
+        <li><strong>Rollback:</strong> if any step fails, <code>.rollback.json</code> recovery restores the previous session automatically.</li>
+        <li><strong>Quota view:</strong> tier and remaining quota for every saved account are visible in the Accounts tab before you switch.</li>
+      </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">How to switch accounts</h2>
+      <ol class="list-decimal ps-6 space-y-3 text-slate-300 leading-relaxed">
+        <li>Open the <strong>Accounts</strong> tab in the Web Control Center (<code>127.0.0.1:8990</code>).</li>
+        <li>Save the current account as a snapshot, then sign in with the next account and snapshot that too.</li>
+        <li>Switch between saved accounts with one click; check tier and quota in the same view.</li>
+        <li>If anything looks wrong after a switch, use the automatic rollback instead of copying files by hand.</li>
+      </ol>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Frequently asked questions</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><strong>Will switching corrupt my session?</strong> The switcher is built to prevent exactly that: all four stores move together under lock, with automatic rollback on failure.</li>
+        <li><strong>Where are tokens stored?</strong> Locally, encrypted with DPAPI on Windows or <code>0600</code> file permissions on macOS and Linux. Nothing is uploaded.</li>
+        <li><strong>Can I see quota before switching?</strong> Yes. The Accounts tab shows tier and remaining quota across saved accounts.</li>
+      </ul>
     </section>
 
     <section class="p-5 rounded-2xl bg-[#0a1224] border border-amber-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -77,5 +155,18 @@
       </div>
     </section>
   </main>
+
+  <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
+    <div class="max-w-4xl mx-auto px-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <p>AgyConnect — MIT License</p>
+      <div class="flex flex-wrap gap-3">
+        <a href="https://javadsharifi.github.io/AgyConnect/fix-account-not-eligible.html" class="hover:text-white">Account Not Eligible</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" class="hover:text-white">Fix UNSUPPORTED_LOCATION</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/clean-ip-checker.html" class="hover:text-white">Clean-IP Checker</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/install-macos.html" class="hover:text-white">Install macOS</a>
+      </div>
+    </div>
+  </footer>
 </body>
 </html>
+
