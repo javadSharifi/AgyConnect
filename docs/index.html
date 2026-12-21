@@ -87,49 +87,8 @@
   }
   </script>
 
-  <!-- Google Fonts: Inter -->
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link
-    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap"
-    rel="stylesheet"
-  />
-
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-
-  <!-- Tailwind Configuration for Custom Fonts, Colors, and Keyframes -->
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          fontFamily: {
-            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
-          },
-          colors: {
-            abyss: '#040814',
-            surface: '#0a1122',
-            card: '#0c1528',
-          },
-          keyframes: {
-            floatSlow: {
-              '0%, 100%': { transform: 'translateY(0px)' },
-              '50%': { transform: 'translateY(-6px)' },
-            },
-            pulseGlow: {
-              '0%, 100%': { opacity: '0.65' },
-              '50%': { opacity: '1' },
-            },
-          },
-          animation: {
-            floatSlow: 'floatSlow 6s ease-in-out infinite',
-            pulseGlow: 'pulseGlow 3s ease-in-out infinite',
-          },
-        },
-      },
-    };
-  </script>
+  <!-- Static Tailwind CSS -->
+  <link rel="stylesheet" href="assets/site.css" />
   <style>
     .site-modal {
       width: 100%;
