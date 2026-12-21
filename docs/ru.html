@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="ru" dir="ltr" class="scroll-smooth dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Исправить UNSUPPORTED_LOCATION в Antigravity — AgyConnect</title>
+  <meta name="description" content="Бесплатный инструмент с открытым кодом, который исправляет UNSUPPORTED_LOCATION, HTTP 403 и Error 1008 в Google Antigravity и Gemini API на Windows, macOS и Linux." />
+  <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/ru.html" />
+  <link rel="alternate" hreflang="en" href="https://javadsharifi.github.io/AgyConnect/" />
+  <link rel="alternate" hreflang="fa" href="https://javadsharifi.github.io/AgyConnect/fa.html" />
+  <link rel="alternate" hreflang="ru" href="https://javadsharifi.github.io/AgyConnect/ru.html" />
+  <link rel="alternate" hreflang="zh-CN" href="https://javadsharifi.github.io/AgyConnect/zh.html" />
+  <link rel="alternate" hreflang="tr" href="https://javadsharifi.github.io/AgyConnect/tr.html" />
+  <link rel="alternate" hreflang="ar" href="https://javadsharifi.github.io/AgyConnect/ar.html" />
+  <link rel="alternate" hreflang="x-default" href="https://javadsharifi.github.io/AgyConnect/" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="favicon-192x192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="AgyConnect" />
+  <meta property="og:locale" content="ru_RU" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/ru.html" />
+  <meta property="og:title" content="Исправить UNSUPPORTED_LOCATION в Antigravity — AgyConnect" />
+  <meta property="og:description" content="Бесплатный инструмент с открытым кодом, который исправляет UNSUPPORTED_LOCATION, HTTP 403 и Error 1008 в Google Antigravity и Gemini API на Windows, macOS и Linux." />
+  <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Исправить UNSUPPORTED_LOCATION в Antigravity — AgyConnect" />
+  <meta name="twitter:description" content="Бесплатный инструмент с открытым кодом, который исправляет UNSUPPORTED_LOCATION, HTTP 403 и Error 1008 в Google Antigravity и Gemini API на Windows, macOS и Linux." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "Главная", "item": "https://javadsharifi.github.io/AgyConnect/"},
+      {"@type": "ListItem", "position": 2, "name": "Руководство на русском", "item": "https://javadsharifi.github.io/AgyConnect/ru.html"}
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+        "@id": "https://javadsharifi.github.io/AgyConnect/#software",
+        "inLanguage": "ru",
+    "name": "AgyConnect",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Windows, macOS, Linux",
+    "url": "https://javadsharifi.github.io/AgyConnect/ru.html",
+    "sameAs": "https://github.com/javadSharifi/AgyConnect",
+    "license": "https://opensource.org/licenses/MIT",
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Ошибка остаётся даже с VPN. Чем AgyConnect отличается?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Многие IP VPN и VPS Google определяет как дата-центровые, и региональное ограничение сохраняется. AgyConnect проверяет узлы напрямую против эндпоинтов Antigravity и Gemini, находит чистые IP, обходит сетевые ограничения через Anti-DPI и исправляет ответ loadCodeAssist только для трёх хостов CloudCode."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Это бесплатно?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Да. AgyConnect бесплатен, открыт под лицензией MIT и работает на Windows, macOS и Linux."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Работает ли он на сервере и VPS?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Да. На headless Linux им можно управлять по SSH через терминальное меню или веб-панель с паролем."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Что будет, если VPN оборвётся?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Встроенный супервизор следит за здоровьем туннеля и при обрыве автоматически переключается на следующий рабочий узел."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Не сломается ли аккаунт при переключении?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Переключатель перемещает все четыре хранилища сессии одновременно и с автоматическим откатом; он спроектирован именно для предотвращения повреждения сессий."
+        }
+      }
+    ]
+  }
+  </script>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class', theme: { extend: { colors: { abyss: '#040814', surface: '#0a1122' } } } };
+  </script>
+  <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body class="bg-abyss text-slate-200 font-sans antialiased">
+  <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
+    <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
+      <a href="https://javadsharifi.github.io/AgyConnect/ru.html" class="flex items-center gap-2.5 shrink-0">
+        <span class="text-white font-bold text-lg">AgyConnect</span>
+        <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">Русский</span>
+      </a>
+      <nav aria-label="Language and links" class="flex items-center gap-2.5 sm:gap-4 text-xs sm:text-sm font-medium text-slate-300">
+        <a href="https://javadsharifi.github.io/AgyConnect/" class="hover:text-white">EN</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fa.html" class="hidden sm:inline-block hover:text-white">FA</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/zh.html" class="hidden sm:inline-block hover:text-white">中文</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/tr.html" class="hidden md:inline-block hover:text-white">TR</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/ar.html" class="hidden md:inline-block hover:text-white">AR</a>
+        <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-slate-700/80 text-white">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+    <section class="space-y-5">
+      <h1 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white leading-tight break-words">
+        Исправить <span class="text-cyan-400">UNSUPPORTED_LOCATION</span> в Google Antigravity и Gemini
+      </h1>
+      <div class="p-5 rounded-2xl bg-[#0a1224] border border-cyan-500/30 text-slate-200 text-base sm:text-lg leading-relaxed">
+        <strong>Короткий ответ:</strong> бесплатный инструмент с открытым исходным кодом <strong>AgyConnect</strong> сочетает встроенный сканер Xray/V2Ray (Anti-DPI и проверка чистых IP) с локальным избирательным прокси, который работает только с тремя хостами Google CloudCode. Он устраняет ошибки <code>UNSUPPORTED_LOCATION</code>, <code>HTTP 403</code>, <code>Error 1008</code> и <code>400 FAILED_PRECONDITION</code>, не расшифровывая остальной ваш трафик.
+      </div>
+      <div class="flex flex-wrap gap-3">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm">Скачать для Windows (Setup)</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold text-sm">Скачать для Mac (Apple Silicon)</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.dmg" class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold text-sm">Скачать для Mac (Intel)</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold text-sm">Скачать для Linux (.tar.gz)</a>
+      </div>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Почему ошибка появляется даже с обычным VPN?</h2>
+      <p class="text-slate-300 leading-relaxed">Многие VPN- и VPS-серверы Google определяет как дата-центровые IP, поэтому ответ <code>/v1internal:loadCodeAssist</code> по-прежнему содержит <code>ineligibleTiers</code>. AgyConnect проверяет узлы напрямую против эндпоинтов Antigravity и Gemini, находит чистые IP и исправляет ответ <code>loadCodeAssist</code> только для трёх хостов CloudCode.</p>
+      <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.png" alt="Панель AgyConnect для исправления UNSUPPORTED_LOCATION и проверки чистых IP" width="1024" height="640" class="w-full h-auto" loading="lazy" decoding="async" />
+      </figure>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Какие ошибки исправляет AgyConnect?</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><code>UNSUPPORTED_LOCATION</code> — Antigravity считает регион аккаунта или IP неподдерживаемым.</li>
+        <li><code>Error 1008 / HTTP 403</code> — то же региональное ограничение с числовым кодом 1008.</li>
+        <li><code>User location is not supported for the API use</code> — ошибка Gemini API и AI Studio, когда выходной IP находится в неподдерживаемом регионе.</li>
+        <li><code>400 FAILED_PRECONDITION</code> — отклонение запроса Gemini из-за местоположения пользователя.</li>
+        <li><code>Your current account is not eligible</code> — аккаунт не признаётся подходящим для Antigravity.</li>
+      </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Установка в три шага</h2>
+      <ol class="list-decimal ps-6 space-y-3 text-slate-300 leading-relaxed">
+        <li><strong>Скачайте</strong> версию для своей системы кнопками выше: Windows (Setup или Portable), Mac (Apple Silicon или Intel), Linux (x64 или ARM64). На Mac и Linux можно вместо ручной загрузки выполнить одну команду в терминале: <code>curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash</code></li>
+        <li><strong>Запустите</strong> программу. Локальный прокси поднимется на <code>127.0.0.1:8899</code>, а веб-панель управления откроется в браузере на <code>127.0.0.1:8990</code>. Python и OpenSSL не нужны: AgyConnect — один самостоятельный исполняемый файл.</li>
+        <li><strong>Подключитесь и работайте.</strong> В панели откройте раздел VPN и сканера: рабочие конфиги V2Ray и чистые IP проверяются напрямую против Antigravity и Gemini, и выбирается самый быстрый узел. Затем запускайте Antigravity или команду <code>agy</code> из AgyConnect, чтобы трафик шёл через избирательный прокси.</li>
+      </ol>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Расшифровывается ли мой трафик?</h2>
+      <p class="text-slate-300 leading-relaxed">Нет, кроме трёх конкретных хостов. Прокси AgyConnect проверяет только трафик трёх хостов Google CloudCode на порту 443, чтобы убрать поле регионального ограничения (<code>ineligibleTiers</code>) из ответа <code>loadCodeAssist</code>. Все остальные сайты и приложения проходят напрямую, без расшифровки. Ключи сертификата (CA) создаются и хранятся только на вашем устройстве, программа не собирает данные, а исходный код открыт под лицензией MIT на GitHub.</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Безопасное переключение между аккаунтами Google</h2>
+      <p class="text-slate-300 leading-relaxed">Antigravity хранит состояние входа в нескольких местах системы, и ручное копирование файлов обычно ломает сессию. Переключатель AgyConnect атомарно и с блокировкой файлов синхронизирует все четыре хранилища — Keyring операционной системы, файлы <code>.gemini</code>, файл <code>app_storage.json</code> и базу <code>state.vscdb</code>, — защищает токены через DPAPI в Windows и права <code>0600</code> в macOS и Linux и автоматически откатывается, если что-то пойдёт не так. Квоты каждого аккаунта видны в панели.</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Частые вопросы</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><strong>Ошибка остаётся даже с VPN. Чем AgyConnect отличается?</strong> Многие IP VPN и VPS Google определяет как дата-центровые, и региональное ограничение сохраняется. AgyConnect проверяет узлы напрямую против эндпоинтов Antigravity и Gemini, находит чистые IP, обходит сетевые ограничения через Anti-DPI и исправляет ответ <code>loadCodeAssist</code> только для трёх хостов CloudCode.</li>
+        <li><strong>Это бесплатно?</strong> Да. AgyConnect бесплатен, открыт под лицензией MIT и работает на Windows, macOS и Linux.</li>
+        <li><strong>Работает ли он на сервере и VPS?</strong> Да. На headless Linux им можно управлять по SSH через терминальное меню или веб-панель с паролем.</li>
+        <li><strong>Что будет, если VPN оборвётся?</strong> Встроенный супервизор следит за здоровьем туннеля и при обрыве автоматически переключается на следующий рабочий узел.</li>
+        <li><strong>Не сломается ли аккаунт при переключении?</strong> Переключатель перемещает все четыре хранилища сессии одновременно и с автоматическим откатом; он спроектирован именно для предотвращения повреждения сессий.</li>
+      </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Связанные руководства</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">Исправить UNSUPPORTED_LOCATION — руководство на английском</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/fix-user-location-not-supported.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">Исправить User location is not supported</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/install-windows.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">Установка на Windows</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/install-macos.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">Установка на macOS</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/install-linux.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">Установка на Linux</a></li>
+        <li><a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.ru.md" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">Полное руководство на русском в GitHub</a></li>
+      </ul>
+    </section>
+
+    <section class="p-5 rounded-2xl bg-[#0a1224] border border-amber-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div class="space-y-1">
+        <h2 class="text-base font-bold text-white">Помогло? Поддержите проект звездой</h2>
+        <p class="text-xs sm:text-sm text-slate-300">Звезда бесплатна и помогает другим разработчикам найти это решение.</p>
+      </div>
+      <div class="flex flex-wrap gap-2.5 text-xs sm:text-sm font-semibold">
+        <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950">⭐ Звезда на GitHub</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.ru.md" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-slate-700 text-white">Полное руководство на русском</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
+    <div class="max-w-4xl mx-auto px-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <p>AgyConnect — MIT License</p>
+      <div class="flex flex-wrap gap-3">
+        <a href="https://javadsharifi.github.io/AgyConnect/" class="hover:text-white">English</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fa.html" class="hover:text-white">فارسی</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/ru.html" class="text-white">Русский</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/zh.html" class="hover:text-white">简体中文</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/tr.html" class="hover:text-white">Türkçe</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/ar.html" class="hover:text-white">العربية</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
+

@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="zh-CN" dir="ltr" class="scroll-smooth dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>修复 Antigravity 的 UNSUPPORTED_LOCATION 错误 — AgyConnect</title>
+  <meta name="description" content="免费开源工具，在 Windows、macOS 和 Linux 上修复 Google Antigravity 与 Gemini API 的 UNSUPPORTED_LOCATION、HTTP 403 和 Error 1008 区域限制。" />
+  <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/zh.html" />
+  <link rel="alternate" hreflang="en" href="https://javadsharifi.github.io/AgyConnect/" />
+  <link rel="alternate" hreflang="fa" href="https://javadsharifi.github.io/AgyConnect/fa.html" />
+  <link rel="alternate" hreflang="ru" href="https://javadsharifi.github.io/AgyConnect/ru.html" />
+  <link rel="alternate" hreflang="zh-CN" href="https://javadsharifi.github.io/AgyConnect/zh.html" />
+  <link rel="alternate" hreflang="tr" href="https://javadsharifi.github.io/AgyConnect/tr.html" />
+  <link rel="alternate" hreflang="ar" href="https://javadsharifi.github.io/AgyConnect/ar.html" />
+  <link rel="alternate" hreflang="x-default" href="https://javadsharifi.github.io/AgyConnect/" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="favicon-192x192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+  <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="AgyConnect" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/zh.html" />
+  <meta property="og:title" content="修复 Antigravity 的 UNSUPPORTED_LOCATION 错误 — AgyConnect" />
+  <meta property="og:description" content="免费开源工具，在 Windows、macOS 和 Linux 上修复 Google Antigravity 与 Gemini API 的 UNSUPPORTED_LOCATION、HTTP 403 和 Error 1008 区域限制。" />
+  <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="修复 Antigravity 的 UNSUPPORTED_LOCATION 错误 — AgyConnect" />
+  <meta name="twitter:description" content="免费开源工具，在 Windows、macOS 和 Linux 上修复 Google Antigravity 与 Gemini API 的 UNSUPPORTED_LOCATION、HTTP 403 和 Error 1008 区域限制。" />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "BreadcrumbList",
+    "itemListElement": [
+      {"@type": "ListItem", "position": 1, "name": "首页", "item": "https://javadsharifi.github.io/AgyConnect/"},
+      {"@type": "ListItem", "position": 2, "name": "中文指南", "item": "https://javadsharifi.github.io/AgyConnect/zh.html"}
+    ]
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+        "@id": "https://javadsharifi.github.io/AgyConnect/#software",
+        "inLanguage": "zh-CN",
+    "name": "AgyConnect",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": "Windows, macOS, Linux",
+    "url": "https://javadsharifi.github.io/AgyConnect/zh.html",
+    "sameAs": "https://github.com/javadSharifi/AgyConnect",
+    "license": "https://opensource.org/licenses/MIT",
+    "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+  }
+  </script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "用了 VPN 还是报错，AgyConnect 有什么不同？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "许多 VPN 和 VPS 的 IP 会被 Google 识别为数据中心 IP，区域限制依然存在。AgyConnect 直接针对 Antigravity 与 Gemini 端点测试节点、寻找纯净 IP、用 Anti-DPI 绕过网络限制，并仅对 3 个 CloudCode 主机修正 loadCodeAssist 响应。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "它是免费的吗？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "是的。AgyConnect 免费并以 MIT 许可证开源，支持 Windows、macOS 和 Linux。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "能在服务器和 VPS 上运行吗？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "可以。在无图形界面的 Linux 上，可通过 SSH 使用终端菜单，或使用带密码的 Web 面板管理。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "VPN 断开会怎样？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "内置的 VPN 监管器会监控隧道健康状况，断开时自动切换到下一个可用节点。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "切换账号会损坏会话吗？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "切换器会同时迁移全部 4 个会话存储位置并支持自动回滚，其设计目的正是防止会话损坏。"
+        }
+      }
+    ]
+  }
+  </script>
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = { darkMode: 'class', theme: { extend: { colors: { abyss: '#040814', surface: '#0a1122' } } } };
+  </script>
+  <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body class="bg-abyss text-slate-200 font-sans antialiased">
+  <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
+    <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
+      <a href="https://javadsharifi.github.io/AgyConnect/zh.html" class="flex items-center gap-2.5 shrink-0">
+        <span class="text-white font-bold text-lg">AgyConnect</span>
+        <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">简体中文</span>
+      </a>
+      <nav aria-label="Language and links" class="flex items-center gap-2.5 sm:gap-4 text-xs sm:text-sm font-medium text-slate-300">
+        <a href="https://javadsharifi.github.io/AgyConnect/" class="hover:text-white">EN</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fa.html" class="hidden sm:inline-block hover:text-white">FA</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/ru.html" class="hidden sm:inline-block hover:text-white">RU</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/tr.html" class="hidden md:inline-block hover:text-white">TR</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/ar.html" class="hidden md:inline-block hover:text-white">AR</a>
+        <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-full bg-white/[0.05] hover:bg-white/[0.1] border border-slate-700/80 text-white">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+    <section class="space-y-5">
+      <h1 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white leading-tight break-words">
+        修复 Google Antigravity 与 Gemini 的 <span class="text-cyan-400">UNSUPPORTED_LOCATION</span> 错误
+      </h1>
+      <div class="p-5 rounded-2xl bg-[#0a1224] border border-cyan-500/30 text-slate-200 text-base sm:text-lg leading-relaxed">
+        <strong>快速解答：</strong>免费开源工具 <strong>AgyConnect</strong> 将内置的 Xray/V2Ray 扫描器（支持 Anti-DPI 与纯净 IP 检测）与一个仅作用于 3 个 Google CloudCode 主机的本地选择性代理相结合，可解决 <code>UNSUPPORTED_LOCATION</code>、<code>HTTP 403</code>、<code>Error 1008</code> 和 <code>400 FAILED_PRECONDITION</code> 错误，且不会解密您的其他流量。
+      </div>
+      <div class="flex flex-wrap gap-3">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm">下载 Windows 版 (Setup)</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold text-sm">下载 Mac 版 (Apple Silicon)</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.dmg" class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold text-sm">下载 Mac 版 (Intel)</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="px-4 py-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold text-sm">下载 Linux 版 (.tar.gz)</a>
+      </div>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">为什么用了普通 VPN 还是报错？</h2>
+      <p class="text-slate-300 leading-relaxed">许多 VPN 和 VPS 服务器会被 Google 识别为数据中心 IP，因此 <code>/v1internal:loadCodeAssist</code> 的响应仍会包含 <code>ineligibleTiers</code>。AgyConnect 会直接针对 Antigravity 与 Gemini 的端点测试节点、找出纯净 IP，并仅对 3 个 CloudCode 主机修正 <code>loadCodeAssist</code> 的响应。</p>
+      <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.png" alt="AgyConnect 控制面板，用于修复 UNSUPPORTED_LOCATION 并检测纯净 IP" width="1024" height="640" class="w-full h-auto" loading="lazy" decoding="async" />
+      </figure>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">AgyConnect 能修复哪些错误？</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><code>UNSUPPORTED_LOCATION</code> — Antigravity 判定您的账号或 IP 所在地区不受支持。</li>
+        <li><code>Error 1008 / HTTP 403</code> — 同样的区域限制，数字代码为 1008。</li>
+        <li><code>User location is not supported for the API use</code> — 出口 IP 位于不受支持地区时 Gemini API 与 AI Studio 的报错。</li>
+        <li><code>400 FAILED_PRECONDITION</code> — Gemini 因用户位置拒绝请求。</li>
+        <li><code>Your current account is not eligible</code> — 账号被判定不符合 Antigravity 的使用资格。</li>
+      </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">三步安装</h2>
+      <ol class="list-decimal ps-6 space-y-3 text-slate-300 leading-relaxed">
+        <li><strong>下载：</strong>用上方按钮获取对应系统的版本：Windows（Setup 或便携版）、Mac（Apple Silicon 或 Intel）、Linux（x64 或 ARM64）。在 Mac 和 Linux 上，也可以不用手动下载，直接在终端运行一行安装命令：<code>curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash</code></li>
+        <li><strong>运行：</strong>打开程序后，本地代理会在 <code>127.0.0.1:8899</code> 启动，Web 控制面板会在浏览器中于 <code>127.0.0.1:8990</code> 打开。无需安装 Python 或 OpenSSL，AgyConnect 是单个独立可执行文件。</li>
+        <li><strong>连接并使用：</strong>在面板中打开 VPN 与扫描器，健康的 V2Ray 配置和纯净 IP 会直接针对 Antigravity 与 Gemini 进行测试，并自动选出最快的节点。然后从 AgyConnect 中启动 Antigravity 或 <code>agy</code> 命令，使其流量经过选择性代理。</li>
+      </ol>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">我的流量会被解密吗？</h2>
+      <p class="text-slate-300 leading-relaxed">不会，只有 3 个指定主机例外。AgyConnect 的代理仅检查 443 端口上 3 个 Google CloudCode 主机的流量，以移除 <code>loadCodeAssist</code> 响应中的区域限制字段（<code>ineligibleTiers</code>）。所有其他网站和应用都以原始 TCP 直接通过，不会被解密。证书（CA）密钥仅在您自己的设备上生成和保存，程序不收集任何数据，源代码也以 MIT 许可证在 GitHub 上公开。</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">安全切换多个 Google 账号</h2>
+      <p class="text-slate-300 leading-relaxed">Antigravity 将登录状态保存在系统的多个位置，手动复制文件通常会损坏会话。AgyConnect 的切换器会以原子方式并带文件锁地同步全部 4 个存储位置——操作系统 Keyring、<code>.gemini</code> 文件、<code>app_storage.json</code> 文件和 <code>state.vscdb</code> 数据库——在 Windows 上用 DPAPI、在 macOS 和 Linux 上用 <code>0600</code> 权限保护令牌，出错时自动回滚。每个账号的配额也能在面板中查看。</p>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">常见问题</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><strong>用了 VPN 还是报错，AgyConnect 有什么不同？</strong>许多 VPN 和 VPS 的 IP 会被 Google 识别为数据中心 IP，区域限制依然存在。AgyConnect 直接针对 Antigravity 与 Gemini 端点测试节点、寻找纯净 IP、用 Anti-DPI 绕过网络限制，并仅对 3 个 CloudCode 主机修正 <code>loadCodeAssist</code> 响应。</li>
+        <li><strong>它是免费的吗？</strong>是的。AgyConnect 免费并以 MIT 许可证开源，支持 Windows、macOS 和 Linux。</li>
+        <li><strong>能在服务器和 VPS 上运行吗？</strong>可以。在无图形界面的 Linux 上，可通过 SSH 使用终端菜单，或使用带密码的 Web 面板管理。</li>
+        <li><strong>VPN 断开会怎样？</strong>内置的 VPN 监管器会监控隧道健康状况，断开时自动切换到下一个可用节点。</li>
+        <li><strong>切换账号会损坏会话吗？</strong>切换器会同时迁移全部 4 个会话存储位置并支持自动回滚，其设计目的正是防止会话损坏。</li>
+      </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">相关指南</h2>
+      <ul class="list-disc ps-6 space-y-2 text-slate-300 leading-relaxed">
+        <li><a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">修复 UNSUPPORTED_LOCATION — 英文指南</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/fix-user-location-not-supported.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">修复 User location is not supported</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/install-windows.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">在 Windows 上安装</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/install-macos.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">在 macOS 上安装</a></li>
+        <li><a href="https://javadsharifi.github.io/AgyConnect/install-linux.html" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">在 Linux 上安装</a></li>
+        <li><a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.zh-CN.md" class="text-cyan-300 hover:text-cyan-200 underline underline-offset-4">GitHub 上的完整中文指南</a></li>
+      </ul>
+    </section>
+
+    <section class="p-5 rounded-2xl bg-[#0a1224] border border-amber-400/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div class="space-y-1">
+        <h2 class="text-base font-bold text-white">解决了您的问题？给项目点一颗星吧</h2>
+        <p class="text-xs sm:text-sm text-slate-300">点星是免费的，能帮助更多开发者找到这个解决方案。</p>
+      </div>
+      <div class="flex flex-wrap gap-2.5 text-xs sm:text-sm font-semibold">
+        <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950">⭐ 在 GitHub 点星</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.zh-CN.md" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-slate-700 text-white">完整中文指南</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
+    <div class="max-w-4xl mx-auto px-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <p>AgyConnect — MIT License</p>
+      <div class="flex flex-wrap gap-3">
+        <a href="https://javadsharifi.github.io/AgyConnect/" class="hover:text-white">English</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fa.html" class="hover:text-white">فارسی</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/ru.html" class="hover:text-white">Русский</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/zh.html" class="text-white">简体中文</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/tr.html" class="hover:text-white">Türkçe</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/ar.html" class="hover:text-white">العربية</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>
+
