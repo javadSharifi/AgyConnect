@@ -60,7 +60,10 @@ jobs:
                   errors.append(f"{path}: missing <title>")
               if not re.search(r'<meta\s+name="description"\s+content="[^"]+"\s*/?>', text):
                   errors.append(f"{path}: missing meta description")
-              if not re.search(r'<link\s+rel="canonical"\s+href="https://[^"]+"\s*/?>', text):
+              if os.path.basename(path) == "404.html":
+                  if 'name="robots" content="noindex' not in text:
+                      errors.append(f"{path}: 404 page missing noindex robots meta")
+              elif not re.search(r'<link\s+rel="canonical"\s+href="https://[^"]+"\s*/?>', text):
                   errors.append(f"{path}: missing canonical link")
 
           latest_tag = subprocess.check_output(["git", "tag", "--sort=-v:refname"]).decode().splitlines()
