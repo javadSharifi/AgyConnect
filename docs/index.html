@@ -145,9 +145,9 @@
     <!-- NAVIGATION BAR                                                        -->
     <!-- ===================================================================== -->
     <header class="relative z-30 border-b border-white/[0.05] bg-[#040814]/60 backdrop-blur-md">
-      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[74px] flex items-center justify-between gap-4">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-[74px] flex items-center justify-between gap-2 sm:gap-4">
         <!-- Brand Logo -->
-        <a href="#" class="flex items-center gap-2.5 group focus:outline-none">
+        <a href="#" class="flex items-center gap-2 sm:gap-2.5 shrink-0 group focus:outline-none">
           <svg class="w-9 h-9 shrink-0 drop-shadow-[0_0_12px_rgba(34,211,238,0.55)] transition-transform duration-300 group-hover:scale-105" viewBox="0 0 44 44" fill="none">
             <defs>
               <linearGradient id="logoGradA" x1="6" y1="6" x2="38" y2="38" gradientUnits="userSpaceOnUse">
@@ -166,7 +166,7 @@
             <circle cx="10.5" cy="30" r="1.6" fill="#a855f7" />
           </svg>
           <span class="text-white font-bold text-lg tracking-tight">AgyConnect</span>
-          <span class="px-2 py-0.5 text-[11px] font-semibold rounded-full bg-blue-500/15 text-blue-400 border border-blue-400/30 leading-none">
+          <span class="hidden sm:inline-block px-2 py-0.5 text-[11px] font-semibold rounded-full bg-blue-500/15 text-blue-400 border border-blue-400/30 leading-none">
             v2.2
           </span>
         </a>
@@ -186,18 +186,18 @@
         </nav>
 
         <!-- Right GitHub Button + Mobile Toggle -->
-        <div class="flex items-center gap-3">
+        <div class="flex items-center gap-2 sm:gap-3 shrink-0">
           <a
             href="https://github.com/javadSharifi/AgyConnect"
             target="_blank"
             rel="noopener noreferrer"
-            class="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-slate-700/80 hover:border-slate-500 text-sm font-medium text-slate-100 transition-all"
+            class="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 rounded-full bg-white/[0.04] hover:bg-white/[0.09] border border-slate-700/80 hover:border-slate-500 text-xs sm:text-sm font-medium text-slate-100 transition-all"
           >
             <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
               <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
             </svg>
             <span>GitHub</span>
-            <svg class="w-3.5 h-3.5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg class="hidden sm:inline-block w-3.5 h-3.5 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14" />
             </svg>
           </a>
@@ -235,7 +235,7 @@
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
 
         <!-- HERO LEFT COLUMN -->
-        <div class="lg:col-span-6 space-y-6">
+        <div class="lg:col-span-6 space-y-6 min-w-0">
           <!-- OS Availability Pill -->
           <div class="inline-flex items-center gap-2.5 px-3.5 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 shadow-[0_0_20px_rgba(16,185,129,0.12)]">
             <span class="relative flex h-2.5 w-2.5">
@@ -248,8 +248,8 @@
           </div>
 
           <!-- Main Headline -->
-          <h1 class="text-3xl sm:text-4xl lg:text-[46px] font-extrabold tracking-tight leading-[1.12] text-white">
-            Fix <span class="bg-gradient-to-r from-[#22d3ee] via-[#3b82f6] to-[#8b5cf6] bg-clip-text text-transparent">UNSUPPORTED_LOCATION</span> in Google Antigravity
+          <h1 class="text-2xl sm:text-4xl lg:text-[46px] font-extrabold tracking-tight leading-[1.12] text-white break-words">
+            Fix <span class="bg-gradient-to-r from-[#22d3ee] via-[#3b82f6] to-[#8b5cf6] bg-clip-text text-transparent break-all sm:break-normal">UNSUPPORTED_LOCATION</span> in Google Antigravity
           </h1>
           <p class="text-lg sm:text-xl font-semibold text-cyan-300/90">
             Your AI Workspace. Without Borders.
@@ -331,7 +331,7 @@
         <!-- ================================================================= -->
         <!-- HERO RIGHT COLUMN: 3D TILTED INTERACTIVE DASHBOARD MOCKUP         -->
         <!-- ================================================================= -->
-        <div class="lg:col-span-6 relative">
+        <div class="lg:col-span-6 relative min-w-0">
           <!-- Outer Glow Halo Behind Window -->
           <div class="pointer-events-none absolute -inset-4 rounded-3xl bg-gradient-to-tr from-blue-600/25 via-cyan-400/20 to-indigo-500/25 blur-2xl opacity-80"></div>
 
@@ -342,7 +342,7 @@
             <div class="h-[1px] w-full bg-gradient-to-r from-transparent via-cyan-400/70 to-transparent"></div>
 
             <!-- App Window Body (Sidebar + Main Workspace) -->
-            <div class="grid grid-cols-12 min-h-[385px] sm:min-h-[415px]">
+            <div class="grid grid-cols-12 min-h-[385px] sm:min-h-[415px] min-w-0 overflow-hidden">
 
               <!-- DASHBOARD SIDEBAR -->
               <aside class="col-span-4 sm:col-span-3 bg-[#050a16] border-r border-slate-800/80 p-3 flex flex-col justify-between">
