@@ -7,10 +7,12 @@ Usage: python3 scripts/validate_seo.py [docs_dir] [--final]
 Exit code 0 = all checks pass (warnings allowed), 1 = failures found.
 """
 import html
+from html.parser import HTMLParser
 import json
 import os
 import re
 import sys
+from urllib.parse import urlparse
 
 BASE = "https://javadsharifi.github.io/AgyConnect/"
 LANG_PAGES = ["index.html", "fa.html", "ru.html", "zh.html", "tr.html", "ar.html"]
@@ -50,11 +52,113 @@ def read(path):
         return f.read()
 
 
+class _VisibleTextParser(HTMLParser):
+    _SKIP_TAGS = {"script", "style"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._skip_depth = 0
+        self._main_depth = 0
+        self.seen_main = False
+        self._all_parts = []
+        self._main_parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._SKIP_TAGS:
+            self._skip_depth += 1
+        elif tag == "main":
+            self._main_depth += 1
+            self.seen_main = True
+        self._append(" ")
+
+    def handle_endtag(self, tag):
+        if tag in self._SKIP_TAGS and self._skip_depth:
+            self._skip_depth -= 1
+        elif tag == "main" and self._main_depth:
+            self._main_depth -= 1
+        self._append(" ")
+
+    def handle_data(self, data):
+        if not self._skip_depth:
+            self._append(data)
+
+    def _append(self, text):
+        self._all_parts.append(text)
+        if self._main_depth:
+            self._main_parts.append(text)
+
+    def text(self):
+        parts = self._main_parts if self.seen_main else self._all_parts
+        return "".join(parts)
+
+
+_SCRIPT_URL_RE = re.compile(r"(?:https?:)?//[^\s'\"`<>()\\]+", re.I)
+
+
+class _UrlAttrParser(HTMLParser):
+    _URL_ATTRS = {"src", "href", "data-src"}
+    _EXEC_SCRIPT_TYPES = {
+        "",
+        "module",
+        "text/javascript",
+        "application/javascript",
+        "text/ecmascript",
+        "application/ecmascript",
+    }
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.urls = []
+        self._in_exec_script = False
+
+    def _collect_url_attrs(self, attrs):
+        for name, value in attrs:
+            if name in self._URL_ATTRS and value:
+                self.urls.append(value)
+
+    def handle_starttag(self, tag, attrs):
+        self._collect_url_attrs(attrs)
+        if tag == "script":
+            attr_map = {name: (value or "") for name, value in attrs}
+            script_type = attr_map.get("type", "").split(";", 1)[0].strip().lower()
+            self._in_exec_script = script_type in self._EXEC_SCRIPT_TYPES
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self._in_exec_script = False
+
+    def handle_startendtag(self, tag, attrs):
+        self._collect_url_attrs(attrs)
+
+    def handle_data(self, data):
+        if self._in_exec_script:
+            for match in _SCRIPT_URL_RE.findall(data):
+                self.urls.append(match.rstrip(";,"))
+
+
+def _is_tailwind_cdn_url(raw_url):
+    url = raw_url.strip()
+    if url.startswith("//"):
+        url = "https:" + url
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
+    return host == "cdn.tailwindcss.com" or host.endswith(".cdn.tailwindcss.com")
+
+
+def references_tailwind_cdn(src):
+    parser = _UrlAttrParser()
+    parser.feed(src)
+    parser.close()
+    return any(_is_tailwind_cdn_url(url) for url in parser.urls)
+
+
 def body_word_count(src):
-    m = re.search(r"<main\b[^>]*>(.*?)</main>", src, flags=re.I | re.S)
-    chunk = m.group(1) if m else src
-    text = re.sub(r"<script.*?</script>|<style.*?</style>", " ", chunk, flags=re.I | re.S)
-    text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    parser = _VisibleTextParser()
+    parser.feed(src)
+    parser.close()
+    text = parser.text()
     cjk_chars = CJK.findall(text)
     non_cjk = CJK.sub(" ", text)
     return len(non_cjk.split()) + len(cjk_chars)
@@ -198,7 +302,7 @@ def main():
                 fail(f"{f}: twitter:image is not the local URL: {tw}")
 
     # 8. Tailwind CDN & built CSS check
-    cdn = [f for f, src in sources.items() if "cdn.tailwindcss.com" in src]
+    cdn = [f for f, src in sources.items() if references_tailwind_cdn(src)]
     if cdn:
         msg = f"cdn.tailwindcss.com still referenced in {len(cdn)} pages: {', '.join(cdn)}"
         (fail if final else warnings.append)(msg)
