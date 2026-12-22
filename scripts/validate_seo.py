@@ -92,7 +92,7 @@ class _VisibleTextParser(HTMLParser):
         return "".join(parts)
 
 
-_SCRIPT_URL_RE = re.compile(r"(?:https?:)?//[A-Za-z0-9.\-:\[\]]+(?:/[^\s'\"`<>)]*)?", re.I)
+_SCRIPT_URL_RE = re.compile(r"(?:https?:)?//[^\s'\"`<>()\\]+", re.I)
 
 
 class _UrlAttrParser(HTMLParser):
@@ -132,7 +132,8 @@ class _UrlAttrParser(HTMLParser):
 
     def handle_data(self, data):
         if self._in_exec_script:
-            self.urls.extend(_SCRIPT_URL_RE.findall(data))
+            for match in _SCRIPT_URL_RE.findall(data):
+                self.urls.append(match.rstrip(";,"))
 
 
 def _is_tailwind_cdn_url(raw_url):
