@@ -92,27 +92,57 @@ class _VisibleTextParser(HTMLParser):
         return "".join(parts)
 
 
+_SCRIPT_URL_RE = re.compile(r"(?:https?:)?//[A-Za-z0-9.\-:\[\]]+(?:/[^\s'\"`<>)]*)?", re.I)
+
+
 class _UrlAttrParser(HTMLParser):
     _URL_ATTRS = {"src", "href", "data-src"}
+    _EXEC_SCRIPT_TYPES = {
+        "",
+        "module",
+        "text/javascript",
+        "application/javascript",
+        "text/ecmascript",
+        "application/ecmascript",
+    }
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.urls = []
+        self._in_exec_script = False
 
-    def handle_starttag(self, tag, attrs):
+    def _collect_url_attrs(self, attrs):
         for name, value in attrs:
             if name in self._URL_ATTRS and value:
                 self.urls.append(value)
 
+    def handle_starttag(self, tag, attrs):
+        self._collect_url_attrs(attrs)
+        if tag == "script":
+            attr_map = {name: (value or "") for name, value in attrs}
+            script_type = attr_map.get("type", "").split(";", 1)[0].strip().lower()
+            self._in_exec_script = script_type in self._EXEC_SCRIPT_TYPES
+
+    def handle_endtag(self, tag):
+        if tag == "script":
+            self._in_exec_script = False
+
     def handle_startendtag(self, tag, attrs):
-        self.handle_starttag(tag, attrs)
+        self._collect_url_attrs(attrs)
+
+    def handle_data(self, data):
+        if self._in_exec_script:
+            self.urls.extend(_SCRIPT_URL_RE.findall(data))
 
 
 def _is_tailwind_cdn_url(raw_url):
     url = raw_url.strip()
     if url.startswith("//"):
         url = "https:" + url
-    host = (urlparse(url).hostname or "").lower()
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
     return host == "cdn.tailwindcss.com" or host.endswith(".cdn.tailwindcss.com")
 
 
