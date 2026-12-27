@@ -24,7 +24,38 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
 
-const defaultXrayBaseURL = "https://github.com/XTLS/Xray-core/releases/latest/download"
+const (
+	// DefaultXrayVersion is the pinned Xray-core release version downloaded automatically.
+	DefaultXrayVersion = "v26.12.22"
+	defaultXrayBaseURL = "https://github.com/XTLS/Xray-core/releases/download/" + DefaultXrayVersion
+)
+
+// PinnedXraySHA256 holds the verified SHA-256 digests for DefaultXrayVersion release archives.
+var PinnedXraySHA256 = map[string]string{
+	"Xray-linux-64.zip":          "70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e",
+	"Xray-linux-arm64-v8a.zip":   "8285bb6947cd549abdee391ec022860bdf1230a410b4fc57bd2ecbedbe9c4bd6",
+	"Xray-macos-64.zip":          "feb840618e02b5df981a920f19b00222c5ff939dfde8e56ac2f7b2cf5a91e6da",
+	"Xray-macos-arm64-v8a.zip":   "c3557df4142391c5d10e9f05ef35bd7ed5ea0bb6e6d847eeb03ec350db2f130d",
+	"Xray-windows-64.zip":        "911102b2e68f91e38c44a54081657c25c586a1f4119a809b68e24c2e382a369d",
+	"Xray-windows-arm64-v8a.zip": "7617ed02a0cbe8c1257d042b3adc0ce480df148fbd60dce72259341e606811db",
+}
+
+// DefaultXrayDownloadURL returns the pinned official download URL for asset.
+func DefaultXrayDownloadURL(asset string) string {
+	return defaultXrayBaseURL + "/" + asset
+}
+
+// InstalledXrayVersion reads the recorded Xray-core version installed in paths.XrayBinDir(), if any.
+func InstalledXrayVersion(paths *config.Paths) string {
+	if paths == nil {
+		return ""
+	}
+	raw, err := os.ReadFile(filepath.Join(paths.XrayBinDir(), "xray.version"))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
 
 const (
 	maxXrayUploadSize    = 105 * 1024 * 1024
@@ -183,15 +214,25 @@ func InstallXrayWithProgress(ctx context.Context, paths *config.Paths, proxy *ne
 	if onProgress != nil {
 		onProgress("verifying", int64(len(zipBytes)), int64(len(zipBytes)))
 	}
-	dgstBytes, err := downloadBytes(ctx, client, dgstURL, 64*1024)
-	if err != nil {
-		config.LogError("xray", "download %s failed: %v", dgstURL, err)
-		return "", fmt.Errorf("download xray dgst (%s): %w", dgstURL, err)
-	}
-	wantSHA := parseSHA256Dgst(string(dgstBytes))
-	if wantSHA == "" {
-		config.LogError("xray", "missing SHA2-256 in %s", dgstURL)
-		return "", fmt.Errorf("missing SHA2-256 checksum in %s.dgst", asset)
+	var wantSHA string
+	isPinnedDefault := baseURL == defaultXrayBaseURL
+	if isPinnedDefault {
+		wantSHA = PinnedXraySHA256[asset]
+		if wantSHA == "" {
+			config.LogError("xray", "no pinned SHA-256 digest configured for %s (%s)", asset, DefaultXrayVersion)
+			return "", fmt.Errorf("no pinned SHA-256 digest configured for %s (%s)", asset, DefaultXrayVersion)
+		}
+	} else {
+		dgstBytes, err := downloadBytes(ctx, client, dgstURL, 64*1024)
+		if err != nil {
+			config.LogError("xray", "download %s failed: %v", dgstURL, err)
+			return "", fmt.Errorf("download xray dgst (%s): %w", dgstURL, err)
+		}
+		wantSHA = parseSHA256Dgst(string(dgstBytes))
+		if wantSHA == "" {
+			config.LogError("xray", "missing SHA2-256 in %s", dgstURL)
+			return "", fmt.Errorf("missing SHA2-256 checksum in %s.dgst", asset)
+		}
 	}
 	sum := sha256.Sum256(zipBytes)
 	gotSHA := hex.EncodeToString(sum[:])
@@ -211,6 +252,11 @@ func InstallXrayWithProgress(ctx context.Context, paths *config.Paths, proxy *ne
 	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
 		return "", err
 	}
+	recordedVer := "custom"
+	if isPinnedDefault {
+		recordedVer = DefaultXrayVersion
+	}
+	_ = config.AtomicWriteFile(filepath.Join(paths.XrayBinDir(), "xray.version"), []byte(recordedVer+"\n"), 0o644)
 	return dest, nil
 }
 
@@ -240,6 +286,7 @@ func InstallXrayFromBytes(paths *config.Paths, filename string, data []byte) (st
 	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
 		return "", err
 	}
+	_ = config.AtomicWriteFile(filepath.Join(paths.XrayBinDir(), "xray.version"), []byte("manual-upload\n"), 0o644)
 	return dest, nil
 }
 
@@ -291,6 +338,7 @@ func InstallXrayFromFile(paths *config.Paths, filename, filePath string) (string
 	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
 		return "", err
 	}
+	_ = config.AtomicWriteFile(filepath.Join(paths.XrayBinDir(), "xray.version"), []byte("manual-upload\n"), 0o644)
 	return dest, nil
 }
 

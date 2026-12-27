@@ -1,14 +1,18 @@
 (() => {
   const params = new URLSearchParams(window.location.search);
-  let apiToken = params.get("token") || "";
+  const hashRaw = window.location.hash.startsWith("#") ? window.location.hash.slice(1) : "";
+  const hashParams = new URLSearchParams(hashRaw);
+  let apiToken = hashParams.get("token") || params.get("token") || "";
   if (apiToken) {
     try { localStorage.removeItem("agy_api_token"); } catch {}
     try { sessionStorage.removeItem("agy_api_token"); } catch {}
     if (window.history?.replaceState) {
+      hashParams.delete("token");
       params.delete("token");
       const qs = params.toString();
+      const hs = hashParams.toString();
       const nextState = Object.assign({}, window.history.state || {}, { agyToken: apiToken });
-      window.history.replaceState(nextState, "", window.location.pathname + (qs ? "?" + qs : "") + window.location.hash);
+      window.history.replaceState(nextState, "", window.location.pathname + (qs ? "?" + qs : "") + (hs ? "#" + hs : ""));
     }
   } else {
     apiToken = window.history?.state?.agyToken || "";

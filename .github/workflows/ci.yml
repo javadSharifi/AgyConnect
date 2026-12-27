@@ -4,19 +4,24 @@ on:
   push:
   pull_request:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   test:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version: "1.25"
           cache-dependency-path: go.sum
@@ -24,60 +29,61 @@ jobs:
         run: go vet ./...
       - name: Test
         run: go test -race -count=1 ./...
-      - name: Test dashboard update status
+      - name: Test dashboard UI scripts
         if: runner.os == 'Linux'
-        run: node --test ui/update-status.test.cjs
+        run: node --test ui/*.test.cjs
 
   lint:
+    timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
           go-version: "1.25"
           cache-dependency-path: go.sum
-      - uses: golangci/golangci-lint-action@v6
+      - uses: golangci/golangci-lint-action@55c2c1448f86e01eaae002a5a3a9624417608d84 # v6.5.2
         with:
-          version: latest
+          version: v1.64.8
 
-  docs-seo-audit:
+  govulncheck:
+    timeout-minutes: 10
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: "1.25"
+          cache-dependency-path: go.sum
+      - name: Run govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+
+  docs-seo-audit:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - name: Check docs/*.html SEO tags and softwareVersion
+      - name: Run SEO validator unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+      - name: Validate docs/ with validate_seo.py --final
+        run: python3 scripts/validate_seo.py docs --final
+      - name: Check docs/index.html softwareVersion matches latest tag
         run: |
           python3 - <<'EOF'
-          import glob, os, re, subprocess, sys
+          import re, subprocess, sys
 
-          errors = []
-          for path in sorted(glob.glob("docs/*.html")):
-              if os.path.basename(path).startswith("google"):
-                  continue
-              text = open(path, encoding="utf-8").read()
-              if not re.search(r"<title>[^<]+</title>", text):
-                  errors.append(f"{path}: missing <title>")
-              if not re.search(r'<meta\s+name="description"\s+content="[^"]+"\s*/?>', text):
-                  errors.append(f"{path}: missing meta description")
-              if os.path.basename(path) == "404.html":
-                  if 'name="robots" content="noindex' not in text:
-                      errors.append(f"{path}: 404 page missing noindex robots meta")
-              elif not re.search(r'<link\s+rel="canonical"\s+href="https://[^"]+"\s*/?>', text):
-                  errors.append(f"{path}: missing canonical link")
-
-          latest_tag = subprocess.check_output(["git", "tag", "--sort=-v:refname"]).decode().splitlines()
-          if latest_tag:
-              expected = latest_tag[0].lstrip("v")
+          tags = subprocess.check_output(["git", "tag", "--sort=-v:refname"]).decode().splitlines()
+          if tags:
+              expected = tags[0].lstrip("v")
               index_text = open("docs/index.html", encoding="utf-8").read()
               m = re.search(r'"softwareVersion":\s*"([^"]+)"', index_text)
               if not m:
-                  errors.append("docs/index.html: missing softwareVersion in schema")
-              elif m.group(1) != expected:
-                  errors.append(f"docs/index.html: softwareVersion {m.group(1)!r} != latest tag {expected!r}")
-
-          if errors:
-              print("\n".join(errors), file=sys.stderr)
-              sys.exit(1)
-          print("All docs/*.html SEO checks passed.")
+                  print("docs/index.html: missing softwareVersion in schema", file=sys.stderr)
+                  sys.exit(1)
+              if m.group(1) != expected:
+                  print(f"docs/index.html: softwareVersion {m.group(1)!r} != latest tag {expected!r}", file=sys.stderr)
+                  sys.exit(1)
+          print("softwareVersion check passed.")
           EOF

@@ -109,3 +109,49 @@ func TestIsHeadless(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyDirTagAndDerivedPaths(t *testing.T) {
+	tmp := t.TempDir()
+	tag1 := ProxyDirTag(tmp)
+	if len(tag1) != 12 {
+		t.Fatalf("ProxyDirTag length = %d, want 12 (%q)", len(tag1), tag1)
+	}
+	if tag2 := ProxyDirTag(tmp + string(filepath.Separator)); tag1 != tag2 {
+		t.Fatalf("ProxyDirTag not stable across trailing slash: %q vs %q", tag1, tag2)
+	}
+	if got := ProxyDirTag(""); got != "" {
+		t.Fatalf("ProxyDirTag(\"\") = %q, want empty", got)
+	}
+	if got := ProxyDirTag("."); got != "" {
+		t.Fatalf("ProxyDirTag(\".\") = %q, want empty", got)
+	}
+
+	p, err := ResolvePaths(tmp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(p.TrafficLogFile()) != p.BaseDir {
+		t.Fatalf("TrafficLogFile not inside BaseDir: %s", p.TrafficLogFile())
+	}
+	if filepath.Dir(p.TrafficPausedFile()) != p.BaseDir {
+		t.Fatalf("TrafficPausedFile not inside BaseDir: %s", p.TrafficPausedFile())
+	}
+	if filepath.Dir(p.ShimPath()) != p.ShimsDir() {
+		t.Fatalf("ShimPath not inside ShimsDir: %s", p.ShimPath())
+	}
+	if filepath.Dir(p.ShimDisabledFile()) != p.BaseDir {
+		t.Fatalf("ShimDisabledFile not inside BaseDir: %s", p.ShimDisabledFile())
+	}
+	if runtime.GOOS != "windows" {
+		if err := AtomicWriteFile(filepath.Join(tmp, "secret.token"), []byte("tok"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		info, err := os.Stat(filepath.Join(tmp, "secret.token"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Fatalf("secret.token perm = %o, want 0600", info.Mode().Perm())
+		}
+	}
+}

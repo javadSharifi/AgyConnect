@@ -57,7 +57,7 @@ func TestLoopbackAuthTokenAndCookie(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	// Without token -> 401
@@ -184,7 +184,7 @@ func TestOverlappingScanConflict(t *testing.T) {
 	srv.scanJob.State = "running"
 	srv.scanJob.mu.Unlock()
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/vpn/scan", strings.NewReader(`{"mode":"paste","input":"socks5://127.0.0.1:1080"}`))
 	req.Header.Set("X-Agy-Token", srv.Token())
 	req.Header.Set("Content-Type", "application/json")
@@ -212,7 +212,7 @@ func TestWizardScanDefaults(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	// Start a wizard scan with invalid input so it finishes quickly while recording wizard defaults.
@@ -260,7 +260,7 @@ func TestServiceEndpointsAndStatus(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	reqStatus, _ := http.NewRequest(http.MethodGet, base+"/api/status", nil)
@@ -308,7 +308,7 @@ func TestVPNRequiresXrayAndUpload(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	// Without xray installed, direct socks5:// scan succeeds (202), while vless:// scan and empty /api/vpn/connect return 412.
@@ -509,7 +509,7 @@ func checkStagedUpdateApply(t *testing.T, stopDuringSelfTest bool) {
 	}
 	defer srv.Close(context.Background())
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/update/apply", strings.NewReader(`{"latest":"v9.9.9"}`))
 	req.Header.Set("X-Agy-Token", srv.Token())
 	req.Header.Set("Content-Type", "application/json")
@@ -568,7 +568,7 @@ func TestHandleUpdateApply_RejectsUntrustedURL(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/update/apply", strings.NewReader(`{"latest":"v9.9.9","asset_url":"https://evil.example/bin"}`))
 	req.Header.Set("X-Agy-Token", srv.Token())
 	req.Header.Set("Content-Type", "application/json")
@@ -665,7 +665,7 @@ func TestHandleUpdateApply_RejectsWithoutServerCheckAndMismatches(t *testing.T) 
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	// 1. No latestUpdate -> 403 Forbidden
@@ -736,7 +736,7 @@ func TestHandleInstallXray_ConflictWhenActive(t *testing.T) {
 	}
 	defer srv.setXrayInstallState(xrayInstallState{Active: false})
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/xray/install", nil)
 	req.Header.Set("X-Agy-Token", srv.Token())
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
@@ -765,7 +765,7 @@ func TestAuthMiddleware_RejectsCrossPortCSRF(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/shutdown", nil)
 	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: srv.Token()})
 	req.Header.Set("Origin", "http://127.0.0.1:3000")
@@ -792,7 +792,7 @@ func TestVPNScanRejectsEmptyPasteAndDoesNotReadLocalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/vpn/scan", strings.NewReader(`{"mode":"paste","input":"   "}`))
 	req.Header.Set("X-Agy-Token", srv.Token())
@@ -855,7 +855,7 @@ func TestAccountsSaveAndAddFinishDoNotLeakTokens(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	baseURL := strings.TrimRight(strings.Split(rawURL, "/?")[0], "/")
+	baseURL := strings.TrimRight(strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0], "/")
 
 	for _, endpoint := range []string{"/api/accounts/save", "/api/accounts/add/finish"} {
 		req, _ := http.NewRequest(http.MethodPost, baseURL+endpoint, strings.NewReader(`{"name":"leak-check"}`))
@@ -895,7 +895,7 @@ func TestUploadXrayBlockedInRemoteMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	baseURL := strings.TrimRight(strings.Split(rawURL, "/?")[0], "/")
+	baseURL := strings.TrimRight(strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0], "/")
 
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/xray/upload", nil)
 	req.Header.Set("X-Agy-Token", srv.Token())
@@ -972,7 +972,7 @@ func TestScanLinkNeedsXray_MultiLineAndDirectHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	baseURL := strings.TrimRight(strings.Split(rawURL, "/?")[0], "/")
+	baseURL := strings.TrimRight(strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0], "/")
 
 	body := `{"mode":"paste","input":"socks5://1.2.3.4:1080\nhttps://sub.example.com/sub"}`
 	req, _ := http.NewRequest(http.MethodPost, baseURL+"/api/vpn/scan", strings.NewReader(body))
@@ -1080,7 +1080,7 @@ func TestGoogleDiagnostics_MethodPostOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 
 	req, _ := http.NewRequest(http.MethodGet, base+"/api/diagnostics/google", nil)
 	req.Header.Set("X-Agy-Token", srv.Token())
@@ -1106,7 +1106,7 @@ func TestVPNScanAndSwitch_ValidateBeforeXray(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	for _, tc := range []struct {
@@ -1175,7 +1175,7 @@ func checkVPNSelectionRollback(t *testing.T, endpoint, body string, originalInde
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 
 	req, _ := http.NewRequest(http.MethodPost, base+endpoint, strings.NewReader(body))
 	req.Header.Set("X-Agy-Token", srv.Token())
@@ -1281,7 +1281,7 @@ func TestAccountsSwitch_DefaultsRestartTrue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 
 	// Omitting "restart" must default to true (Quit + Relaunch) rather than false.
 	req, _ := http.NewRequest(http.MethodPost, base+"/api/accounts/switch", strings.NewReader(`{"name":"one"}`))
@@ -1317,7 +1317,7 @@ func TestStatusIncludesAppAttachFields(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	req, _ := http.NewRequest(http.MethodGet, base+"/api/status", nil)
 	req.Header.Set("X-Agy-Token", srv.Token())
 	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
@@ -1353,7 +1353,7 @@ func TestTrafficEndpointsLifecycle(t *testing.T) {
 	}
 	defer srv.Close(ctx)
 
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	client := &http.Client{Timeout: 3 * time.Second}
 
 	// Pause capture via toggle

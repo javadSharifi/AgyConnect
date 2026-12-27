@@ -54,3 +54,32 @@ Name: "{autodesktop}\AgyConnect"; Filename: "{app}\agyconnect.exe"; Tasks: deskt
 
 [Run]
 Filename: "{app}\agyconnect.exe"; Description: "{cm:LaunchProgram,AgyConnect}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; Stop daemon, uninstall auto-start service, remove shim, and restore OS system proxy before removing files.
+Filename: "{app}\agyconnect.exe"; Parameters: "service disable"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "StopService"
+Filename: "{app}\agyconnect.exe"; Parameters: "vpn off"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "DisableVPN"
+Filename: "{app}\agyconnect.exe"; Parameters: "down"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "StopDaemon"
+Filename: "{app}\agyconnect.exe"; Parameters: "shim uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RemoveShim"
+Filename: "taskkill.exe"; Parameters: "/F /IM agyconnect.exe"; Flags: runhidden waituntilterminated; RunOnceId: "KillRemaining"
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  StateDir: String;
+begin
+  if CurUninstallStep = usPostUninstall then
+  begin
+    StateDir := ExpandConstant('{%USERPROFILE}\.config\agy-proxy');
+    if DirExists(StateDir) then
+    begin
+      if MsgBox('Also remove AgyConnect local state directory (' + StateDir + ')?' + #13#10 + #13#10 +
+                'This deletes the local CA certificate/key (ca.pem, ca.key), proxy token, logs, VPN state, and saved account snapshots.' + #13#10 +
+                'Note: If you manually imported ca.pem into the Windows Trusted Root store, remove "agy-proxy local CA" using certmgr.msc.',
+                mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
+      begin
+        DelTree(StateDir, True, True, True);
+      end;
+    end;
+  end;
+end;

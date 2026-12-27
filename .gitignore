@@ -1,7 +1,12 @@
 # Binaries and build artifacts
 /bin/
 /dist/
+/agyconnect
 *.exe
+*.dmg
+*.zip
+*.tar.gz
+*.syso
 *.test
 *.out
 coverage.*
@@ -9,12 +14,31 @@ coverage.*
 # Frontend dependencies
 ui/node_modules/
 
-# OS / Editor artifacts
+# Secrets, local CA, tokens, and runtime state
+.env
+.env.*
+*.pem
+*.key
+proxy.token
+proxy.pid
+proxy.port
+ui.url
+system_proxy.json
+vpn_state.json
+vpn_runtime.json
+
+# OS / Editor / Python artifacts
 .DS_Store
 Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+*.pyc
 
 # Local logs & user config artifacts
 *.log
 agy-kit.log
+healthy.txt
 healthy_configs.txt
+clean_ips.txt
 configs.txt

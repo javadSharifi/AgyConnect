@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN" class="scroll-smooth dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>修复 Google Antigravity UNSUPPORTED_LOCATION 错误 — AgyConnect</title>
+  <meta name="description" content="在 Windows、macOS、Linux 和 VPS 上使用 AgyConnect 修复 Google Antigravity 的 UNSUPPORTED_LOCATION 与区域限制错误。仅拦截 3 个域名，支持 Ed25519 校验。" />
+  <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-zh.html" />
+  <link rel="alternate" hreflang="en" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" />
+  <link rel="alternate" hreflang="zh-CN" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-zh.html" />
+  <link rel="alternate" hreflang="fa" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-fa.html" />
+  <link rel="alternate" hreflang="ru" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-ru.html" />
+  <link rel="alternate" hreflang="x-default" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="favicon-192x192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="zh_CN" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-zh.html" />
+  <meta property="og:title" content="修复 Google Antigravity UNSUPPORTED_LOCATION 错误 — AgyConnect" />
+  <meta property="og:description" content="使用 3 域名选择性本地代理与固定版本 Xray-core 扫描器解决 Google Antigravity 区域限制。" />
+  <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="修复 Google Antigravity UNSUPPORTED_LOCATION 错误 — AgyConnect" />
+  <meta name="twitter:description" content="使用 3 域名选择性本地代理与固定版本 Xray-core 扫描器解决 Google Antigravity 区域限制。" />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "为什么开启普通 VPN 后仍然出现 UNSUPPORTED_LOCATION？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Google Antigravity 会请求 /v1internal:loadCodeAssist 并返回 ineligibleTiers 字段；同时很多机房 VPN IP 会被 Google 拦截。AgyConnect 仅对 3 个 CloudCode 域名做本地选择性代理并移除资格限制字段。"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "macOS 和 Linux 上的账号快照会加密吗？",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "不会。Windows 上使用 Windows DPAPI 加密；macOS 和 Linux 上仅受 0600 文件权限保护，并不会加密落盘。"
+        }
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="assets/site.css" />
+  <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body class="bg-abyss text-slate-200 font-sans antialiased">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">跳转到正文</a>
+  <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
+    <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
+      <a href="https://javadsharifi.github.io/AgyConnect/zh.html" class="text-white font-bold text-lg">AgyConnect</a>
+      <nav class="flex items-center gap-4 text-sm text-slate-300">
+        <a href="https://javadsharifi.github.io/AgyConnect/zh.html" class="hover:text-white">中文首页</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" class="hover:text-white">English</a>
+        <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-full bg-white/[0.05] border border-slate-700 text-white">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+    <section class="space-y-4">
+      <h1 class="text-2xl sm:text-4xl font-extrabold text-white leading-tight">修复 Google Antigravity <span class="text-cyan-400">UNSUPPORTED_LOCATION</span> 错误</h1>
+      <p class="text-slate-300 leading-relaxed">AgyConnect 使用严格的 <strong>3 域名选择性本地代理</strong>（仅 <code>daily-cloudcode-pa.googleapis.com</code>、<code>cloudcode-pa.googleapis.com</code>、<code>autopush-cloudcode-pa.googleapis.com</code>），其他流量直接以原始 TCP 透传。本地 CA 有效期为 1 年并启用关键名称约束，不会安装到系统信任存储中。</p>
+      <div class="flex flex-wrap gap-3 text-sm">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold">下载 Windows</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="px-4 py-2.5 rounded-xl bg-white/[0.06] border border-slate-700 text-white font-semibold">下载 macOS</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="px-4 py-2.5 rounded-xl bg-white/[0.06] border border-slate-700 text-white font-semibold">下载 Linux</a>
+      </div>
+    </section>
+    <section class="space-y-3 text-slate-300 text-sm">
+      <h2 class="text-2xl font-bold text-white">快速修复步骤（运行前请先校验 SHA-256）</h2>
+      <ol class="list-decimal list-inside space-y-2">
+        <li>下载对应平台安装包，与 GitHub Releases 上的 <code>checksums.txt</code> 比对 SHA-256（当前发布包未购买商业签名）。</li>
+        <li>启动 AgyConnect（管理界面目前支持 <strong>EN / FA / RU</strong> 三种语言，文档站支持 6 种语言）。</li>
+        <li>导入你的代理或订阅，或使用固定 commit 的第三方免费预设（节点运营方可见连接元数据与目标域名），运行扫描并连接状态为 <strong>OK</strong> 的节点，然后启动 Antigravity。</li>
+      </ol>
+    </section>
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-white">常见问题</h2>
+      <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 space-y-1">
+        <h3 class="font-semibold text-white">为什么开启普通 VPN 后仍然出现 UNSUPPORTED_LOCATION？</h3>
+        <p class="text-sm text-slate-300">Google Antigravity 会请求 <code>/v1internal:loadCodeAssist</code> 并返回 <code>ineligibleTiers</code> 字段；同时很多机房 VPN IP 会被 Google 拦截。AgyConnect 仅对 3 个 CloudCode 域名做本地选择性代理并移除资格限制字段。</p>
+      </div>
+      <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 space-y-1">
+        <h3 class="font-semibold text-white">macOS 和 Linux 上的账号快照会加密吗？</h3>
+        <p class="text-sm text-slate-300">不会。Windows 上使用 Windows DPAPI 加密；macOS 和 Linux 上仅受 <code>0600</code> 文件权限保护，并不会加密落盘。</p>
+      </div>
+    </section>
+    <section class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-xs text-slate-400">
+      卸载方式：运行 <code>agyconnect service disable &amp;&amp; agyconnect vpn off &amp;&amp; agyconnect down &amp;&amp; agyconnect shim uninstall</code>，再删除程序和 <code>~/.config/agy-proxy</code>。欢迎在 <a href="https://github.com/javadSharifi/AgyConnect/discussions/32" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">Discussion #32</a> 反馈你的环境。最近验证：2026-12-27（<code>v2.4.0</code>）。更多详情见 <a href="https://javadsharifi.github.io/AgyConnect/install-windows.html" class="text-cyan-400 hover:underline">Windows 安装指南 (English)</a>。
+    </section>
+  </main>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">AgyConnect 应用零遥测；本文档站使用无 Cookie 的 <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> 统计访问量。</footer>
+</body>
+</html>

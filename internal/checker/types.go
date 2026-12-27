@@ -5,8 +5,11 @@ import "time"
 const (
 	// ReachURL is the lightweight Gemini API endpoint used to verify Google reachability.
 	ReachURL = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&key=x"
-	// FreeConfigRepo is the default community config repository.
+	// FreeConfigRepo is the default third-party community config repository.
+	// See SECURITY.md for operator trust disclosures.
 	FreeConfigRepo = "0xRadikal/Free-v2ray-Configs"
+	// FreeConfigRef pins presets to an immutable commit SHA (2026-12-27) rather than mutable main.
+	FreeConfigRef = "5c42a2f8698497f778a48893098df66393e45bab"
 )
 
 // ProbeEndpoint defines an Antigravity service probe URL, method, body, and expected HTTP status.
@@ -82,15 +85,15 @@ var PrivateCIDRs = []string{
 	"::1/128", "fc00::/7", "fe80::/10",
 }
 
-// FreeSources maps named subscription presets to raw GitHub / jsDelivr URLs.
+// FreeSources maps named subscription presets to pinned raw GitHub / jsDelivr URLs.
 var FreeSources = map[string][]string{
 	"default": {
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/top100.txt",
-		"https://cdn.jsdelivr.net/gh/" + FreeConfigRepo + "@main/top100.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/top100.txt",
+		"https://cdn.jsdelivr.net/gh/" + FreeConfigRepo + "@" + FreeConfigRef + "/top100.txt",
 	},
 	"top100": {
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/top100.txt",
-		"https://cdn.jsdelivr.net/gh/" + FreeConfigRepo + "@main/top100.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/top100.txt",
+		"https://cdn.jsdelivr.net/gh/" + FreeConfigRepo + "@" + FreeConfigRef + "/top100.txt",
 	},
 	"verified": freePresetURLs("verified"),
 	"fast":     freePresetURLs("fast"),
@@ -98,24 +101,24 @@ var FreeSources = map[string][]string{
 	"all":      freePresetURLs("all"),
 	"heavy":    freePresetURLs("heavy"),
 	"vless": {
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/Splitted-By-Protocol/vless.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/Splitted-By-Protocol/vless.txt",
 	},
 	"vmess": {
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/Splitted-By-Protocol/vmess.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/Splitted-By-Protocol/vmess.txt",
 	},
 	"trojan": {
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/Splitted-By-Protocol/trojan.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/Splitted-By-Protocol/trojan.txt",
 	},
 	"ss": {
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/Splitted-By-Protocol/ss.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/Splitted-By-Protocol/ss.txt",
 	},
 }
 
 func freePresetURLs(name string) []string {
 	return []string{
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/" + name + "/configs.txt",
-		"https://cdn.jsdelivr.net/gh/" + FreeConfigRepo + "@main/" + name + "/configs.txt",
-		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/main/" + name + "/configs_base64.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/" + name + "/configs.txt",
+		"https://cdn.jsdelivr.net/gh/" + FreeConfigRepo + "@" + FreeConfigRef + "/" + name + "/configs.txt",
+		"https://raw.githubusercontent.com/" + FreeConfigRepo + "/" + FreeConfigRef + "/" + name + "/configs_base64.txt",
 	}
 }
 

@@ -129,7 +129,7 @@ func TestPhase3_ConcurrentUpdateRequestsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 
 	opID, _, ok := srv.tryBeginUpdateOp(updateStateDownloading, "v9.9.9")
 	if !ok || opID == "" {
@@ -179,7 +179,7 @@ func TestPhase3_OperationCoordinatorConflictsAndReservation(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	seedSignedStagedUpdate(t, srv, paths, "v9.9.9")
 
 	// 1. Active VPN op blocks /api/update/apply with 409
@@ -272,7 +272,7 @@ func TestPhase3_CancellationStatesAndSanitization(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 
 	// Allowed cancel states: checking, downloading, staging
 	for _, allowedState := range []string{updateStateChecking, updateStateDownloading, updateStateStaging} {
@@ -337,7 +337,7 @@ func TestPhase3_AsyncStage202AndShutdownDuringStaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	seedSignedStagedUpdate(t, srv, paths, "v9.9.9")
 
 	// Stage returns 202 Accepted immediately
@@ -495,7 +495,7 @@ func TestPhase3_FailedReservationPreservesTerminalStateAndApplyStateOrder(t *tes
 		t.Fatal(err)
 	}
 	defer srv.Close(ctx)
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	seedSignedStagedUpdate(t, srv, paths, "v9.9.9")
 
 	// Set a prior terminal "completed" state (e.g. from staging)
@@ -557,7 +557,7 @@ func TestPhase3_RestartHandoffCleanShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	base := strings.Split(rawURL, "/?")[0]
+	base := strings.Split(strings.Split(rawURL, "/#")[0], "/?")[0]
 	seedSignedStagedUpdate(t, srv, paths, "v9.9.9")
 
 	resp := doAuthedReq(t, http.MethodPost, base+"/api/update/apply", srv.Token(), `{"latest":"v9.9.9"}`)

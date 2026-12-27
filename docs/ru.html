@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Исправить UNSUPPORTED_LOCATION в Antigravity — AgyConnect</title>
-  <meta name="description" content="Бесплатный инструмент с открытым кодом, который исправляет UNSUPPORTED_LOCATION, HTTP 403 и Error 1008 в Google Antigravity и Gemini API на Windows, macOS и Linux." />
+  <meta name="description" content="Исправьте UNSUPPORTED_LOCATION, HTTP 403 и Error 1008 в Google Antigravity и Gemini API. Выборочный прокси, Xray/Anti-DPI VPN и смена аккаунтов." />
   <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/ru.html" />
   <link rel="alternate" hreflang="en" href="https://javadsharifi.github.io/AgyConnect/" />
   <link rel="alternate" hreflang="fa" href="https://javadsharifi.github.io/AgyConnect/fa.html" />
@@ -110,6 +110,7 @@
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
       <a href="https://javadsharifi.github.io/AgyConnect/ru.html" class="flex items-center gap-2.5 shrink-0">
@@ -127,7 +128,7 @@
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 space-y-10">
     <section class="space-y-5">
       <h1 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white leading-tight break-words">
         Исправить <span class="text-cyan-400">UNSUPPORTED_LOCATION</span> в Google Antigravity и Gemini
@@ -147,7 +148,7 @@
       <h2 class="text-2xl font-bold text-white">Почему ошибка появляется даже с обычным VPN?</h2>
       <p class="text-slate-300 leading-relaxed">Многие VPN- и VPS-серверы Google определяет как дата-центровые IP, поэтому ответ <code>/v1internal:loadCodeAssist</code> по-прежнему содержит <code>ineligibleTiers</code>. AgyConnect проверяет узлы напрямую против эндпоинтов Antigravity и Gemini, находит чистые IP и исправляет ответ <code>loadCodeAssist</code> только для трёх хостов CloudCode.</p>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.png" alt="Панель AgyConnect для исправления UNSUPPORTED_LOCATION и проверки чистых IP" width="1024" height="640" class="w-full h-auto" loading="lazy" decoding="async" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.webp" width="1024" height="640" alt="Панель AgyConnect для исправления UNSUPPORTED_LOCATION и проверки чистых IP" width="1024" height="640" class="w-full h-auto" loading="lazy" decoding="async" />
       </figure>
     </section>
 
@@ -214,6 +215,7 @@
         <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.ru.md" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-slate-700 text-white">Полное руководство на русском</a>
       </div>
     </section>
+        <p class="text-xs text-slate-400 text-center pb-4">Примечание: сайт документации доступен на 6 языках, веб-интерфейс приложения — на <strong>EN / FA / RU</strong>. См. <a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-ru.html" class="text-cyan-400 hover:underline">русскую инструкцию по UNSUPPORTED_LOCATION</a> (остальные руководства на English).</p>
   </main>
 
   <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
@@ -229,6 +231,7 @@
       </div>
     </div>
   </footer>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">AgyConnect app collects zero telemetry. This documentation site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless pageview analytics).</footer>
 </body>
 </html>
 

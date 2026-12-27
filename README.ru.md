@@ -127,7 +127,7 @@ flowchart LR
 
 ## Веб-панель управления и терминальный дашборд
 
-Запуск `agyconnect` (без подкоманд на десктопных ОС) стартует фоновый прокси-демон, открывает встроенный веб-интерфейс по адресу `http://127.0.0.1:8990/?token=<session-token>` (или на свободном порту, если `8990` занят) и выводит **живой терминальный дашборд** с горячими клавишами (`[O]` открыть браузер, `[C]` скопировать URL Web UI, `[P]` скопировать адрес прокси, `[R]` обновить, `[Q]` выйти).
+Запуск `agyconnect` (без подкоманд на десктопных ОС) стартует фоновый прокси-демон, открывает встроенный веб-интерфейс по адресу `http://127.0.0.1:8990/#token=<session-token>` (или на свободном порту, если `8990` занят) и выводит **живой терминальный дашборд** с горячими клавишами (`[O]` открыть браузер, `[C]` скопировать URL Web UI, `[P]` скопировать адрес прокси, `[R]` обновить, `[Q]` выйти).
 
 Веб-интерфейс поддерживает **English**, **فارسی** и **Русский** языки и включает 4 вкладки:
 
@@ -145,7 +145,8 @@ flowchart LR
   ```
 - **Прямой биндинг с паролем:**
   ```bash
-  agyconnect web --listen 0.0.0.0:8990 --password "your-strong-password"
+  read -rsp "Web UI password: " AGY_PW && echo
+  agyconnect web --listen 0.0.0.0:8990 --password "$AGY_PW"
   ```
   *(Запуск на не-loopback адресах без `--password` заблокирован.)*
 
@@ -212,6 +213,7 @@ agyconnect account switch work
 | `agyconnect doctor` | Полная диагностика системы, CA, портов и хранилищ | `agyconnect doctor` |
 | `agyconnect check-ip` | Проверка доступности Google, Antigravity и геолокации IP | `--proxy <url>` |
 | `agyconnect exec -- <cmd>` | Запустить команду с переменными прокси и CA | `agyconnect exec -- agy` |
+| `agyconnect shim` | Управлять обёрткой `agy` CLI в PATH | `agyconnect shim install`, `agyconnect shim uninstall` |
 | `agyconnect proxy` | Запустить MITM-прокси и VPN-супервайзер на переднем плане | `--strict-port`, `--upstream <url>` |
 | `agyconnect watch` | Отслеживать и подключаться к процессу Antigravity | `agyconnect watch` |
 | `agyconnect web` | Запустить встроенный Web UI сервер | `--listen 127.0.0.1:8990`, `--password <pass>`, `--no-browser` |
@@ -282,6 +284,10 @@ agyconnect account doctor                  # Проверить все 4 хра�
 - **Веб-панель только на Loopback и токен-аутентификация:** По умолчанию веб-интерфейс привязывается строго к `127.0.0.1` и требует случайный 32-символьный bearer-токен сессии. Внешняя привязка (`--listen 0.0.0.0:...`) отклоняется без явного указания `--password`.
 - **Проверка целостности загрузок (SHA-256):** Самообновление (`agyconnect update --apply`), `install.sh` и `agyconnect install-xray` проверяют загруженные бинарные файлы по официальным контрольным суммам **SHA-256** (`checksums.txt` / `.dgst`).
 
+- **Хранение снимков аккаунтов:** на **Windows** снимки шифруются через **Windows DPAPI**. На **macOS и Linux** снимки **НЕ шифруются на диске** — защищены только правами доступа `0600`.
+- **Аналитика, бесплатные узлы и бинарники:** приложение собирает **ноль телеметрии**; сайт документации (`docs/`) использует GoatCounter. Бесплатные пресеты берутся из стороннего репозитория `0xRadikal/Free-v2ray-Configs` (зафиксированный коммит) — оператор узла видит метаданные и домены. `Xray-core` зафиксирован на `v26.12.22` с проверкой SHA-256. Релизные бинарники не подписаны EV/Apple — сверяйте SHA-256 перед запуском.
+- **Удаление и CA:** выполните `agyconnect service disable && agyconnect vpn off && agyconnect down && agyconnect shim uninstall`, удалите приложение и `~/.config/agy-proxy` (CA не устанавливается в системное хранилище ОС).
+
 Подробности и порядок конфиденциального сообщения об уязвимостях описаны в [SECURITY.md](SECURITY.md).
 
 ---
@@ -323,6 +329,9 @@ make build
 
 # Кросс-компиляция для всех 6 платформ (результат в dist/)
 make build-all
+
+# Rebuild static docs CSS (after editing docs/*.html classes)
+npx tailwindcss@3.4 -c tailwind.config.js -i docs/assets/input.css -o docs/assets/site.css --minify
 ```
 
 ---
@@ -330,7 +339,9 @@ make build-all
 ## Участие, безопасность и сообщество
 
 - **Участие в разработке:** Ознакомьтесь с [CONTRIBUTING.md](CONTRIBUTING.md) и [INVARIANTS.md](INVARIANTS.md) перед созданием Pull Request.
-- **Безопасность:** Прочитайте [SECURITY.md](SECURITY.md) для информации об архитектуре безопасности и сообщении об уязвимостях.
+- **Отзыв о работе (Discussion #32):** [поделиться конфигурацией](https://github.com/javadSharifi/AgyConnect/discussions/32)
+- **Кодекс поведения:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Безопасность и сторонние лицензии:** [SECURITY.md](SECURITY.md) и [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - **Сообщество и поддержка:** Присоединяйтесь к [группе в Telegram](https://t.me/+oaiLS5lL1bk3OTk0).
 - **Лицензия:** Открытый исходный код под **MIT License** — см. [LICENSE](LICENSE).
 

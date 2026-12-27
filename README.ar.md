@@ -127,7 +127,7 @@ flowchart LR
 
 ## مركز التحكم الويب ولوحة الطرفية
 
-تشغيل `agyconnect` (بدون أوامر فرعية على نظام سطح مكتب) يشغّل خدمة الوكيل في الخلفية، ويفتح واجهة الويب المدمجة على `http://127.0.0.1:8990/?token=<session-token>` (وينتقل لمنفذ متاح إذا كان `8990` مشغولًا)، ويعرض **لوحة طرفية حية** باختصارات سريعة (`[O]` فتح المتصفح، `[C]` نسخ رابط الويب، `[P]` نسخ عنوان الوكيل، `[R]` تحديث، `[Q]` خروج).
+تشغيل `agyconnect` (بدون أوامر فرعية على نظام سطح مكتب) يشغّل خدمة الوكيل في الخلفية، ويفتح واجهة الويب المدمجة على `http://127.0.0.1:8990/#token=<session-token>` (وينتقل لمنفذ متاح إذا كان `8990` مشغولًا)، ويعرض **لوحة طرفية حية** باختصارات سريعة (`[O]` فتح المتصفح، `[C]` نسخ رابط الويب، `[P]` نسخ عنوان الوكيل، `[R]` تحديث، `[Q]` خروج).
 
 تحتوي واجهة الويب على 4 علامات تبويب:
 
@@ -145,7 +145,8 @@ flowchart LR
   ```
 - **الربط المباشر عن بُعد (يتطلب كلمة مرور):**
   ```bash
-  agyconnect web --listen 0.0.0.0:8990 --password "your-strong-password"
+  read -rsp "Web UI password: " AGY_PW && echo
+  agyconnect web --listen 0.0.0.0:8990 --password "$AGY_PW"
   ```
   *(يرفض التشغيل على عناوين غير محلية بدون `--password`.)*
 
@@ -212,6 +213,7 @@ agyconnect account switch work
 | `agyconnect doctor` | تشغيل تشخيص شامل للنظام وCA والمنافذ والمخازن | `agyconnect doctor` |
 | `agyconnect check-ip` | فحص الوصول إلى Google ونقاط نهاية Antigravity ومنطقة الخروج | `--proxy <url>` |
 | `agyconnect exec -- <cmd>` | تشغيل أي أمر مع حقن متغيرات بيئة الوكيل وCA لـ `agyconnect` | `agyconnect exec -- agy` |
+| `agyconnect shim` | إدارة غلاف `agy` CLI في PATH | `agyconnect shim install`, `agyconnect shim uninstall` |
 | `agyconnect proxy` | تشغيل وكيل MITM الانتقائي + مشرف VPN في المقدمة | `--strict-port`، `--upstream <url>` |
 | `agyconnect watch` | تشغيل مراقب الارتباط التلقائي لـ Antigravity في المقدمة | `agyconnect watch` |
 | `agyconnect web` | تشغيل خادم واجهة الويب المدمجة | `--listen 127.0.0.1:8990`، `--password <pass>`، `--no-browser` |
@@ -282,6 +284,10 @@ agyconnect account doctor                  # فحص مخازن الاعتماد 
 - **واجهة ويب مقيدة بالمحلي (Loopback) ومصادقة بالرمز:** ترتبط واجهة التحكم الويب افتراضياً بالعنوان `127.0.0.1` فقط وتتطلب رمز Bearer عشوائي من 32 محرفاً لكل جلسة. يتم رفض الربط غير المحلي (`--listen 0.0.0.0:...`) ما لم يتم تحديد `--password` صراحةً.
 - **التحقق من سلامة التنزيلات (SHA-256):** تتحقق أوامر التحديث التلقائي (`agyconnect update --apply`) و`install.sh` و`agyconnect install-xray` من بصمات **SHA-256** الرسمية (`checksums.txt` / `.dgst`).
 
+- **تخزين لقطات الحسابات (حسب النظام):** تُشفَّر على **Windows** عبر **Windows DPAPI**. على **macOS وLinux** **لا تُشفَّر على القرص** وتُحمى بصلاحيات `0600` فقط.
+- **القياس عن بُعد والعُقد المجانية:** التطبيق **بدون أي تتبّع**؛ موقع التوثيق (`docs/`) يستخدم GoatCounter. العُقد المجانية تأتي من مستودع طرف ثالث (`0xRadikal/Free-v2ray-Configs` مثبَّت على commit) ويمكن لمشغّل العقدة رؤية البيانات الوصفية والنطاقات. `Xray-core` مثبَّت على `v26.12.22` مع بصمات SHA-256 مدمجة. الملفات التنفيذية غير موقّعة تجارياً — تحقّق من SHA-256 قبل التشغيل.
+- **الإزالة وحذف CA:** شغّل `agyconnect service disable && agyconnect vpn off && agyconnect down && agyconnect shim uninstall` ثم احذف التطبيق ومجلد `~/.config/agy-proxy` (لا تُثبَّت شهادة CA تلقائياً في مخزن النظام).
+
 للمزيد من التفاصيل والإبلاغ الخاص عن الثغرات، راجع [SECURITY.md](SECURITY.md).
 
 ---
@@ -323,6 +329,9 @@ make build
 
 # بناء جميع إصدارات المنصات الستة (المخرج في dist/)
 make build-all
+
+# Rebuild static docs CSS (after editing docs/*.html classes)
+npx tailwindcss@3.4 -c tailwind.config.js -i docs/assets/input.css -o docs/assets/site.css --minify
 ```
 
 ---
@@ -330,7 +339,9 @@ make build-all
 ## المساهمة والأمان والمجتمع
 
 - **المساهمة:** اقرأ [CONTRIBUTING.md](CONTRIBUTING.md) و [INVARIANTS.md](INVARIANTS.md) قبل فتح طلب سحب (Pull Request).
-- **الأمان:** اقرأ [SECURITY.md](SECURITY.md) للاطلاع على البنية الأمنية وإجراءات الإبلاغ الخاص عن الثغرات.
+- **مشاركة تجربتك وملاحظاتك:** [Discussion #32](https://github.com/javadSharifi/AgyConnect/discussions/32)
+- **مدونة السلوك:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **الأمان وإشعارات الطرف الثالث:** [SECURITY.md](SECURITY.md) و [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - **المجتمع والدعم:** انضم إلى [مجموعة Telegram](https://t.me/+oaiLS5lL1bk3OTk0).
 - **الترخيص:** مفتوح المصدر بموجب **رخصة MIT** — راجع [LICENSE](LICENSE).
 

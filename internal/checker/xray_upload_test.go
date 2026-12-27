@@ -42,3 +42,30 @@ func TestInstallXrayFromFileRejectsOversizeWithoutReplacingInstalledBinary(t *te
 		t.Fatalf("failed upload replaced the installed binary (err=%v)", err)
 	}
 }
+
+func TestPinnedXrayVersionAndHashes(t *testing.T) {
+	if DefaultXrayVersion == "" || DefaultXrayVersion == "latest" {
+		t.Fatalf("DefaultXrayVersion must be pinned, got %q", DefaultXrayVersion)
+	}
+	for _, target := range []struct{ goos, goarch string }{
+		{"linux", "amd64"}, {"linux", "arm64"},
+		{"darwin", "amd64"}, {"darwin", "arm64"},
+		{"windows", "amd64"}, {"windows", "arm64"},
+	} {
+		asset := XrayReleaseAsset(target.goos, target.goarch)
+		sum := PinnedXraySHA256[asset]
+		if len(sum) != 64 {
+			t.Fatalf("missing or invalid 64-hex pinned SHA-256 for %s: %q", asset, sum)
+		}
+		if got := DefaultXrayDownloadURL(asset); got != "https://github.com/XTLS/Xray-core/releases/download/"+DefaultXrayVersion+"/"+asset {
+			t.Fatalf("unexpected pinned download URL for %s: %q", asset, got)
+		}
+	}
+	for name, urls := range FreeSources {
+		for _, u := range urls {
+			if u == "" || len(FreeConfigRef) != 40 {
+				t.Fatalf("FreeSources[%s] has unpinned or empty ref: %q", name, u)
+			}
+		}
+	}
+}

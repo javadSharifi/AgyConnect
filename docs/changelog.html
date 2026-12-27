@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AgyConnect Changelog &amp; Update Guide</title>
-  <meta name="description" content="Latest AgyConnect releases, changelog, and how to update safely with agyconnect update --apply (SHA-256 verified)." />
+  <meta name="description" content="Latest AgyConnect releases (v2.4.0), changelog highlights, and how to update safely with Ed25519 manifest and SHA-256 verification." />
   <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/changelog.html" />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
@@ -31,14 +31,15 @@
   <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/changelog.html" />
   <meta property="og:title" content="AgyConnect Changelog &amp; Update Guide" />
-  <meta property="og:description" content="Latest AgyConnect releases, changelog, and how to update safely with agyconnect update --apply (SHA-256 verified)." />
+  <meta property="og:description" content="Latest AgyConnect releases (v2.4.0), changelog highlights, and how to update safely with Ed25519 manifest and SHA-256 verification." />
   <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="AgyConnect Changelog &amp; Update Guide" />
-  <meta name="twitter:description" content="Latest AgyConnect releases, changelog, and how to update safely with agyconnect update --apply (SHA-256 verified)." />
+  <meta name="twitter:description" content="Latest AgyConnect releases (v2.4.0), changelog highlights, and how to update safely with Ed25519 manifest and SHA-256 verification." />
   <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
       <a href="https://javadsharifi.github.io/AgyConnect/" class="text-white font-bold text-lg">AgyConnect</a>
@@ -50,26 +51,81 @@
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 space-y-10">
     <section class="space-y-4">
       <h1 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white leading-tight break-words">
         AgyConnect <span class="text-cyan-400">Changelog</span> &amp; Update Guide
       </h1>
       <p class="text-slate-300 leading-relaxed">
-        Update AgyConnect from the terminal at any time with SHA-256 signature verification:
+        Update AgyConnect from the terminal at any time. Self-updates verify the Ed25519-signed <code>release-manifest.json</code> and SHA-256 checksums before replacing the binary:
       </p>
       <pre class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-sm text-cyan-300 overflow-x-auto"><code>agyconnect update --apply</code></pre>
+      <div class="flex flex-wrap gap-3 text-sm">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition-colors">Download Windows</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold transition-colors">Download macOS</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold transition-colors">Download Linux</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-slate-200 font-semibold transition-colors">All GitHub Releases →</a>
+      </div>
     </section>
 
     <section class="space-y-4">
-      <div class="p-5 rounded-2xl bg-[#0a1224] border border-slate-800 space-y-2">
-        <div class="flex items-center justify-between">
-          <h2 class="text-xl font-bold text-white">v2.3.5 (Latest)</h2>
+      <article class="p-5 rounded-2xl bg-[#0a1224] border border-cyan-500/30 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-xl font-bold text-white">v2.4.0 <span class="text-xs font-semibold text-emerald-300 ml-1">(Latest — Dec 19, 2026)</span></h2>
+          <a href="https://github.com/javadSharifi/AgyConnect/releases/tag/v2.4.0" target="_blank" rel="noopener noreferrer" class="text-xs text-cyan-400 hover:underline">View Release on GitHub →</a>
+        </div>
+        <ul class="text-sm text-slate-300 list-disc list-inside space-y-1">
+          <li>Added transparent <code>agy</code> CLI PATH shim (<code>agyconnect shim install</code> / <code>uninstall</code>) so plain <code>agy</code> auto-attaches to the local proxy.</li>
+          <li>Enforced single-instance takeover when relaunching the daemon or desktop app.</li>
+          <li>Polished Web Control Center dashboard UX and live status updates.</li>
+        </ul>
+      </article>
+
+      <article class="p-5 rounded-2xl bg-[#0a1224] border border-slate-800 space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-bold text-white">v2.3.5 <span class="text-xs font-normal text-slate-400 ml-1">(Dec 15, 2026)</span></h2>
           <a href="https://github.com/javadSharifi/AgyConnect/releases/tag/v2.3.5" target="_blank" rel="noopener noreferrer" class="text-xs text-cyan-400 hover:underline">View Release →</a>
         </div>
         <p class="text-sm text-slate-300">Stable cross-platform release with Windows Setup &amp; Portable builds, macOS DMG &amp; ZIP packages, Linux PC/ARM64 archives, and versionless direct download URLs.</p>
-      </div>
+      </article>
+
+      <article class="p-5 rounded-2xl bg-[#0a1224] border border-slate-800 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-bold text-white">v2.3.4 <span class="text-xs font-normal text-slate-400 ml-1">(Dec 15, 2026)</span></h2>
+          <a href="https://github.com/javadSharifi/AgyConnect/releases/tag/v2.3.4" target="_blank" rel="noopener noreferrer" class="text-xs text-cyan-400 hover:underline">View Release →</a>
+        </div>
+        <p class="text-sm text-slate-300">Maintenance release following v2.3.3 session reliability fixes and packaging refinements.</p>
+      </article>
+
+      <article class="p-5 rounded-2xl bg-[#0a1224] border border-slate-800 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-bold text-white">v2.3.3 <span class="text-xs font-normal text-slate-400 ml-1">(Dec 15, 2026)</span></h2>
+          <a href="https://github.com/javadSharifi/AgyConnect/releases/tag/v2.3.3" target="_blank" rel="noopener noreferrer" class="text-xs text-cyan-400 hover:underline">View Release →</a>
+        </div>
+        <ul class="text-sm text-slate-300 list-disc list-inside space-y-1">
+          <li>Kept desktop sign-in intact during connection recovery and blocked switches to incomplete profiles.</li>
+          <li>Preserved in-progress sign-ins when reopening Add Account; coordinated quota checks and labeled cached results.</li>
+          <li>Updated dashboard/CLI quota feedback and added a postponable GitHub star reminder.</li>
+        </ul>
+      </article>
+
+      <article class="p-5 rounded-2xl bg-[#0a1224] border border-slate-800 space-y-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-lg font-bold text-white">v2.3.2 <span class="text-xs font-normal text-slate-400 ml-1">(Dec 12, 2026)</span></h2>
+          <a href="https://github.com/javadSharifi/AgyConnect/releases/tag/v2.3.2" target="_blank" rel="noopener noreferrer" class="text-xs text-cyan-400 hover:underline">View Release →</a>
+        </div>
+        <p class="text-sm text-slate-300">Cross-platform release with Windows Setup/Portable installers, macOS DMG/ZIP bundles, and Linux PC/ARM64 packages.</p>
+      </article>
+
+      <p class="text-xs text-slate-400">
+        For full release history (29 releases total), browse <a href="https://github.com/javadSharifi/AgyConnect/releases" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GitHub Releases</a>.
+        Did v2.4.0 work for your OS and region? <a href="https://github.com/javadSharifi/AgyConnect/discussions/32" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">Report your setup in Discussion #32</a>.
+        See also: <a href="https://javadsharifi.github.io/AgyConnect/compare.html" class="text-cyan-400 hover:underline">AgyConnect vs Alternatives</a> · <a href="https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html" class="text-cyan-400 hover:underline">Selective MITM Architecture</a>.
+      </p>
     </section>
   </main>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">
+    AgyConnect app collects zero telemetry. This documentation site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless pageview analytics).
+  </footer>
 </body>
 </html>

@@ -22,7 +22,7 @@ func TestRenderDashboardAlignment(t *testing.T) {
 			name: "connected_and_signed_in",
 			st: dashboardState{
 				Version:      "2.1.0",
-				WebURL:       "http://127.0.0.1:8990/?token=0123456789abcdef0123456789abcdef",
+				WebURL:       "http://127.0.0.1:8990/#token=0123456789abcdef0123456789abcdef",
 				WebPort:      "8990",
 				ProxyPort:    8899,
 				ProxyHealthy: true,
@@ -42,7 +42,7 @@ func TestRenderDashboardAlignment(t *testing.T) {
 			name: "stopped_and_long_fields",
 			st: dashboardState{
 				Version:      "2.0.0-dev",
-				WebURL:       "http://127.0.0.1:54321/?token=very_long_token_value_that_must_truncate_cleanly_without_breaking_box",
+				WebURL:       "http://127.0.0.1:54321/#token=very_long_token_value_that_must_truncate_cleanly_without_breaking_box",
 				WebPort:      "54321",
 				ProxyPort:    0,
 				ProxyHealthy: false,
@@ -75,7 +75,7 @@ func TestRenderDashboardAlignment(t *testing.T) {
 }
 
 func TestDashboardHelpers(t *testing.T) {
-	if got := extractPort("http://127.0.0.1:8990/?token=abc"); got != "8990" {
+	if got := extractPort("http://127.0.0.1:8990/#token=abc"); got != "8990" {
 		t.Fatalf("extractPort = %q, want 8990", got)
 	}
 	if got := formatDuration(2*time.Hour + 5*time.Minute + 9*time.Second); got != "02:05:09" {

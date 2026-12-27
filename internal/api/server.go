@@ -24,13 +24,13 @@ import (
 
 // Options configures the local Web UI and JSON API server.
 type Options struct {
-	Paths         *config.Paths
-	PreferredPort int
-	ListenAddr    string
-	Password      string
-	ExePath       string
-	AccountsMgr   *accounts.Manager
-	AutoAttach    bool
+	Paths            *config.Paths
+	PreferredPort    int
+	ListenAddr       string
+	Password         string
+	ExePath          string
+	AccountsMgr      *accounts.Manager
+	AutoAttach       bool
 	ShutdownCh       chan<- struct{}
 	RestartCh        chan<- struct{}
 	UpdatePublicKeys []ed25519.PublicKey
@@ -219,7 +219,9 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	if s.remoteMode {
 		return fmt.Sprintf("http://%s/", addr), nil
 	}
-	uiURL := fmt.Sprintf("http://%s/?token=%s", addr, s.token)
+	// Put the session token in the URL fragment so browsers never send it in
+	// HTTP request lines, Referer headers, or access/proxy logs.
+	uiURL := fmt.Sprintf("http://%s/#token=%s", addr, s.token)
 	s.uiURL = uiURL
 	if s.opts.Paths != nil && s.opts.Paths.BaseDir != "" {
 		_ = config.AtomicWriteFile(filepath.Join(s.opts.Paths.BaseDir, "ui.url"), []byte(uiURL), 0o600)
