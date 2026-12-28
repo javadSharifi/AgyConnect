@@ -8,6 +8,23 @@ linters:
     - ineffassign
     - staticcheck
     - unused
+  settings:
+    staticcheck:
+      checks:
+        - all
+        - "-QF*"
+        - "-ST*"
+  exclusions:
+    rules:
+      - source: '^\s*defer\s+.*\.(Close|RemoveAll)\('
+        linters:
+          - errcheck
+      - source: '^\s*defer\s+os\.RemoveAll\('
+        linters:
+          - errcheck
+      - path: _test\.go
+        linters:
+          - errcheck
 
 run:
   timeout: 5m

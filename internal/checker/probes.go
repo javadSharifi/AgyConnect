@@ -272,7 +272,7 @@ func classifyProbeStatusMismatch(status, expected int, contentType, snippet stri
 		return fmt.Sprintf("HTTP %d (expected %d): HTML/captive portal or transparent proxy page instead of API JSON", status, expected)
 	}
 	if status == http.StatusOK && expected == http.StatusUnauthorized {
-		return fmt.Sprintf("HTTP 200 (expected 401): endpoint returned 200 without auth (upstream sandbox/relay behavior or intercepted response)")
+		return "HTTP 200 (expected 401): endpoint returned 200 without auth (upstream sandbox/relay behavior or intercepted response)"
 	}
 	if status == http.StatusForbidden {
 		return fmt.Sprintf("HTTP 403 (expected %d): region/IP blocked by Google", expected)
