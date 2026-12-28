@@ -50,30 +50,37 @@ Choose your operating system below to download and start **AgyConnect v2** in se
 
 ### 🪟 Windows
 1. **Installer (Recommended):** Download [**`AgyConnect-Windows-PC-Setup.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe) (or [**`AgyConnect-Windows-Snapdragon-Setup.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon-Setup.exe) for ARM64) to install with Desktop & Start Menu shortcuts.
-2. **Portable (No Installer):** Download [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (or [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe)) and **double-click** — it starts the background proxy daemon and opens the **Web Control Center** in your browser.
+2. **Portable (No Installer):** Download [**`AgyConnect-Windows-PC.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC.exe) (or [**`AgyConnect-Windows-Snapdragon.exe`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon.exe)) and double-click to start the background proxy daemon and open the **Web Control Center**.
+3. **Verify before running (unsigned binary):** Release binaries are currently **unsigned** (no EV Authenticode certificate), so Windows SmartScreen or Defender may warn. Compare SHA-256 against `checksums.txt` on the release page first:
+   ```powershell
+   Get-FileHash .\AgyConnect-Windows-PC-Setup.exe -Algorithm SHA256
+   ```
+   Only after confirming the hash matches, click **More info → Run anyway** (or restore from Defender quarantine only if the hash matches).
 
 ### 🍎 macOS
-**Option A — 1-Line Terminal Install (Recommended — handles Gatekeeper automatically):**
+**Option A — Manual DMG Installer (verify checksum first; `.zip` also available on Releases):**
+1. Download [**`AgyConnect-macOS-M-Series.dmg`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg) (or [**`AgyConnect-macOS-Intel.dmg`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.dmg) for Intel Macs) and compare `shasum -a 256 <file>` with `checksums.txt`.
+2. Open the `.dmg` and drag **`AgyConnect.app`** into **`/Applications`**, or run **`Install-Mac.command`** *(first time: right-click → **Open** if macOS prompts; releases are ad-hoc signed, not Apple-notarized)*.
+3. The installer clears Gatekeeper quarantine attributes, ad-hoc signs the bundle, installs `/Applications/AgyConnect.app` (falling back to `~/Applications/AgyConnect.app` if `/Applications` is not writable), links `agyconnect`, and opens the Web Control Center.
+
+**Option B — Terminal Install (`install.sh`):**
+> `scripts/install.sh` downloads `agyconnect-<os>-<arch>`, verifies `release-manifest.json` against the embedded **Ed25519** public key (requires OpenSSL 3+ or Python `cryptography`; stock macOS LibreSSL lacks Ed25519), checks SHA-256, backs up any existing binary, and installs atomically. You can download and inspect it before running:
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
 agyconnect
 ```
-
-**Option B — DMG Installer (`.zip` also available on Releases):**
-1. Download [**`AgyConnect-macOS-M-Series.dmg`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg) (or [**`AgyConnect-macOS-Intel.dmg`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.dmg) for Intel Macs).
-2. Open the `.dmg` and drag **`AgyConnect.app`** into **`Applications`**, or double-click **`Install-Mac.command`** *(first time: right-click → **Open** if macOS prompts)*.
-3. The installer clears quarantine attributes, ad-hoc signs the binary, installs `agyconnect`, creates `~/Applications/AgyConnect.app`, and opens the Web Control Center.
 
 ### 🐧 Linux & VPS
-**Option A — 1-Line Install (Desktop & Headless VPS):**
+**Option A — Archive Download (verify checksum first):**
+1. Download [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) (or [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz)) and compare `sha256sum <file>` with `checksums.txt`.
+2. Extract and run **`Install-Linux.sh`** (installs atomically with backup/rollback and creates a desktop app shortcut) or `Start-Linux.sh`.
+
+**Option B — Terminal Install (`install.sh`, Desktop & Headless VPS):**
 ```bash
 curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
 agyconnect
 ```
-
-**Option B — Archive Download:**
-1. Download and extract [**`AgyConnect-Linux-PC.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz) (or [**`AgyConnect-Linux-ARM.tar.gz`**](https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz)).
-2. Run **`Install-Linux.sh`** (or `Start-Linux.sh`) to install the binary and create a desktop app shortcut.
+*(You can download `install.sh` first to inspect it. In piped `curl | bash` execution, `AGY_REPO` and `AGY_VERSION` overrides are ignored.)*
 
 > **If AgyConnect saved you from `UNSUPPORTED_LOCATION`, please give the repo a [⭐ Star on GitHub](https://github.com/javadSharifi/AgyConnect) — it's free and helps other developers find the fix!**
 
@@ -96,7 +103,7 @@ agyconnect
 
 ## Why AgyConnect v2?
 
-**AgyConnect v2** is rewritten from scratch in pure Go (`CGO_ENABLED=0`) as a single static binary with an embedded Web UI. It solves the three biggest barriers to using **Google Antigravity** (Desktop App and `agy` CLI) in restricted or multi-account environments:
+**AgyConnect v2** is rewritten from scratch in pure Go (`CGO_ENABLED=0`) as a static core binary with an embedded Web UI (optional built-in VPN/scanner downloads pinned **Xray-core** on demand). It addresses the main barriers to using **Google Antigravity** (Desktop App and `agy` CLI) in restricted or multi-account environments:
 
 | Problem / Error | Why It Happens | How AgyConnect v2 Solves It |
 | :--- | :--- | :--- |
@@ -105,7 +112,7 @@ agyconnect
 | **Broken or Geo-Blocked VPN / Proxy Configs** | Many public V2Ray/proxy nodes fail against Google endpoints or get blocked mid-session. | Built-in **Xray-core** batch scanner tests `vless://`, `vmess://`, `trojan://`, `ss://`, `socks5://`, `socks4://`, `http://`, `https://`, Base64 subscriptions, and free presets (`top100`, `verified`, `fast`, `secure`, etc.) directly against **Antigravity**, **Gemini API**, and **Google AI Studio**, plus exit Geo-IP and Cloudflare speed tests. |
 | **No Separate VPN Client Needed + Auto-Failover** | Running external VPN clients alongside local proxies causes port conflicts or dead tunnels. | Built-in **VPN Supervisor** ranks healthy servers, connects to the fastest node, monitors tunnel health, detects conflicting TUN interfaces (`172.19.0.*`, `198.18.*`, `198.19.*`), and automatically fails over on drops. |
 | **DPI / TLS Throttling & Clean-IP Routing** | Restrictive networks throttle TLS handshakes or block server IPs. | Built-in **Anti-DPI** profile (`chrome` uTLS fingerprint, `h2`/`http/1.1` ALPN, TLS fragmentation via `FragProxy`) and `--base` **Clean-IP / Chained Mode** support. |
-| **Corrupted Sessions When Switching Accounts** | Antigravity stores auth state across multiple OS locations; manual copying breaks tokens. | **4-Store Atomic Switcher** snapshots and syncs OS Keyring (`go-keyring-base64:`), `.gemini` files, `app_storage.json`, and SQLite `state.vscdb` under OS file locks, encrypting tokens with Windows DPAPI or `0600` POSIX permissions, with automatic `.rollback.json` recovery. |
+| **Corrupted Sessions When Switching Accounts** | Antigravity stores auth state across multiple OS locations; manual copying breaks tokens. | **4-Store Atomic Switcher** snapshots and syncs OS Keyring (`go-keyring-base64:`), `.gemini` files, `app_storage.json`, and SQLite `state.vscdb` under OS file locks. Snapshots are encrypted with **Windows DPAPI** on Windows, and permission-protected (`0600`, **not encrypted at rest**) on macOS/Linux, with automatic `.rollback.json` recovery. |
 | **Headless Linux / SSH / VPS Usage** | GUI-only tools cannot run on remote servers or SSH sessions. | Automatically detects headless environments (`DISPLAY`/`WAYLAND_DISPLAY` empty, `SSH_CONNECTION`/`SSH_TTY` set, or `AGY_HEADLESS=1`) and provides full CLI control (`up`, `scan --connect`, `exec -- agy`, `account`, `web`). |
 
 ---
@@ -127,7 +134,7 @@ flowchart LR
 
 ## Web Control Center & Terminal Dashboard
 
-Running `agyconnect` (without subcommands on a desktop OS) starts the proxy daemon, opens the embedded Web UI at `http://127.0.0.1:8990/?token=<session-token>` (falling back to an ephemeral port if `8990` is busy), and displays a **live Terminal Dashboard** with quick hotkeys (`[O]` open browser, `[C]` copy Web UI URL, `[P]` copy proxy address, `[R]` refresh, `[Q]` quit).
+Running `agyconnect` (without subcommands on a desktop OS) starts the proxy daemon, opens the embedded Web UI at `http://127.0.0.1:8990/#token=<session-token>` (URL fragment avoids leaking the token in HTTP logs or `Referer` headers; falling back to an ephemeral port if `8990` is busy), and displays a **live Terminal Dashboard** with quick hotkeys (`[O]` open browser, `[C]` copy Web UI URL, `[P]` copy proxy address, `[R]` refresh, `[Q]` quit).
 
 The Web UI supports **English**, **فارسی (Persian)**, and **Русский (Russian)** and includes 4 tabs:
 
@@ -143,11 +150,12 @@ The Web UI supports **English**, **فارسی (Persian)**, and **Русский 
   # Then on your local machine:
   ssh -N -L 8990:127.0.0.1:8990 user@your-vps
   ```
-- **Direct Remote Bind (Password Required):**
+- **Direct Remote Bind (avoid passing passwords on the CLI):**
   ```bash
-  agyconnect web --listen 0.0.0.0:8990 --password "your-strong-password"
+  read -rsp "Web UI password: " AGY_PW && echo
+  agyconnect web --listen 0.0.0.0:8990 --password "$AGY_PW"
   ```
-  *(Non-loopback binds refuse to start without `--password`.)*
+  *(Avoid literal passwords in shell history / process listings; prefer the SSH tunnel above. Non-loopback binds refuse to start without `--password`.)*
 
 ---
 
@@ -265,9 +273,9 @@ agyconnect account doctor                  # Check all 4 credential stores for c
 | `AGY_HEADLESS` | Force headless CLI mode (`1`) | Auto-detected on Linux without display or over SSH |
 
 All runtime files live inside `~/.config/agy-proxy/` (or `AGY_PROXY_DIR`):
-- `ca/` — Locally generated Root CA (`ca.crt`, `ca.key`, `ca-bundle.pem`) and cached leaf certificates (`leaves/`).
-- `accounts/` — Encrypted/permission-locked account snapshots.
-- `bin/` — Downloaded & SHA-256 verified `xray` binary.
+- `ca/` — Locally generated 1-year Root CA with critical Name Constraints (`ca.pem`, `ca.key`, `ca-bundle.pem`) and cached leaf certificates (`leaves/`).
+- `accounts/` — Account snapshots (**Windows DPAPI encrypted** on Windows; **`0600` permission-protected plaintext** on macOS/Linux).
+- `bin/` — Optional downloaded & SHA-256 verified pinned `xray` binary (`xray.version` records the installed version).
 - `vpn_state.json`, `vpn_runtime.json`, `configs.txt` — Saved VPN pool and runtime state.
 - `proxy.port`, `proxy.pid`, `proxy.token`, `proxy.log` — Proxy daemon state and control token (`0600`).
 
@@ -278,10 +286,30 @@ All runtime files live inside `~/.config/agy-proxy/` (or `AGY_PROXY_DIR`):
 **AgyConnect v2** is engineered around minimal privilege, strict traffic isolation, and local-only secret handling:
 
 - **Strict 3-Host MITM Allowlist:** The local proxy (`127.0.0.1:8899..8909`) decrypts **only** `daily-cloudcode-pa.googleapis.com`, `cloudcode-pa.googleapis.com`, and `autopush-cloudcode-pa.googleapis.com` on port `443`. All other hosts and ports (banking, personal browsing, etc.) pass through untouched as raw TCP.
-- **Local-Only Root CA:** Your Root CA and private key (`ca.key`) are generated locally on your device on first run and never leave your machine.
-- **Protected Credentials & Tokens:** JWT/OAuth tokens are decoded locally with zero network calls (explicit `account quota` checks query Google CloudCode APIs directly). Account snapshots and rollback files are encrypted with **Windows DPAPI** on Windows or restricted to `0600` permissions on macOS/Linux under OS-level file locks.
-- **Loopback-Only Web UI & Token Auth:** The Web Control Center binds strictly to `127.0.0.1` by default and requires a per-session random 32-character hex bearer token. Non-loopback binds (`--listen 0.0.0.0:...`) are rejected unless an explicit `--password` is provided.
-- **Verified Downloads:** Self-updates (`agyconnect update --apply`), `install.sh`, and `agyconnect install-xray` verify downloaded binaries against official **SHA-256** checksums (`checksums.txt` / `.dgst`).
+- **Scoped Local-Only Root CA:** Generated locally on first run with **1-year validity** and **critical X.509 Name Constraints** limited strictly to the 3 intercepted CloudCode hosts. The private key (`ca.key`) never leaves your machine, and AgyConnect does **not** install the CA into your OS trust store.
+- **Account Credentials (Per-OS Reality):** JWT/OAuth tokens are decoded locally with zero network calls (explicit `account quota` checks query Google CloudCode APIs directly). On **Windows**, snapshots and rollback files are encrypted with **Windows DPAPI**. On **macOS & Linux**, snapshots are **NOT encrypted at rest** — they are protected by `0600` POSIX file permissions only.
+- **Loopback-Only Web UI & Fragment Token Auth:** The Web Control Center binds strictly to `127.0.0.1` by default and uses a per-session random 32-char hex token in the `#token=` URL fragment (stripped via `history.replaceState`). Non-loopback binds (`--listen 0.0.0.0:...`) are rejected without `--password`.
+- **Verified Downloads & Unsigned Binaries:** `agyconnect update --apply` and `scripts/install.sh` verify `release-manifest.json` against the **embedded Ed25519 public key** before checking SHA-256 digests (`checksums.txt` is produced by the project alongside the release). Release binaries are currently **unsigned** (no EV Authenticode / Apple notarization). `agyconnect install-xray` downloads pinned `Xray-core` `v26.12.22` verified against compiled-in SHA-256 hashes.
+- **Third-Party Presets & External Probes:** Free presets pull from `0xRadikal/Free-v2ray-Configs` (pinned commit `5c42a2f8698497f778a48893098df66393e45bab`). AgyConnect does not operate those nodes; a node operator can observe connection metadata, destination hostnames/IPs, and traffic volume. IP/geo probes contact `ipwho.is`, `ipinfo.io`, `1.1.1.1/cdn-cgi/trace`, `api4.ipify.org`, and DoH `1.1.1.1` / `8.8.8.8`.
+- **Telemetry Disclosure:** The **AgyConnect app** collects **zero telemetry**. The **docs website** (`javadsharifi.github.io/AgyConnect/`) runs **GoatCounter** (cookieless pageview analytics).
+
+## Uninstall & CA Removal
+
+1. Disable auto-start service, stop daemon/VPN, and remove the `agy` CLI shim:
+   ```bash
+   agyconnect service disable
+   agyconnect vpn off
+   agyconnect down
+   agyconnect shim uninstall
+   ```
+2. Remove the binary/app:
+   - **Windows:** Run *Add or remove programs → AgyConnect → Uninstall* (or delete portable `.exe`).
+   - **macOS:** Delete `/Applications/AgyConnect.app` (and `~/Applications/AgyConnect.app` if present) and `/usr/local/bin/agyconnect` or `~/.local/bin/agyconnect`.
+   - **Linux:** Delete `~/.local/bin/agyconnect` (or `/usr/local/bin/agyconnect`), `~/.local/share/applications/agyconnect.desktop`, and `~/Desktop/agyconnect.desktop`.
+3. Delete local state (removes `ca.pem`, `ca.key`, tokens, logs, VPN state, and saved account snapshots):
+   - **Windows (PowerShell):** `Remove-Item -Recurse -Force "$env:USERPROFILE\.config\agy-proxy"`
+   - **macOS / Linux:** `rm -rf ~/.config/agy-proxy`
+4. **OS trust store:** AgyConnect does **not** install its CA into your OS trust store. If you ever manually imported `ca.pem`, remove `"agy-proxy local CA"` via `certmgr.msc` (Windows), Keychain Access (macOS), or your Linux distro's CA store tool.
 
 For full details and private vulnerability reporting, see [SECURITY.md](SECURITY.md).
 
@@ -304,7 +332,10 @@ No. AgyConnect v2 enforces a **strict 3-host MITM allowlist**: only `daily-cloud
 By design (see [INVARIANTS.md](INVARIANTS.md)), AgyConnect v2 automatically disables persisted VPN state from a previous OS boot so your system never boots into a stale or broken proxy route.
 
 ### How do I use AgyConnect on a headless Linux server or VPS?
-Install via `curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash`, run `agyconnect scan --connect` (or `agyconnect up`), and wrap your CLI commands with `agyconnect exec -- agy`. If you want the Web Dashboard, run `agyconnect web --no-browser` and forward port `8990` over SSH.
+Install via `curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash` (or download and verify the `.tar.gz` archive first), run `agyconnect scan --connect` (or `agyconnect up`), and wrap your CLI commands with `agyconnect exec -- agy`. If you want the Web Dashboard, run `agyconnect web --no-browser` and forward port `8990` over SSH.
+
+### Does using AgyConnect risk my Google account (ToS / ban risk)? Are free nodes safe?
+Modifying region/eligibility responses (`loadCodeAssist`) or using shared proxy IPs may conflict with Google's Terms of Service. AgyConnect cannot guarantee immunity from account restrictions. Free community preset nodes are operated by unknown third parties who can see destination hosts, IPs, timing, and traffic volume — prefer your own VPS/proxy for sensitive accounts.
 
 ---
 
@@ -327,7 +358,7 @@ make test
 # Build static binary for current OS (outputs to bin/agyconnect)
 make build
 
-# Cross-compile all 6 release binaries (outputs to dist/)
+# Cross-compile the 6 raw portable binaries (outputs to dist/; no installers, checksums, or manifest)
 make build-all
 
 # Rebuild static docs CSS (after editing docs/*.html classes)
@@ -338,9 +369,9 @@ npx tailwindcss@3.4 -c tailwind.config.js -i docs/assets/input.css -o docs/asset
 
 ## Contributing, Security & Community
 
-- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md) and [INVARIANTS.md](INVARIANTS.md) before opening a pull request.
-- **Security:** Read [SECURITY.md](SECURITY.md) for our security architecture and private vulnerability disclosure process.
-- **Community & Support:** Join our [Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0).
+- **Contributing:** Read [CONTRIBUTING.md](CONTRIBUTING.md), [INVARIANTS.md](INVARIANTS.md), and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) before opening a pull request.
+- **Security & Third-Party Notices:** Read [SECURITY.md](SECURITY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+- **Community & Support:** Share your setup/feedback in [Discussion #32](https://github.com/javadSharifi/AgyConnect/discussions/32) or join our [Telegram Group](https://t.me/+oaiLS5lL1bk3OTk0).
 - **License:** Open Source under the **MIT License** — see [LICENSE](LICENSE).
 
 ---

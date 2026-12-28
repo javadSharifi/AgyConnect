@@ -198,8 +198,13 @@ func replaceFile(tmpName, destPath string) error {
 		time.Sleep(wait)
 	}
 
-	if _, statErr := os.Stat(destPath); statErr == nil {
-		_ = os.Chmod(destPath, 0o666)
+	if info, statErr := os.Stat(destPath); statErr == nil {
+		origMode := info.Mode().Perm()
+		// Only grant owner write (0600) so sensitive files (proxy.token, ca.key)
+		// are never temporarily widened to world-readable/writable (0666).
+		if origMode&0o200 == 0 {
+			_ = os.Chmod(destPath, (origMode&0o700)|0o600)
+		}
 		oldTmp, tmpErr := os.CreateTemp(filepath.Dir(destPath), ".old-*")
 		if tmpErr == nil {
 			oldPath := oldTmp.Name()
@@ -211,9 +216,14 @@ func replaceFile(tmpName, destPath string) error {
 					return nil
 				} else {
 					lastErr = err
+					_ = os.Chmod(oldPath, origMode)
 					_ = os.Rename(oldPath, destPath)
 				}
+			} else {
+				_ = os.Chmod(destPath, origMode)
 			}
+		} else {
+			_ = os.Chmod(destPath, origMode)
 		}
 	}
 	return lastErr

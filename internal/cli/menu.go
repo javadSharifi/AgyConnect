@@ -65,7 +65,7 @@ func runInteractiveMenu(ctx context.Context, paths *config.Paths, opts *rootOpts
 		out:   out,
 	}
 	m.pause = func() {
-		fmt.Fprint(m.out, "\nPress Enter to continue...")
+		_, _ = fmt.Fprint(m.out, "\nPress Enter to continue...")
 		_, _ = m.in.ReadString('\n')
 	}
 	if isInteractiveTTY() {
@@ -114,7 +114,7 @@ func (m *menuRunner) refreshIPSnapshot() {
 }
 
 func (m *menuRunner) readLine(prompt string) (string, bool) {
-	fmt.Fprint(m.out, prompt)
+	_, _ = fmt.Fprint(m.out, prompt)
 	line, err := m.in.ReadString('\n')
 	if err != nil && len(line) == 0 {
 		return "", false
@@ -124,7 +124,7 @@ func (m *menuRunner) readLine(prompt string) (string, bool) {
 
 func (m *menuRunner) clearScreen() {
 	if isInteractiveTTY() {
-		fmt.Fprint(m.out, "\x1b[H\x1b[2J")
+		_, _ = fmt.Fprint(m.out, "\x1b[H\x1b[2J")
 	} else {
 		fmt.Fprintln(m.out)
 	}

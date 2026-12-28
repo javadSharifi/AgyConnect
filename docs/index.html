@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AgyConnect — Fix UNSUPPORTED_LOCATION in Google Antigravity</title>
-  <meta name="description" content="Fix UNSUPPORTED_LOCATION &amp; region blocks in Google Antigravity and Gemini API. 1-click Go launcher, selective proxy, anti-DPI VPN &amp; multi-account switcher." />
+  <meta name="description" content="Fix UNSUPPORTED_LOCATION &amp; region blocks in Google Antigravity and Gemini API. Go launcher, selective proxy, anti-DPI VPN &amp; multi-account switcher." />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
   <link rel="icon" type="image/png" sizes="48x48" href="favicon-48x48.png" />
@@ -23,13 +23,14 @@
 
   <!-- Open Graph / Twitter -->
   <meta property="og:type" content="website" />
+  <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/" />
   <meta property="og:title" content="AgyConnect v2 — Your AI Workspace. Without Borders." />
   <meta property="og:description" content="Fix UNSUPPORTED_LOCATION, HTTP 403, and 400 FAILED_PRECONDITION for Google Antigravity (agy CLI &amp; Desktop), Gemini API, and AI Studio on Windows, macOS, and Linux." />
   <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="AgyConnect v2 — Google Antigravity Proxy, Anti-DPI VPN &amp; Account Switcher" />
-  <meta name="twitter:description" content="1-click Go binary to fix UNSUPPORTED_LOCATION, scan V2Ray/Clean-IP/Anti-DPI proxies, and switch Google Antigravity accounts safely." />
+  <meta name="twitter:description" content="Go binary to fix UNSUPPORTED_LOCATION, scan V2Ray/Clean-IP/Anti-DPI proxies, and switch Google Antigravity accounts with rollback." />
   <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
 
   <!-- Structured Data (Schema.org SoftwareApplication + FAQPage) -->
@@ -59,10 +60,10 @@
         "mainEntity": [
           {
             "@type": "Question",
-            "name": "How does AgyConnect v2 fix UNSUPPORTED_LOCATION and User location is not supported for the API use in Google Antigravity?",
+            "name": "How does AgyConnect fix UNSUPPORTED_LOCATION, 403 & Error 1008?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "When Google Antigravity or agy CLI queries /v1internal:loadCodeAssist on Google CloudCode endpoints, AgyConnect's local selective MITM proxy strips ineligibleTiers and ineligible_tiers from the JSON response and routes traffic through a verified Clean-IP or Anti-DPI Xray/V2Ray node."
+              "text": "When Antigravity or agy CLI queries /v1internal:loadCodeAssist, AgyConnect's local selective MITM proxy strips ineligibleTiers and ineligible_tiers and routes traffic through a passing Clean-IP or Anti-DPI Xray/V2Ray node."
             }
           },
           {
@@ -70,7 +71,7 @@
             "name": "Does AgyConnect inspect my general browsing traffic?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "No. AgyConnect enforces a strict 3-host MITM allowlist (daily-cloudcode-pa.googleapis.com, cloudcode-pa.googleapis.com, and autopush-cloudcode-pa.googleapis.com on port 443). All other domains pass through untouched as raw TCP."
+              "text": "No. Strict 3-host scope isolation ensures only daily-cloudcode-pa.googleapis.com, cloudcode-pa.googleapis.com, and autopush-cloudcode-pa.googleapis.com on port 443 are inspected. All other traffic passes through as raw TCP."
             }
           },
           {
@@ -78,7 +79,39 @@
             "name": "How does the 4-Store Multi-Account Switcher work?",
             "acceptedAnswer": {
               "@type": "Answer",
-              "text": "It snapshots and atomically syncs OS Keyring, .gemini files, app_storage.json, and SQLite state.vscdb under OS file locks with DPAPI/0600 protection and automatic rollback."
+              "text": "It snapshots and atomically syncs OS Keyring, .gemini files, app_storage.json, and SQLite state.vscdb under OS file locks with automatic rollback. Snapshots are encrypted with DPAPI on Windows, and permission-protected (0600, not encrypted at rest) on macOS/Linux."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Do I need my own VPN/proxy config, and are free nodes safe?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "You can bring your own proxy/subscription or use optional free presets from the third-party 0xRadikal/Free-v2ray-Configs repository (pinned commit). Free node operators can observe connection metadata, hostnames, and traffic volume — prefer your own VPS for sensitive accounts."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "How do I uninstall AgyConnect and remove its local CA?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Run agyconnect service disable, agyconnect vpn off, agyconnect down, and agyconnect shim uninstall, then delete the app and ~/.config/agy-proxy. AgyConnect never installs its CA into your OS trust store."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "Is there a ToS/ban risk? Why are binaries unsigned?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "Modifying loadCodeAssist responses or using shared proxy IPs may conflict with Google's Terms of Service; AgyConnect cannot guarantee immunity from account restrictions. Release binaries are unsigned (no commercial EV/Apple Developer ID certificate) — always verify SHA-256 checksums or the Ed25519 manifest before running."
+            }
+          },
+          {
+            "@type": "Question",
+            "name": "What data leaves my machine?",
+            "acceptedAnswer": {
+              "@type": "Answer",
+              "text": "The app collects zero telemetry. It contacts Google endpoints only when you use Antigravity, probe reachability, or check quota, and contacts ipwho.is/ipinfo.io/1.1.1.1/api4.ipify.org during IP checks and 1.1.1.1/8.8.8.8 for DoH fallback. The docs site uses cookieless GoatCounter analytics."
             }
           }
         ]
@@ -100,11 +133,21 @@
     }
     .site-modal[open] { display: flex; }
     .site-modal::backdrop { background: transparent; }
+    :focus-visible { outline: 2px solid #22d3ee; outline-offset: 2px; border-radius: 6px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+        scroll-behavior: auto !important;
+      }
+    }
   </style>
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 
 <body class="bg-[#040814] text-slate-200 font-sans antialiased overflow-x-hidden selection:bg-cyan-500/30 selection:text-cyan-200">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to main content</a>
 
   <!-- ===================================================================== -->
   <!-- TOP AMBIENT BACKGROUND GLOWS & LIGHT STREAKS (HERO AURORA)            -->
@@ -309,11 +352,23 @@
               rel="noopener noreferrer"
               class="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-full bg-[#0a1224]/85 hover:bg-[#111c36] border border-slate-600/70 hover:border-slate-400 text-white font-semibold text-sm sm:text-[15px] transition-all duration-200 active:scale-[0.98]"
             >
-              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
-              </svg>
+              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-github" /></svg>
               <span>View on GitHub</span>
             </a>
+          </div>
+
+          <!-- Social proof & release metadata strip -->
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs text-slate-400">
+            <span class="text-slate-200 font-semibold">v2.4.0</span>
+            <span>Dec 19, 2026</span>
+            <span>·</span>
+            <span>52 GitHub Stars</span>
+            <span>·</span>
+            <span>418+ v2.4.0 binary downloads</span>
+            <span>·</span>
+            <span>Free &amp; open source (MIT)</span>
+            <span>·</span>
+            <a href="https://github.com/javadSharifi/AgyConnect/discussions/32" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">Share setup report (#32)</a>
           </div>
 
           <!-- Trust Footnote -->
@@ -357,29 +412,30 @@
                   </div>
 
                   <!-- Sidebar Nav Tabs -->
-                  <div class="space-y-1 text-[10px] sm:text-[11px] font-medium">
-                    <button type="button" onclick="selectMockupTab(this, 'Dashboard')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-gradient-to-r from-blue-600/35 to-cyan-500/20 border border-cyan-400/40 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.18)] text-left transition-all">
+                  <div class="text-[9px] text-slate-400 px-2 pb-1.5 font-medium">Illustrative UI preview</div>
+                  <div role="tablist" aria-label="Illustrative dashboard preview tabs" class="space-y-1 text-[10px] sm:text-[11px] font-medium">
+                    <button type="button" role="tab" aria-selected="true" onclick="selectMockupTab(this, 'Dashboard')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-gradient-to-r from-blue-600/35 to-cyan-500/20 border border-cyan-400/40 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.18)] text-left transition-all">
                       <svg class="w-3.5 h-3.5 text-cyan-300 shrink-0" viewBox="0 0 24 24" fill="currentColor">
                         <path d="M3 13h8V3H3v10zm0 8h8v-6H3v6zm10 0h8V11h-8v10zm0-18v6h8V3h-8z" />
                       </svg>
                       <span class="truncate">Dashboard</span>
                     </button>
 
-                    <button type="button" onclick="selectMockupTab(this, 'VPN & Proxy')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
+                    <button type="button" role="tab" aria-selected="false" onclick="selectMockupTab(this, 'VPN & Proxy')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
                       <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                       </svg>
                       <span class="truncate">VPN &amp; Proxy</span>
                     </button>
 
-                    <button type="button" onclick="selectMockupTab(this, 'Accounts')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
+                    <button type="button" role="tab" aria-selected="false" onclick="selectMockupTab(this, 'Accounts')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
                       <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 7a4 4 0 100 8 4 4 0 000-8zm14 14v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" />
                       </svg>
                       <span class="truncate">Accounts</span>
                     </button>
 
-                    <button type="button" onclick="selectMockupTab(this, 'Diagnostics & Tools')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
+                    <button type="button" role="tab" aria-selected="false" onclick="selectMockupTab(this, 'Diagnostics & Tools')" class="mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all">
                       <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path stroke-linecap="round" stroke-linejoin="round" d="M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.77-3.77a6 6 0 01-7.94 7.94l-6.91 6.91a2.12 2.12 0 01-3-3l6.91-6.91a6 6 0 017.94-7.94l-3.76 3.76z" />
                       </svg>
@@ -396,7 +452,7 @@
                     </svg>
                   </div>
                   <div class="text-[10px] font-semibold text-white">AgyConnect</div>
-                  <div class="text-[9px] text-cyan-400/80 font-mono">v2.2.2</div>
+                  <div class="text-[9px] text-cyan-400/80 font-mono">v2.4.0</div>
                 </div>
               </aside>
 
@@ -422,7 +478,7 @@
                       </div>
                       <div class="min-w-0">
                         <div class="text-[11px] sm:text-xs font-bold text-white leading-tight">Local MITM Proxy</div>
-                        <div id="proxySubtitle" class="text-[9px] text-slate-400">Your connection is protected</div>
+                        <div id="proxySubtitle" class="text-[9px] text-slate-400">Illustrative preview · 3-host local proxy</div>
                       </div>
                     </div>
 
@@ -715,7 +771,7 @@
   <!-- ===================================================================== -->
   <!-- MAIN CONTENT SECTIONS                                                 -->
   <!-- ===================================================================== -->
-  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+  <main id="main-content" class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
 
     <!-- =================================================================== -->
     <!-- SECTION: THE PROBLEM                                                -->
@@ -825,7 +881,7 @@
                 <path d="M12 2.5c3.5 2.5 5.5 6.5 5.5 11.5l2.5 2.5v2l-4-1.5-2 2.5h-4l-2-2.5-4 1.5v-2l2.5-2.5C6.5 9 8.5 5 12 2.5zm0 5.5a2 2 0 100 4 2 2 0 000-4z" />
               </svg>
             </div>
-            <h3 class="text-[15px] font-bold text-white mb-1.5">One-Click Launch</h3>
+            <h3 class="text-[15px] font-bold text-white mb-1.5">Quick Launch</h3>
             <p class="text-xs sm:text-[13px] text-slate-400 leading-relaxed">
               Start Antigravity Desktop or <code>agy</code> CLI via <code>agyconnect up --launch</code> or <code>exec -- agy</code>.
             </p>
@@ -1048,17 +1104,26 @@
               Your Privacy,<br />Our Priority
             </h2>
             <p class="text-sm text-slate-400 leading-relaxed max-w-sm">
-              AgyConnect enforces minimal privilege, local-only Root CA keys, loopback token auth, and strict 3-host MITM isolation.
+              AgyConnect enforces a 1-year Name-Constrained local Root CA (never added to your OS trust store), loopback fragment-token auth, and strict 3-host MITM isolation.
             </p>
-            <a
-              href="https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors pt-0.5"
-            >
-              <span>Read SECURITY.md</span>
-              <span>→</span>
-            </a>
+            <div class="flex flex-wrap items-center gap-x-5 gap-y-2 pt-0.5">
+              <a
+                href="https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1.5 text-sm font-medium text-cyan-400 hover:text-cyan-300 transition-colors"
+              >
+                <span>Read SECURITY.md</span>
+                <span>→</span>
+              </a>
+              <a
+                href="https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html"
+                class="inline-flex items-center gap-1.5 text-sm font-medium text-sky-300 hover:text-cyan-300 transition-colors"
+              >
+                <span>How selective MITM works</span>
+                <span>→</span>
+              </a>
+            </div>
           </div>
         </div>
 
@@ -1082,9 +1147,9 @@
                 <line x1="1" y1="1" x2="23" y2="23" stroke-linecap="round" />
               </svg>
             </div>
-            <h3 class="text-sm font-bold text-white mb-1.5">No Data Collection</h3>
+            <h3 class="text-sm font-bold text-white mb-1.5">No App Telemetry</h3>
             <p class="text-xs text-slate-400 leading-relaxed">
-              Local-only JWT decoding and local CA keys; zero telemetry or third-party tracking.
+              Local-only JWT decoding and local CA keys; zero telemetry inside the app (docs site uses cookieless GoatCounter).
             </p>
           </article>
 
@@ -1120,9 +1185,9 @@
               </svg>
             </div>
             <div>
-              <h3 class="text-base font-bold text-white">Frequently Asked Questions</h3>
+              <h2 class="text-base font-bold text-white">Frequently Asked Questions</h2>
               <p class="text-xs text-slate-400 mt-0.5">
-                Quick answers about UNSUPPORTED_LOCATION, 403, and account switching.
+                Answers on UNSUPPORTED_LOCATION, ToS/free-node risks, unsigned binaries, uninstall &amp; CA removal.
               </p>
             </div>
           </div>
@@ -1131,7 +1196,7 @@
             onclick="openFaqModal()"
             class="shrink-0 inline-flex items-center gap-2 px-4 py-2 rounded-full bg-[#0e1930] hover:bg-[#162544] border border-slate-700 hover:border-cyan-400/50 text-xs font-semibold text-white transition-all"
           >
-            <span>View FAQ</span>
+            <span>Open FAQ</span>
             <span>→</span>
           </button>
         </div>
@@ -1162,9 +1227,7 @@
               aria-label="GitHub Discussions"
               class="w-9 h-9 rounded-full bg-white/[0.05] hover:bg-white/[0.12] border border-slate-700/80 flex items-center justify-center text-white transition-all hover:scale-105"
             >
-              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24">
-                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
-              </svg>
+              <svg class="w-4 h-4 fill-current" viewBox="0 0 24 24" aria-hidden="true"><use href="assets/icons.svg#icon-github" /></svg>
             </a>
 
             <a
@@ -1224,9 +1287,10 @@
               <circle cx="34.5" cy="14" r="2.3" fill="#38bdf8" />
             </svg>
             <span class="text-white font-bold text-base tracking-tight">AgyConnect</span>
-            <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-blue-500/15 text-blue-400 border border-blue-400/30">v2.2</span>
+            <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-blue-500/15 text-blue-400 border border-blue-400/30">v2.4.0</span>
           </div>
-          <p class="text-[11px] text-slate-500">Connect. Access. Go Further.</p>
+          <p class="text-[11px] text-slate-400">Free &amp; open source (MIT) · v2.4.0 (Dec 19, 2026) · 52 Stars · 2,031+ downloads</p>
+          <p class="text-[10px] text-slate-400">App collects zero telemetry. Docs site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless analytics).</p>
         </div>
 
         <nav class="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium text-slate-300" aria-label="Footer Navigation">
@@ -1284,15 +1348,15 @@
       <p class="text-xs text-slate-400 mb-5">Select your operating system package below. Single static Go binaries (SHA-256 verified).</p>
 
       <div class="space-y-2.5">
-        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
           <div>
             <div class="text-sm font-semibold text-white">Windows PC (64-bit)</div>
-            <div class="text-[11px] text-slate-400">Windows 10/11 (amd64) · Double-click .exe</div>
+            <div class="text-[11px] text-slate-400">Windows 10/11 (amd64) · Setup installer</div>
           </div>
           <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
         </a>
 
-        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-Snapdragon-Setup.exe" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
           <div>
             <div class="text-sm font-semibold text-white">Windows ARM64</div>
             <div class="text-[11px] text-slate-400">Surface Pro X &amp; Snapdragon Copilot+ PCs</div>
@@ -1300,23 +1364,23 @@
           <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
         </a>
 
-        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
           <div>
             <div class="text-sm font-semibold text-white">macOS Apple Silicon</div>
-            <div class="text-[11px] text-slate-400">M1–M5+ (arm64) · Includes Install-Mac.command</div>
+            <div class="text-[11px] text-slate-400">M1–M5+ (arm64) · .dmg installer</div>
           </div>
           <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
         </a>
 
-        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-Intel.dmg" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
           <div>
             <div class="text-sm font-semibold text-white">macOS Intel</div>
-            <div class="text-[11px] text-slate-400">Intel Macs (amd64) · Includes Install-Mac.command</div>
+            <div class="text-[11px] text-slate-400">Intel Macs (amd64) · .dmg installer</div>
           </div>
           <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
         </a>
 
-        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
           <div>
             <div class="text-sm font-semibold text-white">Linux PC &amp; VPS (64-bit)</div>
             <div class="text-[11px] text-slate-400">amd64 (.tar.gz) · Desktop &amp; Headless</div>
@@ -1324,7 +1388,7 @@
           <span class="text-cyan-400 text-xs font-semibold">Download ↓</span>
         </a>
 
-        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-ARM.tar.gz" class="w-full flex items-center justify-between p-3.5 rounded-xl bg-[#0f1a33] hover:bg-[#152447] border border-slate-700/80 hover:border-cyan-400/50 transition-all text-left">
           <div>
             <div class="text-sm font-semibold text-white">Linux ARM64</div>
             <div class="text-[11px] text-slate-400">Raspberry Pi &amp; ARM64 servers (.tar.gz)</div>
@@ -1338,6 +1402,18 @@
         <code class="block text-[10px] bg-[#060b16] border border-slate-800 rounded-lg p-2.5 text-cyan-300 select-all break-all">
           curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
         </code>
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">Is there a ToS/ban risk? Why are binaries unsigned?</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Modifying <code>loadCodeAssist</code> responses or using shared proxy IPs may conflict with Google's Terms of Service; AgyConnect cannot guarantee immunity from account restrictions. Release binaries are unsigned (no commercial EV/Apple Developer ID certificate) — always verify SHA-256 checksums or the Ed25519 manifest before running.
+          </p>
+        </div>
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">What data leaves my machine?</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            The app collects zero telemetry. It contacts Google endpoints only when you use Antigravity, probe reachability, or check quota, and contacts <code>ipwho.is</code>/<code>ipinfo.io</code>/<code>1.1.1.1</code>/<code>api4.ipify.org</code> during IP checks and <code>1.1.1.1</code>/<code>8.8.8.8</code> for DoH fallback. The docs site uses cookieless GoatCounter analytics.
+          </p>
+        </div>
       </div>
     </div>
   </dialog>
@@ -1356,22 +1432,48 @@
       <div class="space-y-3 text-sm">
         <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
           <div class="font-semibold text-white mb-1">How does AgyConnect fix UNSUPPORTED_LOCATION, 403 &amp; Error 1008?</div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            When Antigravity or <code>agy</code> CLI queries <code>/v1internal:loadCodeAssist</code>, AgyConnect's local selective MITM proxy strips <code>ineligibleTiers</code> and <code>ineligible_tiers</code> and routes traffic through a verified Clean-IP or Anti-DPI Xray/V2Ray node.
+          <p class="text-xs text-slate-300 leading-relaxed">
+            When Antigravity or <code>agy</code> CLI queries <code>/v1internal:loadCodeAssist</code>, AgyConnect's local selective MITM proxy strips <code>ineligibleTiers</code> and <code>ineligible_tiers</code> and routes traffic through a passing Clean-IP or Anti-DPI Xray/V2Ray node.
           </p>
         </div>
 
         <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
           <div class="font-semibold text-white mb-1">Does AgyConnect inspect my general browsing traffic?</div>
-          <p class="text-xs text-slate-400 leading-relaxed">
+          <p class="text-xs text-slate-300 leading-relaxed">
             No. Strict 3-host scope isolation ensures only <code>daily-cloudcode-pa.googleapis.com</code>, <code>cloudcode-pa.googleapis.com</code>, and <code>autopush-cloudcode-pa.googleapis.com</code> on port 443 are inspected. All other traffic passes through as raw TCP.
           </p>
         </div>
 
         <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
           <div class="font-semibold text-white mb-1">How does the 4-Store Multi-Account Switcher work?</div>
-          <p class="text-xs text-slate-400 leading-relaxed">
-            It snapshots and atomically syncs OS Keyring, <code>.gemini</code> files, <code>app_storage.json</code>, and SQLite <code>state.vscdb</code> under OS file locks with DPAPI/<code>0600</code> protection and automatic rollback.
+          <p class="text-xs text-slate-300 leading-relaxed">
+            It snapshots and atomically syncs OS Keyring, <code>.gemini</code> files, <code>app_storage.json</code>, and SQLite <code>state.vscdb</code> under OS file locks with automatic rollback. Snapshots are encrypted with DPAPI on Windows, and permission-protected (<code>0600</code>, not encrypted at rest) on macOS/Linux.
+          </p>
+        </div>
+
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">Do I need my own VPN/proxy config, and are free nodes safe?</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            You can bring your own proxy/subscription or use optional free presets from the third-party <code>0xRadikal/Free-v2ray-Configs</code> repository (pinned commit). Free node operators can observe connection metadata, hostnames, and traffic volume — prefer your own VPS for sensitive accounts.
+          </p>
+        </div>
+
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">How do I uninstall AgyConnect and remove its local CA?</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Run <code>agyconnect service disable</code>, <code>agyconnect vpn off</code>, <code>agyconnect down</code>, and <code>agyconnect shim uninstall</code>, then delete the app and <code>~/.config/agy-proxy</code>. AgyConnect never installs its CA into your OS trust store.
+          </p>
+        </div>
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">Is there a ToS/ban risk? Why are binaries unsigned?</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            Modifying <code>loadCodeAssist</code> responses or using shared proxy IPs may conflict with Google's Terms of Service; AgyConnect cannot guarantee immunity from account restrictions. Release binaries are unsigned (no commercial EV/Apple Developer ID certificate) — always verify SHA-256 checksums or the Ed25519 manifest before running.
+          </p>
+        </div>
+        <div class="rounded-xl bg-[#0f1a33]/80 border border-slate-800 p-4">
+          <div class="font-semibold text-white mb-1">What data leaves my machine?</div>
+          <p class="text-xs text-slate-300 leading-relaxed">
+            The app collects zero telemetry. It contacts Google endpoints only when you use Antigravity, probe reachability, or check quota, and contacts <code>ipwho.is</code>/<code>ipinfo.io</code>/<code>1.1.1.1</code>/<code>api4.ipify.org</code> during IP checks and <code>1.1.1.1</code>/<code>8.8.8.8</code> for DoH fallback. The docs site uses cookieless GoatCounter analytics.
           </p>
         </div>
       </div>
@@ -1434,9 +1536,11 @@
     function selectMockupTab(btn, tabName) {
       try {
         document.querySelectorAll('.mockup-tab').forEach((el) => {
+          el.setAttribute('aria-selected', 'false');
           el.className =
             'mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-slate-400 hover:text-slate-200 hover:bg-white/[0.04] border border-transparent text-left transition-all';
         });
+        btn.setAttribute('aria-selected', 'true');
         btn.className =
           'mockup-tab w-full flex items-center gap-2 px-2.5 py-2 rounded-lg bg-gradient-to-r from-blue-600/35 to-cyan-500/20 border border-cyan-400/40 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.18)] text-left transition-all';
         showToast(`Dashboard preview: ${tabName}`);
@@ -1459,7 +1563,7 @@
       setTimeout(() => {
         btn.innerHTML =
           '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c3.5 2.5 5.5 6.5 5.5 11.5l2.5 2.5v2l-4-1.5-2 2.5h-4l-2-2.5-4 1.5v-2l2.5-2.5C6.5 9 8.5 5 12 2.5zm0 5.5a2 2 0 100 4 2 2 0 000-4z"/></svg><span>Launch Antigravity</span>';
-        if (subtitle) subtitle.textContent = 'Your connection is protected';
+        if (subtitle) subtitle.textContent = 'Illustrative preview · 3-host local proxy';
         if (stateLabel) stateLabel.textContent = 'Active';
       }, 3200);
     }
@@ -1485,26 +1589,28 @@
       showToast(`Routed VPN Pool to ${nodeLabel}`);
     }
 
+    const scheduleIdle = window.requestIdleCallback || ((fn) => setTimeout(fn, 1));
     document.addEventListener('DOMContentLoaded', () => {
-      const mobileBtn = document.getElementById('mobileMenuBtn');
-      const mobileMenu = document.getElementById('mobileMenu');
+      scheduleIdle(() => {
+        const mobileBtn = document.getElementById('mobileMenuBtn');
+        const mobileMenu = document.getElementById('mobileMenu');
 
-      if (mobileBtn && mobileMenu) {
-        mobileBtn.addEventListener('click', () => {
-          const isHidden = mobileMenu.classList.toggle('hidden');
-          mobileBtn.setAttribute('aria-expanded', String(!isHidden));
-        });
-      }
-
-      ['downloadModal', 'faqModal'].forEach((id) => {
-        const modal = document.getElementById(id);
-        if (modal) {
-          modal.addEventListener('click', (e) => {
-            if (e.target === modal) closeModal(id);
+        if (mobileBtn && mobileMenu) {
+          mobileBtn.addEventListener('click', () => {
+            const isHidden = mobileMenu.classList.toggle('hidden');
+            mobileBtn.setAttribute('aria-expanded', String(!isHidden));
           });
         }
-      });
 
+        ['downloadModal', 'faqModal'].forEach((id) => {
+          const modal = document.getElementById(id);
+          if (modal) {
+            modal.addEventListener('click', (e) => {
+              if (e.target === modal) closeModal(id);
+            });
+          }
+        });
+      });
     });
   </script>
 </body>

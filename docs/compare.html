@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>AgyConnect vs Manual VPN, agy-unlock and API Proxies</title>
-  <meta name="description" content="Honest comparison of AgyConnect vs a manual VPN, agy-unlock, and Gemini API proxies — setup, privacy scope, multi-account switching, license, and when not to use AgyConnect." />
+  <meta name="description" content="Side-by-side comparison of AgyConnect vs manual VPNs, agy-unlock, and API proxies — setup, privacy scope, account switching, and license." />
   <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/compare.html" />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
@@ -14,10 +14,15 @@
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
 
   <meta property="og:type" content="article" />
+  <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/compare.html" />
   <meta property="og:title" content="AgyConnect vs Manual VPN, agy-unlock and API Proxies" />
-  <meta property="og:description" content="An objective look at AgyConnect vs manual VPNs, agy-unlock, and API proxies, including when an alternative is a better fit." />
+  <meta property="og:description" content="Side-by-side look at AgyConnect vs manual VPNs, agy-unlock, and API proxies, including when an alternative is a better fit." />
   <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="AgyConnect vs Manual VPN, agy-unlock and API Proxies" />
+  <meta name="twitter:description" content="Side-by-side look at AgyConnect vs manual VPNs, agy-unlock, and API proxies, including when an alternative is a better fit." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
 
   <script type="application/ld+json">
 {
@@ -81,6 +86,7 @@
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased selection:bg-cyan-500/30 selection:text-white">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
       <a href="https://javadsharifi.github.io/AgyConnect/" class="flex items-center gap-2.5">
@@ -95,10 +101,10 @@
     </div>
   </header>
 
-  <main class="max-w-5xl mx-auto px-5 py-12 sm:py-16 space-y-12">
+  <main id="main-content" class="max-w-5xl mx-auto px-5 py-12 sm:py-16 space-y-12">
     <section class="space-y-5">
       <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-xs font-semibold">
-        Objective Comparison · Last updated: December 16, 2026
+        Comparison (by the AgyConnect maintainers) · Last reviewed: December 27, 2026
       </div>
       <h1 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold tracking-tight text-white leading-tight break-words">
         AgyConnect vs Manual VPN, agy-unlock and API Proxies
@@ -187,7 +193,7 @@
         </p>
       </div>
       <div class="p-5 rounded-2xl bg-[#0a1224] border border-slate-800 space-y-2">
-        <h2 class="text-lg font-bold text-white">trustybird/agy-unlock</h2>
+        <h2 class="text-lg font-bold text-white"><a href="https://github.com/trustybird/agy-unlock" target="_blank" rel="noopener noreferrer" class="hover:text-cyan-300 underline decoration-slate-600">trustybird/agy-unlock</a></h2>
         <p class="text-sm text-slate-300 leading-relaxed">
           <code>agy-unlock</code> focuses purely on unlocking Antigravity without bundling a full Xray/V2Ray Anti-DPI scanner or a 4-store account switcher. If you prefer a minimal, open-source unlocker and already have a working clean tunnel, it is a solid alternative.
         </p>
@@ -204,8 +210,15 @@
     <section class="p-5 rounded-2xl bg-[#0a1224] border border-slate-800 space-y-2 text-xs text-slate-400">
       <div class="font-semibold text-slate-200">Sources &amp; verification</div>
       <p>
-        AgyConnect claims are verified against the repository's <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.md" class="text-cyan-400 hover:underline">README.md</a>, <a href="https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md" class="text-cyan-400 hover:underline">SECURITY.md</a>, <a href="https://github.com/javadSharifi/AgyConnect/blob/main/INVARIANTS.md" class="text-cyan-400 hover:underline">INVARIANTS.md</a>, and <a href="https://github.com/javadSharifi/AgyConnect/blob/main/LICENSE" class="text-cyan-400 hover:underline">LICENSE</a>. Reviewed quarterly (last reviewed: <strong>2026-12-16</strong>).
+        AgyConnect claims are verified against the repository's <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.md" class="text-cyan-400 hover:underline">README.md</a>, <a href="https://github.com/javadSharifi/AgyConnect/blob/main/SECURITY.md" class="text-cyan-400 hover:underline">SECURITY.md</a>, <a href="https://github.com/javadSharifi/AgyConnect/blob/main/INVARIANTS.md" class="text-cyan-400 hover:underline">INVARIANTS.md</a>, and <a href="https://github.com/javadSharifi/AgyConnect/blob/main/LICENSE" class="text-cyan-400 hover:underline">LICENSE</a>. Reviewed quarterly (last reviewed: <strong>2026-12-27</strong>).
       </p>
+      <div class="pt-3 flex flex-wrap gap-2.5 text-sm">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition-colors">Download Windows</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold transition-colors">Download macOS</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold transition-colors">Download Linux</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/changelog.html" class="px-3.5 py-2 rounded-xl bg-white/[0.04] border border-slate-800 text-slate-200 hover:border-cyan-500/40">Changelog (v2.4.0)</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html" class="px-3.5 py-2 rounded-xl bg-white/[0.04] border border-slate-800 text-slate-200 hover:border-cyan-500/40">How Selective MITM Works</a>
+      </div>
     </section>
 
     <!-- FAQ (mirrors JSON-LD FAQPage) -->

@@ -72,6 +72,7 @@
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
       <a href="https://javadsharifi.github.io/AgyConnect/" class="text-white font-bold text-lg">AgyConnect</a>
@@ -83,7 +84,7 @@
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 space-y-10">
     <section class="space-y-4">
       <h1 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white leading-tight break-words">
         Gemini API <span class="text-cyan-400">Region Bypass</span> &amp; Local Proxy
@@ -92,7 +93,7 @@
         <strong>AgyConnect</strong> scans your V2Ray/Xray and Clean-IP nodes using Gemini reachability, Antigravity, and geolocation probes via <code>CheckConnection</code>, helping resolve <code>"User location is not supported for the API use"</code> and <code>400 FAILED_PRECONDITION</code> without routing unrelated traffic. Once connected, you can also route Google AI Studio traffic through the active proxy node.
       </p>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/vpn-scanner.png" alt="AgyConnect Gemini API region bypass and Clean-IP proxy scanner" width="1024" height="640" class="w-full h-auto" fetchpriority="high" decoding="async" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/vpn-scanner.webp" width="1024" height="640" alt="AgyConnect Gemini API region bypass and Clean-IP proxy scanner" width="1024" height="640" class="w-full h-auto" fetchpriority="high" decoding="async" />
       </figure>
     </section>
 
@@ -135,6 +136,34 @@
         <a href="https://github.com/javadSharifi/AgyConnect/issues" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-slate-700 text-white">Issues</a>
       </div>
     </section>
+  
+    <section class="p-5 rounded-2xl bg-[#0a1224] border border-cyan-500/30 space-y-3">
+      <h2 class="text-lg font-bold text-white">Download AgyConnect v2.4.0 (Free &amp; MIT Licensed)</h2>
+      <p class="text-sm text-slate-300">Verify SHA-256 against <code>checksums.txt</code> before running unsigned binaries. See <a href="https://javadsharifi.github.io/AgyConnect/changelog.html" class="text-cyan-400 hover:underline">changelog</a> or <a href="https://javadsharifi.github.io/AgyConnect/compare.html" class="text-cyan-400 hover:underline">compare alternatives</a>.</p>
+      <div class="flex flex-wrap gap-2.5 text-sm">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold transition-colors">Download Windows</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold transition-colors">Download macOS</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white font-semibold transition-colors">Download Linux</a>
+      </div>
+    </section>
+  
+    <section class="p-5 rounded-2xl bg-[#0a1224] border border-cyan-500/30 space-y-3 text-sm text-slate-300">
+      <h2 class="text-xl font-bold text-white">Quick setup: route Gemini API scripts through AgyConnect</h2>
+      <p>Start the local proxy (<code>agyconnect up</code>), optionally connect a passing node (<code>agyconnect scan --connect</code>), then pass the proxy and CA bundle environment variables to any CLI or SDK:</p>
+      <pre class="p-4 rounded-xl bg-abyss border border-slate-800 text-xs sm:text-sm text-cyan-300 overflow-x-auto"><code># Recommended wrapper (injects HTTP_PROXY, HTTPS_PROXY, SSL_CERT_FILE, NODE_EXTRA_CA_CERTS):
+agyconnect exec -- python3 my_gemini_script.py
+
+# Or export manually (default port 8899):
+export HTTPS_PROXY="http://127.0.0.1:8899"
+export HTTP_PROXY="http://127.0.0.1:8899"
+export SSL_CERT_FILE="$HOME/.config/agy-proxy/ca/ca-bundle.pem"
+export NODE_EXTRA_CA_CERTS="$HOME/.config/agy-proxy/ca/ca-bundle.pem"
+
+# Test Gemini endpoint reachability:
+curl -sS -o /dev/null -w "%{http_code}
+" "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1&amp;key=YOUR_KEY"</code></pre>
+      <p class="text-xs text-slate-400">Note: AgyConnect is a local forward proxy, not a hosted base-URL reverse proxy. Your API key and prompts stay between your machine, your chosen upstream node, and Google's <code>generativelanguage.googleapis.com</code>.</p>
+    </section>
   </main>
 
   <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
@@ -148,6 +177,7 @@
       </div>
     </div>
   </footer>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">AgyConnect app collects zero telemetry. This documentation site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless pageview analytics).</footer>
 </body>
 </html>
 

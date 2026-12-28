@@ -127,7 +127,7 @@ flowchart LR
 
 ## Web Kontrol Merkezi ve Terminal Paneli
 
-Masaüstü bir işletim sisteminde `agyconnect` komutunu (alt komut olmadan) çalıştırmak; proxy servisini başlatır, `http://127.0.0.1:8990/?token=<session-token>` adresinde dahili Web UI'yi açar (`8990` doluysa boş bir porta geçer) ve hızlı kısayollara sahip **canlı bir Terminal Paneli** (`[O]` tarayıcıyı aç, `[C]` Web UI URL'sini kopyala, `[P]` proxy adresini kopyala, `[R]` yenile, `[Q]` çıkış) gösterir.
+Masaüstü bir işletim sisteminde `agyconnect` komutunu (alt komut olmadan) çalıştırmak; proxy servisini başlatır, `http://127.0.0.1:8990/#token=<session-token>` adresinde dahili Web UI'yi açar (`8990` doluysa boş bir porta geçer) ve hızlı kısayollara sahip **canlı bir Terminal Paneli** (`[O]` tarayıcıyı aç, `[C]` Web UI URL'sini kopyala, `[P]` proxy adresini kopyala, `[R]` yenile, `[Q]` çıkış) gösterir.
 
 Web arayüzü 4 sekmeden oluşur:
 
@@ -145,7 +145,8 @@ Web arayüzü 4 sekmeden oluşur:
   ```
 - **Doğrudan Uzak Bağlantı (Şifre Zorunludur):**
   ```bash
-  agyconnect web --listen 0.0.0.0:8990 --password "guclu-sifreniz"
+  read -rsp "Web UI password: " AGY_PW && echo
+  agyconnect web --listen 0.0.0.0:8990 --password "$AGY_PW"
   ```
   *(Loopback dışındaki adreslere `--password` olmadan bağlanmaya izin verilmez.)*
 
@@ -212,6 +213,7 @@ agyconnect account switch work
 | `agyconnect doctor` | Tam sistem, CA, port ve depo tanılaması çalıştırır | `agyconnect doctor` |
 | `agyconnect check-ip` | Google erişilebilirliğini, Antigravity uç noktalarını ve çıkış bölgesini test eder | `--proxy <url>` |
 | `agyconnect exec -- <cmd>` | Herhangi bir komutu `agyconnect` proxy ve CA ortam değişkenleriyle çalıştırır | `agyconnect exec -- agy` |
+| `agyconnect shim` | `agy` CLI PATH sarmalayıcısını yönetir | `agyconnect shim install`, `agyconnect shim uninstall` |
 | `agyconnect proxy` | Ön planda seçici MITM proxy + VPN supervisor çalıştırır | `--strict-port`, `--upstream <url>` |
 | `agyconnect watch` | Ön planda Antigravity otomatik bağlanma izleyicisini çalıştırır | `agyconnect watch` |
 | `agyconnect web` | Dahili Web UI sunucusunu başlatır | `--listen 127.0.0.1:8990`, `--password <pass>`, `--no-browser` |
@@ -282,6 +284,10 @@ Tüm çalışma zamanı dosyaları `~/.config/agy-proxy/` (veya `AGY_PROXY_DIR`)
 - **Yalnızca Loopback Web Arayüzü ve Belirteç Doğrulaması:** Web Kontrol Merkezi varsayılan olarak yalnızca `127.0.0.1` adresine bağlanır ve oturum başına rastgele 32 karakterli hex bearer belirteci gerektirir. Açıkça `--password` belirtilmedikçe loopback dışı bağlantılar (`--listen 0.0.0.0:...`) reddedilir.
 - **Doğrulanmış İndirmeler (SHA-256):** Otomatik güncellemeler (`agyconnect update --apply`), `install.sh` ve `agyconnect install-xray`, indirilen dosyaları resmi **SHA-256** sağlama toplamlarıyla (`checksums.txt` / `.dgst`) doğrular.
 
+- **Hesap anlık görüntüleri (İS bazlı):** **Windows** üzerinde **DPAPI** ile şifrelenir. **macOS ve Linux** üzerinde diskte **şifrelenmez** — yalnızca `0600` dosya izinleriyle korunur.
+- **Telemetri, ücretsiz düğümler ve imzasız ikililer:** Uygulama **sıfır telemetri** toplar; dokümantasyon sitesi (`docs/`) GoatCounter kullanır. Ücretsiz düğümler üçüncü taraf `0xRadikal/Free-v2ray-Configs` deposundan (sabitlenmiş commit) çekilir; düğüm operatörleri bağlantı meta verilerini ve hedef alan adlarını görebilir. `Xray-core` `v26.12.22` sürümüne ve derlenmiş SHA-256 özetlerine sabitlenmiştir. İkililer henüz EV/Apple imzalı değildir — çalıştırmadan önce SHA-256 doğrulayın.
+- **Kaldırma ve CA:** `agyconnect service disable && agyconnect vpn off && agyconnect down && agyconnect shim uninstall` çalıştırıp uygulamayı ve `~/.config/agy-proxy` dizinini silin (CA işletim sistemi güven deposuna otomatik eklenmez).
+
 Tam ayrıntılar ve gizli güvenlik açığı bildirimi için [SECURITY.md](SECURITY.md) dosyasına bakın.
 
 ---
@@ -323,6 +329,9 @@ make build
 
 # Tüm 6 sürüm ikili dosyasını çapraz derle (çıktı: dist/)
 make build-all
+
+# Rebuild static docs CSS (after editing docs/*.html classes)
+npx tailwindcss@3.4 -c tailwind.config.js -i docs/assets/input.css -o docs/assets/site.css --minify
 ```
 
 ---
@@ -330,7 +339,9 @@ make build-all
 ## Katkıda Bulunma, Güvenlik ve Topluluk
 
 - **Katkıda Bulunma:** Pull request açmadan önce [CONTRIBUTING.md](CONTRIBUTING.md) ve [INVARIANTS.md](INVARIANTS.md) dosyalarını okuyun.
-- **Güvenlik:** Güvenlik mimarimiz ve gizli güvenlik açığı bildirim süreci için [SECURITY.md](SECURITY.md) dosyasını okuyun.
+- **Kurulum raporu ve geri bildirim:** [Discussion #32](https://github.com/javadSharifi/AgyConnect/discussions/32)
+- **Davranış Kuralları:** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **Güvenlik ve Üçüncü Taraf Bildirimleri:** [SECURITY.md](SECURITY.md) ve [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - **Topluluk ve Destek:** [Telegram Grubumuza](https://t.me/+oaiLS5lL1bk3OTk0) katılın.
 - **Lisans:** **MIT Lisansı** altında Açık Kaynak — bkz. [LICENSE](LICENSE).
 

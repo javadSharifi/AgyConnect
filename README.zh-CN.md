@@ -127,7 +127,7 @@ flowchart LR
 
 ## Web 控制中心与终端仪表盘
 
-在桌面系统上直接运行 `agyconnect`（不带子命令）会启动代理守护进程，在浏览器打开内置 Web UI `http://127.0.0.1:8990/?token=<session-token>`（若 `8990` 被占用则自动使用临时端口），并显示**实时终端仪表盘**，支持快捷键操作（`[O]` 打开浏览器、`[C]` 复制 Web UI 地址、`[P]` 复制代理地址、`[R]` 刷新、`[Q]` 退出）。
+在桌面系统上直接运行 `agyconnect`（不带子命令）会启动代理守护进程，在浏览器打开内置 Web UI `http://127.0.0.1:8990/#token=<session-token>`（若 `8990` 被占用则自动使用临时端口），并显示**实时终端仪表盘**，支持快捷键操作（`[O]` 打开浏览器、`[C]` 复制 Web UI 地址、`[P]` 复制代理地址、`[R]` 刷新、`[Q]` 退出）。
 
 Web UI 包含 4 个核心标签页：
 
@@ -145,7 +145,8 @@ Web UI 包含 4 个核心标签页：
   ```
 - **直接远程绑定（必须设置密码）：**
   ```bash
-  agyconnect web --listen 0.0.0.0:8990 --password "your-strong-password"
+  read -rsp "Web UI password: " AGY_PW && echo
+  agyconnect web --listen 0.0.0.0:8990 --password "$AGY_PW"
   ```
   *（非本地回环地址若未指定 `--password` 将拒绝启动。）*
 
@@ -212,6 +213,7 @@ agyconnect account switch work
 | `agyconnect doctor` | 运行完整系统、CA 证书、端口与存储诊断 | `agyconnect doctor` |
 | `agyconnect check-ip` | 检测 Google 连通性、Antigravity 接口与出口地区 | `--proxy <url>` |
 | `agyconnect exec -- <cmd>` | 在注入了 `agyconnect` 代理与 CA 环境变量的环境下运行任意命令 | `agyconnect exec -- agy` |
+| `agyconnect shim` | 管理 `agy` CLI 透明包装垫片 | `agyconnect shim install`, `agyconnect shim uninstall` |
 | `agyconnect proxy` | 在前台运行选择性 MITM 代理 + VPN Supervisor | `--strict-port`、`--upstream <url>` |
 | `agyconnect watch` | 在前台运行 Antigravity 自动附加监听器 | `agyconnect watch` |
 | `agyconnect web` | 启动内置 Web UI 服务器 | `--listen 127.0.0.1:8990`、`--password <pass>`、`--no-browser` |
@@ -282,6 +284,10 @@ agyconnect account doctor                  # 检查 4 个凭证存储区是否�
 - **仅限 Loopback 的 Web 界面与令牌认证：** Web 控制中心默认仅绑定 `127.0.0.1`，并要求每次会话使用随机生成的 32 位十六进制 Bearer 令牌。除非显式提供 `--password`，否则拒绝非本地绑定（`--listen 0.0.0.0:...`）。
 - **下载完整性校验（SHA-256）：** 自动更新（`agyconnect update --apply`）、`install.sh` 和 `agyconnect install-xray` 均会对照官方 **SHA-256** 校验和（`checksums.txt` / `.dgst`）验证下载文件。
 
+- **账号快照存储（按系统区分）：** **Windows** 上使用 **Windows DPAPI** 加密；**macOS / Linux** 上**不会加密落盘**，仅受 `0600` 文件权限保护。
+- **遥测、免费节点与签名说明：** 应用本身**零遥测**；文档站点（`docs/`）使用 GoatCounter 统计访问量。免费预设源自第三方仓库 `0xRadikal/Free-v2ray-Configs`（已固定 commit SHA），节点运营方可见连接元数据与目标域名。`Xray-core` 已固定为 `v26.12.22` 并内置 SHA-256 校验；`install.sh` 使用内置 Ed25519 公钥校验清单。当前发布二进制尚未进行商业代码签名，请先校验 SHA-256。
+- **卸载与 CA 移除：** 执行 `agyconnect service disable && agyconnect vpn off && agyconnect down && agyconnect shim uninstall`，然后移除程序及 `~/.config/agy-proxy`（AgyConnect 不会自动将 CA 安装到系统信任存储）。
+
 完整安全架构及漏洞私密披露流程请参阅 [SECURITY.md](SECURITY.md)。
 
 ---
@@ -323,6 +329,9 @@ make build
 
 # 交叉编译全部 6 个平台的发布包（输出至 dist/）
 make build-all
+
+# Rebuild static docs CSS (after editing docs/*.html classes)
+npx tailwindcss@3.4 -c tailwind.config.js -i docs/assets/input.css -o docs/assets/site.css --minify
 ```
 
 ---
@@ -330,7 +339,9 @@ make build-all
 ## 贡献、安全与社区
 
 - **参与贡献：** 提交 Pull Request 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [INVARIANTS.md](INVARIANTS.md)。
-- **安全说明：** 有关安全架构和漏洞私密披露流程，请阅读 [SECURITY.md](SECURITY.md)。
+- **使用反馈（Discussion #32）：** [分享你的环境配置](https://github.com/javadSharifi/AgyConnect/discussions/32)
+- **行为准则：** [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)
+- **安全与第三方声明：** [SECURITY.md](SECURITY.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
 - **社区与支持：** 加入我们的 [Telegram 交流群](https://t.me/+oaiLS5lL1bk3OTk0)。
 - **开源协议：** 基于 **MIT License** 开源 — 详见 [LICENSE](LICENSE)。
 

@@ -110,6 +110,7 @@
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between gap-3">
       <a href="https://javadsharifi.github.io/AgyConnect/zh.html" class="flex items-center gap-2.5 shrink-0">
@@ -127,7 +128,7 @@
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 space-y-10">
     <section class="space-y-5">
       <h1 class="text-2xl sm:text-4xl lg:text-5xl font-extrabold text-white leading-tight break-words">
         修复 Google Antigravity 与 Gemini 的 <span class="text-cyan-400">UNSUPPORTED_LOCATION</span> 错误
@@ -147,7 +148,7 @@
       <h2 class="text-2xl font-bold text-white">为什么用了普通 VPN 还是报错？</h2>
       <p class="text-slate-300 leading-relaxed">许多 VPN 和 VPS 服务器会被 Google 识别为数据中心 IP，因此 <code>/v1internal:loadCodeAssist</code> 的响应仍会包含 <code>ineligibleTiers</code>。AgyConnect 会直接针对 Antigravity 与 Gemini 的端点测试节点、找出纯净 IP，并仅对 3 个 CloudCode 主机修正 <code>loadCodeAssist</code> 的响应。</p>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.png" alt="AgyConnect 控制面板，用于修复 UNSUPPORTED_LOCATION 并检测纯净 IP" width="1024" height="640" class="w-full h-auto" loading="lazy" decoding="async" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.webp" width="1024" height="640" alt="AgyConnect 控制面板，用于修复 UNSUPPORTED_LOCATION 并检测纯净 IP" width="1024" height="640" class="w-full h-auto" loading="lazy" decoding="async" />
       </figure>
     </section>
 
@@ -214,6 +215,7 @@
         <a href="https://github.com/javadSharifi/AgyConnect/blob/main/README.zh-CN.md" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] border border-slate-700 text-white">完整中文指南</a>
       </div>
     </section>
+        <p class="text-xs text-slate-400 text-center pb-4">说明：文档站支持 6 种语言；AgyConnect 应用内 Web 界面当前支持 <strong>EN / FA / RU</strong>。查看 <a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-zh.html" class="text-cyan-400 hover:underline">UNSUPPORTED_LOCATION 中文修复指南</a>（英文原版及其他安装指南标注为 English）。</p>
   </main>
 
   <footer class="border-t border-slate-800/80 py-8 mt-8 text-xs sm:text-sm text-slate-400">
@@ -229,6 +231,7 @@
       </div>
     </div>
   </footer>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">AgyConnect app collects zero telemetry. This documentation site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless pageview analytics).</footer>
 </body>
 </html>
 

@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="ru" class="scroll-smooth dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Исправление UNSUPPORTED_LOCATION в Google Antigravity — AgyConnect</title>
+  <meta name="description" content="Как исправить UNSUPPORTED_LOCATION в Google Antigravity на Windows, macOS и Linux с помощью выборочного прокси на 3 домена AgyConnect." />
+  <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-ru.html" />
+  <link rel="alternate" hreflang="en" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" />
+  <link rel="alternate" hreflang="zh-CN" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-zh.html" />
+  <link rel="alternate" hreflang="fa" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-fa.html" />
+  <link rel="alternate" hreflang="ru" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-ru.html" />
+  <link rel="alternate" hreflang="x-default" href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" />
+  <link rel="icon" href="favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="48x48" href="favicon-48x48.png" />
+  <link rel="icon" type="image/png" sizes="192x192" href="favicon-192x192.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png" />
+  <meta property="og:type" content="article" />
+  <meta property="og:locale" content="ru_RU" />
+  <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location-ru.html" />
+  <meta property="og:title" content="Исправление UNSUPPORTED_LOCATION в Google Antigravity — AgyConnect" />
+  <meta property="og:description" content="Выборочный локальный прокси на 3 домена CloudCode и проверка SHA-256 / Ed25519." />
+  <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Исправление UNSUPPORTED_LOCATION в Google Antigravity — AgyConnect" />
+  <meta name="twitter:description" content="Выборочный локальный прокси на 3 домена CloudCode и проверка SHA-256 / Ed25519." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Почему ошибка UNSUPPORTED_LOCATION сохраняется с обычным VPN?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Google Antigravity запрашивает /v1internal:loadCodeAssist и проверяет ineligibleTiers, а многие IP дата-центров блокируются. AgyConnect обрабатывает локально только 3 домена CloudCode и удаляет поля ограничений."
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Шифруются ли снимки аккаунтов на macOS и Linux?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Нет. На Windows используется Windows DPAPI; на macOS и Linux снимки защищены только правами доступа 0600 и не шифруются на диске."
+        }
+      }
+    ]
+  }
+  </script>
+  <link rel="stylesheet" href="assets/site.css" />
+  <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+</head>
+<body class="bg-abyss text-slate-200 font-sans antialiased">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Перейти к содержимому</a>
+  <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
+    <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
+      <a href="https://javadsharifi.github.io/AgyConnect/ru.html" class="text-white font-bold text-lg">AgyConnect</a>
+      <nav class="flex items-center gap-4 text-sm text-slate-300">
+        <a href="https://javadsharifi.github.io/AgyConnect/ru.html" class="hover:text-white">Русская версия</a>
+        <a href="https://javadsharifi.github.io/AgyConnect/fix-unsupported-location.html" class="hover:text-white">English</a>
+        <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-3.5 py-1.5 rounded-full bg-white/[0.05] border border-slate-700 text-white">GitHub</a>
+      </nav>
+    </div>
+  </header>
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 space-y-10">
+    <section class="space-y-4">
+      <h1 class="text-2xl sm:text-4xl font-extrabold text-white leading-tight">Исправление <span class="text-cyan-400">UNSUPPORTED_LOCATION</span> в Google Antigravity</h1>
+      <p class="text-slate-300 leading-relaxed">AgyConnect запускает локальный выборочный прокси только для 3 доменов CloudCode (<code>daily-cloudcode-pa.googleapis.com</code>, <code>cloudcode-pa.googleapis.com</code>, <code>autopush-cloudcode-pa.googleapis.com</code>). Остальной трафик проходит как сырой TCP. Локальный CA действует 1 год, ограничен Name Constraints и не устанавливается в системное хранилище ОС.</p>
+      <div class="flex flex-wrap gap-3 text-sm">
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Windows-PC-Setup.exe" class="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold">Скачать Windows</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-macOS-M-Series.dmg" class="px-4 py-2.5 rounded-xl bg-white/[0.06] border border-slate-700 text-white font-semibold">Скачать macOS</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/releases/latest/download/AgyConnect-Linux-PC.tar.gz" class="px-4 py-2.5 rounded-xl bg-white/[0.06] border border-slate-700 text-white font-semibold">Скачать Linux</a>
+      </div>
+    </section>
+    <section class="space-y-3 text-slate-300 text-sm">
+      <h2 class="text-2xl font-bold text-white">Быстрые шаги (сначала проверьте SHA-256)</h2>
+      <ol class="list-decimal list-inside space-y-2">
+        <li>Скачайте пакет и сверьте SHA-256 с <code>checksums.txt</code> на странице релизов (бинарники пока без коммерческой подписи).</li>
+        <li>Запустите AgyConnect (веб-интерфейс доступен на <strong>EN / FA / RU</strong>, сайт документации — на 6 языках).</li>
+        <li>Добавьте свой прокси или подписку (либо бесплатный пресет стороннего репозитория — оператор узла видит метаданные и домены), выполните скан и подключитесь к узлу со статусом <strong>OK</strong>.</li>
+      </ol>
+    </section>
+    <section class="space-y-3">
+      <h2 class="text-2xl font-bold text-white">Частые вопросы</h2>
+      <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 space-y-1">
+        <h3 class="font-semibold text-white">Почему ошибка UNSUPPORTED_LOCATION сохраняется с обычным VPN?</h3>
+        <p class="text-sm text-slate-300">Google Antigravity запрашивает <code>/v1internal:loadCodeAssist</code> и проверяет <code>ineligibleTiers</code>, а многие IP дата-центров блокируются. AgyConnect обрабатывает локально только 3 домена CloudCode и удаляет поля ограничений.</p>
+      </div>
+      <div class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 space-y-1">
+        <h3 class="font-semibold text-white">Шифруются ли снимки аккаунтов на macOS и Linux?</h3>
+        <p class="text-sm text-slate-300">Нет. На Windows используется Windows DPAPI; на macOS и Linux снимки защищены только правами доступа <code>0600</code> и не шифруются на диске.</p>
+      </div>
+    </section>
+    <section class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-xs text-slate-400">
+      Удаление: <code>agyconnect service disable &amp;&amp; agyconnect vpn off &amp;&amp; agyconnect down &amp;&amp; agyconnect shim uninstall</code>, затем удалите приложение и <code>~/.config/agy-proxy</code>. Сообщите о результате в <a href="https://github.com/javadSharifi/AgyConnect/discussions/32" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">Discussion #32</a>. Проверено: 2026-12-27 (<code>v2.4.0</code>). См. <a href="https://javadsharifi.github.io/AgyConnect/install-windows.html" class="text-cyan-400 hover:underline">Руководство по Windows (English)</a>.
+    </section>
+  </main>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">Приложение AgyConnect не собирает телеметрию; сайт документации использует <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (без cookie).</footer>
+</body>
+</html>

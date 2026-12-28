@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Fix "Your current account is not eligible" — Antigravity</title>
-  <meta name="description" content="Seeing &quot;Your current account is not eligible&quot; in Google Antigravity? Learn why it happens and how AgyConnect's selective proxy and 4-store account switcher fix it." />
+  <meta name="description" content="Fix &#x27;Your current account is not eligible for Antigravity&#x27;. Account eligibility checks, Clean-IP routing, and 4-store account switching." />
   <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/fix-account-not-eligible.html" />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
@@ -14,13 +14,14 @@
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
 
   <meta property="og:type" content="article" />
+  <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/fix-account-not-eligible.html" />
   <meta property="og:title" content="Fix &quot;Your current account is not eligible&quot; — Antigravity" />
   <meta property="og:description" content="Fix Your current account is not eligible in Google Antigravity using AgyConnect's selective proxy and 4-Store Atomic Multi-Account Switcher." />
   <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="Fix &quot;Your current account is not eligible&quot; — Antigravity" />
-  <meta name="twitter:description" content="Fix Your current account is not eligible in Google Antigravity in one click." />
+  <meta name="twitter:description" content="Fix Your current account is not eligible in Google Antigravity in a single command or click." />
   <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
 
   <script type="application/ld+json">
@@ -98,6 +99,7 @@
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased selection:bg-cyan-500/30 selection:text-white">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
       <a href="https://javadsharifi.github.io/AgyConnect/" class="flex items-center gap-2.5">
@@ -113,7 +115,7 @@
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-5 py-12 sm:py-16 space-y-12">
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 sm:py-16 space-y-12">
     <section class="space-y-5">
       <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs font-semibold">
         Error Guide · Google Antigravity &amp; Account Switcher
@@ -199,6 +201,21 @@
         <a href="https://github.com/javadSharifi/AgyConnect/issues" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white transition-colors">Issues</a>
       </div>
     </section>
+  
+    <section class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-xs text-slate-400 space-y-1">
+      <p><strong class="text-slate-200">Last verified:</strong> December 27, 2026 (tested against AgyConnect <code>v2.4.0</code>). When AgyConnect will <em>not</em> fix this error: if Google permanently suspended the account, revoked API billing, or if your upstream proxy exits from a restricted country.</p>
+      <p>Related: <a href="https://javadsharifi.github.io/AgyConnect/compare.html" class="text-cyan-400 hover:underline">Compare alternatives</a> · <a href="https://javadsharifi.github.io/AgyConnect/blog-selective-mitm-proxy.html" class="text-cyan-400 hover:underline">Selective MITM architecture</a> · <a href="https://javadsharifi.github.io/AgyConnect/changelog.html" class="text-cyan-400 hover:underline">Changelog</a></p>
+    </section>
+  
+    <section class="p-5 rounded-2xl bg-[#0a1224] border border-cyan-500/30 space-y-3 text-sm text-slate-300">
+      <h2 class="text-xl font-bold text-white">Diagnostic fingerprint &amp; distinguishing neighbouring errors</h2>
+      <ul class="space-y-2 list-disc list-inside">
+        <li><strong class="text-white">Exact error text:</strong> <code>Your current account is not eligible for Antigravity</code> (or populated <code>ineligibleTiers</code> / <code>ineligible_tiers</code> in <code>/v1internal:loadCodeAssist</code>).</li>
+        <li><strong class="text-white">Where it appears:</strong> Antigravity Desktop sign-in screen and <code>agy</code> CLI initialization.</li>
+        <li><strong class="text-white">Difference vs <code>UNSUPPORTED_LOCATION</code>:</strong> <code>Not eligible</code> can trigger on Workspace/school accounts, underage accounts, or restricted-country Google Play profiles even when your VPN IP passes location checks.</li>
+        <li><strong class="text-white">When AgyConnect will NOT fix it:</strong> Organization-admin-disabled Workspace policies, suspended Google accounts, or missing product access require switching to a different Google account (see <a href="https://javadsharifi.github.io/AgyConnect/account-switcher.html" class="text-cyan-400 hover:underline">Multi-Account Switcher</a>).</li>
+      </ul>
+    </section>
   </main>
 
   <footer class="border-t border-slate-800/70 py-8 text-center text-xs text-slate-400">
@@ -210,5 +227,6 @@
       </div>
     </div>
   </footer>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">AgyConnect app collects zero telemetry. This documentation site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless pageview analytics).</footer>
 </body>
 </html>

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Install AgyConnect on macOS — Fix Antigravity Region Blocks</title>
-  <meta name="description" content="How to install AgyConnect on macOS (Apple Silicon M1–M5 &amp; Intel) to fix UNSUPPORTED_LOCATION in Google Antigravity. Includes .dmg, 1-line install, and Gatekeeper fix." />
+  <meta name="description" content="Install AgyConnect on macOS (Apple Silicon &amp; Intel) to fix UNSUPPORTED_LOCATION. Manual .dmg + checksum check, install.sh, Gatekeeper, and uninstall." />
   <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/install-macos.html" />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
@@ -14,10 +14,15 @@
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
 
   <meta property="og:type" content="article" />
+  <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/install-macos.html" />
   <meta property="og:title" content="Install AgyConnect on macOS — Fix Antigravity Region Blocks" />
-  <meta property="og:description" content="Install AgyConnect on Apple Silicon or Intel Mac using .dmg or 1-line terminal install. Includes Gatekeeper troubleshooting." />
+  <meta property="og:description" content="Install AgyConnect on Apple Silicon or Intel Mac using verified .dmg or Ed25519-checked install.sh. Includes Gatekeeper and uninstall steps." />
   <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Install AgyConnect on macOS — Fix Antigravity Region Blocks" />
+  <meta name="twitter:description" content="Install AgyConnect on Apple Silicon or Intel Mac using verified .dmg or Ed25519-checked install.sh. Includes Gatekeeper and uninstall steps." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
 
   <script type="application/ld+json">
 {
@@ -73,6 +78,7 @@
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased selection:bg-cyan-500/30 selection:text-white">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
       <a href="https://javadsharifi.github.io/AgyConnect/" class="flex items-center gap-2.5">
@@ -87,7 +93,7 @@
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-5 py-12 sm:py-16 space-y-12">
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 sm:py-16 space-y-12">
     <section class="space-y-5">
       <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">
         Install Guide · macOS (Apple Silicon &amp; Intel)
@@ -105,20 +111,16 @@
     </section>
 
     <section class="space-y-4">
-      <h2 class="text-2xl font-bold text-white">Option A — 1-line terminal install (Recommended)</h2>
-      <pre class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-sm text-cyan-300 overflow-x-auto"><code>curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
-agyconnect</code></pre>
-    </section>
-
-    <section class="space-y-4">
-      <h2 class="text-2xl font-bold text-white">Option B — DMG installer</h2>
+      <h2 class="text-2xl font-bold text-white">Option A — DMG installer (Recommended — verify checksum first)</h2>
       <ol class="space-y-4 list-decimal list-inside text-slate-300 leading-relaxed">
-        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">Download <code>AgyConnect-macOS-M-Series.dmg</code> (or <code>AgyConnect-macOS-Intel.dmg</code> for Intel Macs).</li>
-        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">Open the DMG and drag <code>AgyConnect.app</code> into <code>Applications</code>, or double-click <code>Install-Mac.command</code> to clear quarantine, ad-hoc sign, and install the CLI.</li>
-        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">First successful connection:</strong> AgyConnect opens the Web Control Center in your browser. Add your proxy/subscription, connect to a passing node, and click <strong>Launch Antigravity</strong>.</li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">Download <code>AgyConnect-macOS-M-Series.dmg</code> (or <code>AgyConnect-macOS-Intel.dmg</code> for Intel Macs) and verify SHA-256 against <code>checksums.txt</code>:
+          <pre class="mt-2 p-3 rounded-lg bg-abyss border border-slate-800 text-xs text-cyan-300 overflow-x-auto"><code>shasum -a 256 ~/Downloads/AgyConnect-macOS-M-Series.dmg</code></pre>
+        </li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">Open the DMG and drag <code>AgyConnect.app</code> into <code>/Applications</code>, or double-click <code>Install-Mac.command</code> to clear quarantine, ad-hoc sign, and symlink the CLI into PATH (falls back to <code>~/Applications</code> if <code>/Applications</code> is not writable).</li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">First successful connection:</strong> AgyConnect opens the Web Control Center in your browser. Add your proxy/subscription, connect to a passing node (status <strong>OK</strong>), and click <strong>Launch Antigravity</strong>.</li>
       </ol>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.png" alt="AgyConnect Web Control Center connected on macOS" class="w-full h-auto" loading="lazy" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.webp" alt="AgyConnect Web Control Center connected on macOS" width="1024" height="640" class="w-full h-auto" loading="lazy" />
         <figcaption class="px-4 py-2.5 text-xs text-slate-400 border-t border-slate-800">
           Connected state in the AgyConnect Web Control Center.
         </figcaption>
@@ -126,16 +128,38 @@ agyconnect</code></pre>
     </section>
 
     <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Option B — Terminal install (<code>install.sh</code>)</h2>
+      <p class="text-sm text-slate-300 leading-relaxed">
+        <code>scripts/install.sh</code> downloads <code>agyconnect-darwin-&lt;arch&gt;</code>, verifies the Ed25519 signature on <code>release-manifest.json</code> (requires OpenSSL 3+, e.g. <code>brew install openssl@3</code>, or Python <code>cryptography</code> — stock macOS LibreSSL lacks Ed25519), checks SHA-256, backs up any previous binary, and installs atomically. You can inspect the script before running it:
+      </p>
+      <pre class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-sm text-cyan-300 overflow-x-auto"><code>curl -fsSL https://raw.githubusercontent.com/javadSharifi/AgyConnect/main/scripts/install.sh | bash
+agyconnect</code></pre>
+    </section>
+
+    <section class="space-y-4">
       <h2 class="text-2xl font-bold text-white">macOS troubleshooting (Gatekeeper)</h2>
       <ul class="space-y-3 text-slate-300">
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
-          <strong class="text-white">"AgyConnect cannot be opened because the developer cannot be verified":</strong> Right-click <code>AgyConnect.app</code> (or <code>Install-Mac.command</code>) → click <strong>Open</strong>, or run:
+          <strong class="text-white">"AgyConnect cannot be opened because the developer cannot be verified":</strong> Releases are ad-hoc signed (not Apple-notarized). Verify SHA-256 first, then right-click <code>AgyConnect.app</code> (or <code>Install-Mac.command</code>) → <strong>Open</strong>, or run:
           <pre class="mt-2 p-3 rounded-lg bg-abyss border border-slate-800 text-xs text-cyan-300 overflow-x-auto"><code>xattr -dr com.apple.quarantine /Applications/AgyConnect.app</code></pre>
         </li>
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
-          <strong class="text-white">Local Root CA prompt:</strong> On first launch, approve the Keychain prompt if asked so Antigravity trusts the local 3-host selective proxy.
+          <strong class="text-white">No OS trust-store CA installed:</strong> AgyConnect does <strong>not</strong> add its local CA to macOS Keychain — it passes <code>ca-bundle.pem</code> directly to launched processes via environment variables.
         </li>
       </ul>
+    </section>
+
+    <section class="space-y-4">
+      <h2 class="text-2xl font-bold text-white">Uninstall &amp; CA removal on macOS</h2>
+      <pre class="p-4 rounded-xl bg-[#0a1224] border border-slate-800 text-sm text-cyan-300 overflow-x-auto"><code>agyconnect service disable
+agyconnect vpn off
+agyconnect down
+agyconnect shim uninstall
+rm -rf /Applications/AgyConnect.app ~/Applications/AgyConnect.app /usr/local/bin/agyconnect ~/.local/bin/agyconnect
+rm -rf ~/.config/agy-proxy</code></pre>
+      <p class="text-sm text-slate-300">
+        Deleting <code>~/.config/agy-proxy</code> removes <code>ca.pem</code>, <code>ca.key</code>, tokens, logs, VPN state, and saved account snapshots (<strong>plaintext protected by <code>0600</code> permissions on macOS</strong>). If you ever manually added <code>ca.pem</code> to Keychain Access, remove <em>agy-proxy local CA</em> there.
+      </p>
     </section>
 
     <section class="space-y-3">
@@ -156,10 +180,13 @@ agyconnect</code></pre>
       </div>
       <div class="flex flex-wrap items-center gap-2.5 shrink-0 text-xs sm:text-sm font-semibold">
         <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors">⭐ Star on GitHub</a>
-        <a href="https://github.com/javadSharifi/AgyConnect/discussions" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white transition-colors">Discussions</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/discussions/32" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white transition-colors">Discussions</a>
         <a href="https://github.com/javadSharifi/AgyConnect/issues" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white transition-colors">Issues</a>
       </div>
     </section>
   </main>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">
+    AgyConnect app collects zero telemetry. This documentation site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless pageview analytics).
+  </footer>
 </body>
 </html>

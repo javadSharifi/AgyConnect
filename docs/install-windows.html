@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Install AgyConnect on Windows — Fix Antigravity Region Blocks</title>
-  <meta name="description" content="How to install AgyConnect on Windows 10 and 11 (amd64 &amp; ARM64) to fix UNSUPPORTED_LOCATION in Google Antigravity. Setup installer, Portable .exe, and SmartScreen guide." />
+  <meta name="description" content="Install AgyConnect on Windows 10/11 (amd64 &amp; ARM64) to fix UNSUPPORTED_LOCATION. Setup installer, Portable .exe, SHA-256 check, and uninstall guide." />
   <link rel="canonical" href="https://javadsharifi.github.io/AgyConnect/install-windows.html" />
   <link rel="icon" href="favicon.ico" sizes="any" />
   <link rel="icon" type="image/png" sizes="32x32" href="favicon-32x32.png" />
@@ -14,10 +14,15 @@
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://javadsharifi.github.io/AgyConnect/llms.txt" />
 
   <meta property="og:type" content="article" />
+  <meta property="og:locale" content="en_US" />
   <meta property="og:url" content="https://javadsharifi.github.io/AgyConnect/install-windows.html" />
   <meta property="og:title" content="Install AgyConnect on Windows — Fix Antigravity Region Blocks" />
-  <meta property="og:description" content="Install AgyConnect on Windows 10/11 in one click. Includes Setup installer, Portable .exe, and SmartScreen troubleshooting." />
+  <meta property="og:description" content="Install AgyConnect on Windows 10/11 with SHA-256 verification. Includes Setup installer, Portable .exe, SmartScreen, and uninstall guide." />
   <meta property="og:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Install AgyConnect on Windows — Fix Antigravity Region Blocks" />
+  <meta name="twitter:description" content="Install AgyConnect on Windows 10/11 with SHA-256 verification. Includes Setup installer, Portable .exe, SmartScreen, and uninstall guide." />
+  <meta name="twitter:image" content="https://javadsharifi.github.io/AgyConnect/assets/social-preview.png" />
 
   <script type="application/ld+json">
 {
@@ -64,7 +69,7 @@
     {
       "@type": "HowToStep",
       "name": "Connect and launch Antigravity",
-      "text": "Import your proxy or subscription, scan for a green node, connect, and click Launch Antigravity."
+      "text": "Import your proxy or subscription, scan for a passing node (status OK), connect, and click Launch Antigravity."
     }
   ]
 }
@@ -73,6 +78,7 @@
   <script data-goatcounter="https://agyconnect.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
 <body class="bg-abyss text-slate-200 font-sans antialiased selection:bg-cyan-500/30 selection:text-white">
+  <a href="#main-content" class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:rounded-lg focus:bg-cyan-500 focus:text-slate-950 focus:font-semibold">Skip to content</a>
   <header class="sticky top-0 z-40 border-b border-slate-800/70 bg-abyss/85 backdrop-blur-xl">
     <div class="max-w-5xl mx-auto px-5 h-16 flex items-center justify-between">
       <a href="https://javadsharifi.github.io/AgyConnect/" class="flex items-center gap-2.5">
@@ -87,7 +93,7 @@
     </div>
   </header>
 
-  <main class="max-w-4xl mx-auto px-5 py-12 sm:py-16 space-y-12">
+  <main id="main-content" class="max-w-4xl mx-auto px-5 py-12 sm:py-16 space-y-12">
     <section class="space-y-5">
       <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-sky-500/10 border border-sky-500/30 text-sky-300 text-xs font-semibold">
         Install Guide · Windows 10 / 11 (amd64 &amp; ARM64)
@@ -112,14 +118,18 @@
           <strong class="text-white">Download the Windows package:</strong> Most Intel/AMD PCs use <code>AgyConnect-Windows-PC-Setup.exe</code> (or <code>AgyConnect-Windows-PC.exe</code> for Portable). Copilot+ / Surface Pro X devices use the <code>Snapdragon</code> ARM64 build.
         </li>
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
-          <strong class="text-white">Run the installer or Portable .exe:</strong> Double-click to install and launch. On first run, AgyConnect generates a local Root CA and opens the Web Control Center in your default browser at <code>127.0.0.1:8990</code>.
+          <strong class="text-white">Verify SHA-256 BEFORE running (unsigned binary):</strong> Compare the download hash against <code>checksums.txt</code> from the same GitHub Release:
+          <pre class="mt-2 p-3 rounded-lg bg-abyss border border-slate-800 text-xs text-cyan-300 overflow-x-auto"><code>Get-FileHash .\AgyConnect-Windows-PC-Setup.exe -Algorithm SHA256</code></pre>
         </li>
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
-          <strong class="text-white">First successful connection:</strong> Import a V2Ray/Xray config or subscription, click <strong>Scan</strong>, connect to a green node, and click <strong>Launch Antigravity</strong>. A green status badge confirms the selective proxy is active.
+          <strong class="text-white">Run the installer or Portable .exe:</strong> Only after confirming the hash matches, double-click to install and launch. On first run, AgyConnect generates a scoped 1-year local Root CA (never added to the Windows Trusted Root store) and opens the Web Control Center in your default browser at <code>127.0.0.1:8990</code>.
+        </li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
+          <strong class="text-white">First successful connection:</strong> Import a V2Ray/Xray config or subscription (or use a free preset with operator disclosures noted in SECURITY.md), click <strong>Scan</strong>, connect to a passing node (marked <strong>OK</strong> / passing (green) status badge), and click <strong>Launch Antigravity</strong>.
         </li>
       </ol>
       <figure class="rounded-2xl overflow-hidden border border-slate-800 bg-[#0a1224]">
-        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.png" alt="AgyConnect Web Control Center connected on Windows" class="w-full h-auto" loading="lazy" />
+        <img src="https://javadsharifi.github.io/AgyConnect/screenshots/dashboard-overview.webp" alt="AgyConnect Web Control Center connected on Windows" width="1024" height="640" class="w-full h-auto" loading="lazy" />
         <figcaption class="px-4 py-2.5 text-xs text-slate-400 border-t border-slate-800">
           First successful connection in the AgyConnect Web Control Center.
         </figcaption>
@@ -130,23 +140,25 @@
       <h2 class="text-2xl font-bold text-white">Windows troubleshooting (SmartScreen &amp; Firewall)</h2>
       <ul class="space-y-3 text-slate-300">
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
-          <strong class="text-white">Windows Defender SmartScreen ("Windows protected your PC"):</strong> Because the binary is unsigned, SmartScreen may prompt on first launch. Click <strong>More info</strong> → <strong>Run anyway</strong> (you can verify SHA-256 against <code>checksums.txt</code> on Releases).
+          <strong class="text-white">Windows Defender SmartScreen ("Windows protected your PC"):</strong> Because AgyConnect releases are currently unsigned (no EV Authenticode certificate), SmartScreen may warn on first launch. Always verify SHA-256 against <code>checksums.txt</code> first, then click <strong>More info</strong> → <strong>Run anyway</strong>.
         </li>
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
-          <strong class="text-white">Windows Firewall prompt:</strong> Allow access on Private networks if prompted so the local proxy and built-in Xray core can bind to loopback.
+          <strong class="text-white">Windows Defender / Antivirus quarantine:</strong> Unsigned Go binaries can occasionally trigger false-positive quarantines. Verify the file hash against <code>checksums.txt</code> on GitHub Releases before restoring from <em>Windows Security → Virus &amp; threat protection → Protection history</em>.
         </li>
         <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800">
-          <strong class="text-white">Verify SHA-256 checksum (optional):</strong> Run <code>Get-FileHash .\AgyConnect-Windows-PC-Setup.exe -Algorithm SHA256</code> in PowerShell and compare with <code>checksums.txt</code> on GitHub Releases.
+          <strong class="text-white">Windows Firewall prompt:</strong> Allow access on Private networks if prompted so the local proxy and optional Xray core can bind to loopback.
         </li>
       </ul>
     </section>
 
     <section class="space-y-4">
-      <h2 class="text-2xl font-bold text-white">How to uninstall AgyConnect on Windows</h2>
-      <ul class="space-y-3 text-slate-300">
-        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">Setup Installer:</strong> Open <strong>Windows Settings → Apps → Installed apps</strong>, search for <strong>AgyConnect</strong>, and click <strong>Uninstall</strong>.</li>
-        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">Portable .exe:</strong> Quit AgyConnect (so system proxy settings are cleanly restored), delete the <code>.exe</code>, and optionally remove <code>%USERPROFILE%\.config\agy-proxy</code>.</li>
-      </ul>
+      <h2 class="text-2xl font-bold text-white">Uninstall &amp; CA removal on Windows</h2>
+      <ol class="space-y-3 list-decimal list-inside text-slate-300">
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">Stop daemon, VPN &amp; restore proxy:</strong> Run <code>agyconnect service disable</code>, <code>agyconnect vpn off</code>, <code>agyconnect down</code>, and <code>agyconnect shim uninstall</code> (the Setup uninstaller also runs these automatically).</li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">Remove app:</strong> For Setup, open <strong>Settings → Apps → Installed apps → AgyConnect → Uninstall</strong>. For Portable, delete the <code>.exe</code>.</li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">Delete state dir &amp; snapshots:</strong> Run <code>Remove-Item -Recurse -Force "$env:USERPROFILE\.config\agy-proxy"</code> in PowerShell. This removes <code>ca.pem</code>, <code>ca.key</code>, tokens, logs, VPN state, and saved DPAPI-encrypted account snapshots (your active Antigravity login stays intact).</li>
+        <li class="p-4 rounded-xl bg-[#0a1224] border border-slate-800"><strong class="text-white">OS trust store:</strong> AgyConnect does <strong>not</strong> install its CA into the Windows Trusted Root store. If you ever imported <code>ca.pem</code> manually, open <code>certmgr.msc</code> and delete <em>agy-proxy local CA</em>.</li>
+      </ol>
     </section>
 
     <section class="space-y-3">
@@ -167,10 +179,13 @@
       </div>
       <div class="flex flex-wrap items-center gap-2.5 shrink-0 text-xs sm:text-sm font-semibold">
         <a href="https://github.com/javadSharifi/AgyConnect" target="_blank" rel="noopener noreferrer" class="px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 transition-colors">⭐ Star on GitHub</a>
-        <a href="https://github.com/javadSharifi/AgyConnect/discussions" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white transition-colors">Discussions</a>
+        <a href="https://github.com/javadSharifi/AgyConnect/discussions/32" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white transition-colors">Discussions</a>
         <a href="https://github.com/javadSharifi/AgyConnect/issues" target="_blank" rel="noopener noreferrer" class="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-slate-700 text-white transition-colors">Issues</a>
       </div>
     </section>
   </main>
+  <footer class="border-t border-slate-800/70 py-6 text-center text-xs text-slate-400">
+    AgyConnect app collects zero telemetry. This documentation site uses <a href="https://www.goatcounter.com/" target="_blank" rel="noopener noreferrer" class="text-cyan-400 hover:underline">GoatCounter</a> (cookieless pageview analytics).
+  </footer>
 </body>
 </html>

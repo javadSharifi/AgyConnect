@@ -18,6 +18,19 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
 
+// PermittedInterceptDomains lists the exact Google CloudCode domains this local CA
+// is allowed to sign leaf certificates for (enforced via X.509 Name Constraints).
+var PermittedInterceptDomains = []string{
+	"daily-cloudcode-pa.googleapis.com",
+	"cloudcode-pa.googleapis.com",
+	"autopush-cloudcode-pa.googleapis.com",
+}
+
+const (
+	// CAValidityYears limits the local root CA lifetime to 1 year to reduce blast radius.
+	CAValidityYears = 1
+)
+
 // Manager manages the local MITM root CA, system bundle, and cached leaf certificates.
 type Manager struct {
 	paths *config.Paths
@@ -118,6 +131,12 @@ func (m *Manager) loadExistingCA() (*x509.Certificate, *rsa.PrivateKey, []byte, 
 	if err := cert.CheckSignatureFrom(cert); err != nil {
 		return nil, nil, nil, fmt.Errorf("CA self-signature invalid: %w", err)
 	}
+	if len(cert.PermittedDNSDomains) == 0 || !cert.PermittedDNSDomainsCritical {
+		return nil, nil, nil, fmt.Errorf("CA certificate lacks required critical DNS name constraints")
+	}
+	if cert.NotAfter.Sub(cert.NotBefore) > 367*24*time.Hour {
+		return nil, nil, nil, fmt.Errorf("CA certificate validity exceeds 1 year")
+	}
 
 	keyBlock, _ := pem.Decode(keyPEM)
 	if keyBlock == nil {
@@ -169,12 +188,14 @@ func (m *Manager) generateAndPersistCA() (*x509.Certificate, *rsa.PrivateKey, []
 		Subject: pkix.Name{
 			CommonName: "agy-proxy local CA",
 		},
-		NotBefore:             now.Add(-1 * time.Hour),
-		NotAfter:              now.AddDate(10, 0, 0),
-		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-		BasicConstraintsValid: true,
-		IsCA:                  true,
-		SubjectKeyId:          ski[:],
+		NotBefore:                   now.Add(-1 * time.Hour),
+		NotAfter:                    now.AddDate(CAValidityYears, 0, 0),
+		KeyUsage:                    x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
+		BasicConstraintsValid:       true,
+		IsCA:                        true,
+		SubjectKeyId:                ski[:],
+		PermittedDNSDomainsCritical: true,
+		PermittedDNSDomains:         append([]string(nil), PermittedInterceptDomains...),
 	}
 
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
