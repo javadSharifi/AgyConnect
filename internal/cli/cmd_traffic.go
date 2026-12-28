@@ -30,21 +30,21 @@ func newTrafficCmd(opts *rootOpts) *cobra.Command {
 				if err := proxy.SetTrafficPaused(paths, true); err != nil {
 					return err
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), "Antigravity traffic capture paused.")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Antigravity traffic capture paused.")
 				return nil
 			}
 			if resume {
 				if err := proxy.SetTrafficPaused(paths, false); err != nil {
 					return err
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), "Antigravity traffic capture pause cleared. Recording requires a capture-enabled proxy.")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Antigravity traffic capture pause cleared. Recording requires a capture-enabled proxy.")
 				return nil
 			}
 			if clear {
 				if err := proxy.ClearTrafficLog(paths); err != nil {
 					return err
 				}
-				fmt.Fprintln(cmd.OutOrStdout(), "Antigravity traffic log cleared.")
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), "Antigravity traffic log cleared.")
 				return nil
 			}
 			matched, err := proxy.TailTrafficLogFiltered(paths, limit, filter)
@@ -53,10 +53,10 @@ func newTrafficCmd(opts *rootOpts) *cobra.Command {
 			}
 			if asJSON {
 				b, _ := json.MarshalIndent(matched, "", "  ")
-				fmt.Fprintln(cmd.OutOrStdout(), string(b))
+				_, _ = fmt.Fprintln(cmd.OutOrStdout(), string(b))
 				return nil
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "Traffic file: %s (paused=%v, entries=%d)\n", paths.TrafficLogFile(), proxy.IsTrafficPaused(paths), len(matched))
+			_, _ = fmt.Fprintf(cmd.OutOrStdout(), "Traffic file: %s (paused=%v, entries=%d)\n", paths.TrafficLogFile(), proxy.IsTrafficPaused(paths), len(matched))
 			for _, e := range matched {
 				target := e.Host
 				if e.Path != "" {
@@ -64,15 +64,15 @@ func newTrafficCmd(opts *rootOpts) *cobra.Command {
 				} else if e.Port > 0 {
 					target = fmt.Sprintf("%s:%d", e.Host, e.Port)
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "[%s] %-12s %3d %-7s %s (%dms)\n", e.Timestamp, e.Kind, e.Status, e.Method, target, e.LatencyMs)
+				_, _ = fmt.Fprintf(cmd.OutOrStdout(), "[%s] %-12s %3d %-7s %s (%dms)\n", e.Timestamp, e.Kind, e.Status, e.Method, target, e.LatencyMs)
 				if e.ReqBody != "" {
-					fmt.Fprintf(cmd.OutOrStdout(), "  REQ : %s\n", e.ReqBody)
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  REQ : %s\n", e.ReqBody)
 				}
 				if e.RespBody != "" {
-					fmt.Fprintf(cmd.OutOrStdout(), "  RESP: %s\n", e.RespBody)
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  RESP: %s\n", e.RespBody)
 				}
 				if e.Error != "" {
-					fmt.Fprintf(cmd.OutOrStdout(), "  ERR : %s\n", e.Error)
+					_, _ = fmt.Fprintf(cmd.OutOrStdout(), "  ERR : %s\n", e.Error)
 				}
 			}
 			return nil

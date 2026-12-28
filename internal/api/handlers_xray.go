@@ -160,7 +160,7 @@ func (s *Server) handleUploadXray(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tmpPath := tmpFile.Name()
-	defer os.Remove(tmpPath)
+	defer func() { _ = os.Remove(tmpPath) }()
 
 	written, copyErr := io.CopyN(tmpFile, file, maxUploadBytes+1)
 	closeErr := tmpFile.Close()

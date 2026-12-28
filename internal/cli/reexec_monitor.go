@@ -79,12 +79,12 @@ func monitorChildStartup(
 				if kErr := killFn(); kErr != nil {
 					// Still drain waitCh briefly in case process already exited.
 					select {
-					case <-waitCh:
+					case _ = <-waitCh:
 					case <-time.After(2 * time.Second):
 						return fmt.Errorf("updated binary startup timed out (%s) and kill failed: %w", startupTimeout, kErr)
 					}
 				} else {
-					<-waitCh
+					_ = <-waitCh
 				}
 			}
 			// Final check in case readyFile was written right as timeout fired.
