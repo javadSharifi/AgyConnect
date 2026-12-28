@@ -102,12 +102,19 @@ sha256_file() {
 }
 
 find_ed25519_openssl() {
-  local cand
+  local cand ver
   for cand in "$(command -v openssl || true)" "/opt/homebrew/opt/openssl@3/bin/openssl" "/usr/local/opt/openssl@3/bin/openssl"; do
     [ -n "$cand" ] && [ -x "$cand" ] || continue
+    ver="$("$cand" version 2>/dev/null || true)"
+    case "$ver" in
+      "OpenSSL "[3-9]*|"OpenSSL "[1-9][0-9]*) ;;
+      *) continue ;;
+    esac
     if "$cand" pkey -pubin -inform DER -in "${TMP_DIR}/pub.der" -out "${TMP_DIR}/pub.pem" >/dev/null 2>&1; then
-      printf '%s' "$cand"
-      return 0
+      if "$cand" pkeyutl -help 2>&1 | grep -q -- '-rawin'; then
+        printf '%s' "$cand"
+        return 0
+      fi
     fi
   done
   return 1

@@ -256,8 +256,20 @@ func InstallXrayWithProgress(ctx context.Context, paths *config.Paths, proxy *ne
 	if isPinnedDefault {
 		recordedVer = DefaultXrayVersion
 	}
-	_ = config.AtomicWriteFile(filepath.Join(paths.XrayBinDir(), "xray.version"), []byte(recordedVer+"\n"), 0o644)
+	writeXrayVersionFile(paths, recordedVer)
 	return dest, nil
+}
+
+func writeXrayVersionFile(paths *config.Paths, ver string) {
+	if paths == nil {
+		return
+	}
+	verPath := filepath.Join(paths.XrayBinDir(), "xray.version")
+	if err := config.AtomicWriteFile(verPath, []byte(ver+"\n"), 0o644); err != nil {
+		config.LogError("xray", "failed to write xray.version (%s): %v", ver, err)
+		// Remove any stale pinned version record so status never misreports the new binary.
+		_ = os.Remove(verPath)
+	}
 }
 
 // InstallXrayFromBytes installs xray from an uploaded/local .zip archive or raw xray binary.
@@ -286,7 +298,7 @@ func InstallXrayFromBytes(paths *config.Paths, filename string, data []byte) (st
 	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
 		return "", err
 	}
-	_ = config.AtomicWriteFile(filepath.Join(paths.XrayBinDir(), "xray.version"), []byte("manual-upload\n"), 0o644)
+	writeXrayVersionFile(paths, "manual-upload")
 	return dest, nil
 }
 
@@ -338,7 +350,7 @@ func InstallXrayFromFile(paths *config.Paths, filename, filePath string) (string
 	if err := config.AtomicWriteFile(dest, binData, 0o755); err != nil {
 		return "", err
 	}
-	_ = config.AtomicWriteFile(filepath.Join(paths.XrayBinDir(), "xray.version"), []byte("manual-upload\n"), 0o644)
+	writeXrayVersionFile(paths, "manual-upload")
 	return dest, nil
 }
 

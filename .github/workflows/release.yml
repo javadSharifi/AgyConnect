@@ -22,7 +22,7 @@ jobs:
 
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           cache-dependency-path: go.sum
 
       - name: Verify embedded frontend assets and run full quality gate
@@ -107,7 +107,7 @@ jobs:
 
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with:
-          go-version: "1.25"
+          go-version: "1.26"
           cache-dependency-path: go.sum
 
       - name: Download base assets
