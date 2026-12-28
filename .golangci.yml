@@ -9,6 +9,11 @@ linters:
     - staticcheck
     - unused
   settings:
+    errcheck:
+      exclude-functions:
+        - fmt.Fprint
+        - fmt.Fprintf
+        - fmt.Fprintln
     staticcheck:
       checks:
         - all
