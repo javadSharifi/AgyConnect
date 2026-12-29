@@ -8,7 +8,7 @@
 *Выборочный MITM-прокси • Встроенный Xray/V2Ray VPN с Anti-DPI • Атомарное переключение аккаунтов*
 
 [![Latest Release](https://img.shields.io/github/v/release/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Release&color=2EA44F)](https://github.com/javadSharifi/AgyConnect/releases/latest)
-[![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Build: Static CGO=0](https://img.shields.io/badge/Build-Single%20Static%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
 [![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#-windows)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-macos)
@@ -310,7 +310,7 @@ agyconnect account doctor                  # Проверить все 4 хра�
 
 ## Сборка из исходного кода
 
-Требуется **Go 1.23+** (в CI используется **Go 1.25**):
+Требуется **Go 1.26+** (в CI используется **Go 1.26**):
 
 ```bash
 # Установка напрямую через Go
