@@ -13,7 +13,7 @@ Thank you for your interest in contributing to **AgyConnect**! All contributors 
 
 ## Development Setup
 
-1. Install **Go 1.23+** (CI runs **Go 1.25**; check with `go version`).
+1. Install **Go 1.26+** (CI runs **Go 1.26**; check with `go version`).
 2. Clone the repository (the Go module `github.com/javadSharifi/AgyConnect/v2` lives at the **repository root**):
    ```bash
    git clone https://github.com/javadSharifi/AgyConnect.git

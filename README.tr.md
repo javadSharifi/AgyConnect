@@ -8,7 +8,7 @@
 *Seçici MITM Proxy • Anti-DPI Destekli Dahili Xray/V2Ray VPN • Atomik Çoklu Hesap Değiştirici*
 
 [![Latest Release](https://img.shields.io/github/v/release/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Release&color=2EA44F)](https://github.com/javadSharifi/AgyConnect/releases/latest)
-[![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Build: Static CGO=0](https://img.shields.io/badge/Build-Single%20Static%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
 [![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#-windows)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-macos)
@@ -310,7 +310,7 @@ Tasarım gereği (bkz. [INVARIANTS.md](INVARIANTS.md)), AgyConnect v2 sisteminiz
 
 ## Kaynaktan Derleme
 
-**Go 1.23+** gerektirir (CI **Go 1.25** kullanır):
+**Go 1.26+** gerektirir (CI **Go 1.26** kullanır):
 
 ```bash
 # Go ile doğrudan kurulum

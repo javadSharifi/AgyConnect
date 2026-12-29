@@ -8,7 +8,7 @@
 *وكيل MITM انتقائي • VPN مدمج Xray/V2Ray مع Anti-DPI • مبدّل حسابات ذري متعدد الحسابات*
 
 [![Latest Release](https://img.shields.io/github/v/release/javadSharifi/AgyConnect?style=flat-square&logo=github&label=Release&color=2EA44F)](https://github.com/javadSharifi/AgyConnect/releases/latest)
-[![Go Version](https://img.shields.io/badge/Go-1.23%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
+[![Go Version](https://img.shields.io/badge/Go-1.26%2B-00ADD8?style=flat-square&logo=go&logoColor=white)](https://go.dev/)
 [![Build: Static CGO=0](https://img.shields.io/badge/Build-Single%20Static%20Binary-2EA44F?style=flat-square)](INVARIANTS.md)
 [![Windows](https://img.shields.io/badge/Windows-PC%20%7C%20ARM64-0078D6?style=flat-square&logo=windows&logoColor=white)](#-windows)
 [![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?style=flat-square&logo=apple&logoColor=white)](#-macos)
@@ -310,7 +310,7 @@ agyconnect account doctor                  # فحص مخازن الاعتماد 
 
 ## البناء من المصدر
 
-يتطلب **Go 1.23+** (يستخدم CI الإصدار **Go 1.25**):
+يتطلب **Go 1.26+** (يستخدم CI الإصدار **Go 1.26**):
 
 ```bash
 # التثبيت المباشر عبر Go
