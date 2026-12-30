@@ -123,6 +123,10 @@ func isIDEGeminiBinPath(cand string) bool {
 }
 
 func isValidRealAgyCandidate(cand string, paths *config.Paths, selfExe, arg0 string) bool {
+	return isValidAgyCandidate(cand, paths, selfExe, arg0, true)
+}
+
+func isValidAgyCandidate(cand string, paths *config.Paths, selfExe, arg0 string, excludeIDEBin bool) bool {
 	if strings.TrimSpace(cand) == "" {
 		return false
 	}
@@ -133,7 +137,7 @@ func isValidRealAgyCandidate(cand string, paths *config.Paths, selfExe, arg0 str
 	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
 		return false
 	}
-	if isIDEGeminiBinPath(cand) {
+	if excludeIDEBin && isIDEGeminiBinPath(cand) {
 		return false
 	}
 	if paths != nil && isSameDir(filepath.Dir(cand), paths.ShimsDir()) {
@@ -217,6 +221,30 @@ func ShimStatus(paths *config.Paths) ShimStatusInfo {
 	}
 }
 
+func windowsAgyCandidateNames() []string {
+	pathexts := strings.TrimSpace(os.Getenv("PATHEXT"))
+	if pathexts == "" {
+		pathexts = ".COM;.EXE;.BAT;.CMD"
+	}
+	seen := make(map[string]bool)
+	var names []string
+	for _, ext := range strings.Split(pathexts, ";") {
+		ext = strings.ToLower(strings.TrimSpace(ext))
+		if ext == "" || !strings.HasPrefix(ext, ".") {
+			continue
+		}
+		if seen[ext] {
+			continue
+		}
+		seen[ext] = true
+		names = append(names, "agy"+ext)
+	}
+	if len(names) == 0 {
+		return []string{"agy.exe", "agy.cmd", "agy.bat"}
+	}
+	return names
+}
+
 func findShadowingAgyInPATH(paths *config.Paths, installed bool) string {
 	if !installed || paths == nil {
 		return ""
@@ -229,7 +257,7 @@ func findShadowingAgyInPATH(paths *config.Paths, installed bool) string {
 	}
 	names := []string{"agy"}
 	if runtime.GOOS == "windows" {
-		names = []string{"agy.exe"}
+		names = windowsAgyCandidateNames()
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		dir = strings.TrimSpace(dir)
@@ -241,7 +269,7 @@ func findShadowingAgyInPATH(paths *config.Paths, installed bool) string {
 		}
 		for _, name := range names {
 			cand := filepath.Join(dir, name)
-			if isValidRealAgyCandidate(cand, paths, selfExe, arg0) {
+			if isValidAgyCandidate(cand, paths, selfExe, arg0, false) {
 				return cand
 			}
 		}
@@ -272,8 +300,13 @@ func takePOSIXToken(rest string) (token, remaining string, ok bool) {
 				if i+1 >= len(rest) {
 					return "", "", false
 				}
-				i++
-				out.WriteByte(rest[i])
+				next := rest[i+1]
+				if next == '$' || next == '`' || next == '"' || next == '\\' || next == '\n' {
+					i++
+					out.WriteByte(next)
+				} else {
+					out.WriteByte('\\')
+				}
 			} else {
 				out.WriteByte(ch)
 			}
@@ -461,8 +494,12 @@ func ParseExecWrapper(script string) (string, map[string]string, bool) {
 			}
 			if !strings.HasPrefix(trimmedRest, `"`) && !strings.HasPrefix(trimmedRest, `'`) && isPOSIXEnvAssignment(tok) {
 				k, v, _ := strings.Cut(tok, "=")
-				// Reject empty values (mergeChildEnv treats "" as unset) and dynamic shell expressions.
+				// Reject empty values (mergeChildEnv treats "" as unset), dynamic shell expressions,
+				// and unquoted tilde expansion (e.g. FOO=~/bar).
 				if v == "" || strings.ContainsAny(v, "$`") {
+					return "", nil, false
+				}
+				if _, rawVal, hasEq := strings.Cut(trimmedRest, "="); hasEq && strings.HasPrefix(rawVal, "~") {
 					return "", nil, false
 				}
 				if envs == nil {
@@ -478,35 +515,32 @@ func ParseExecWrapper(script string) (string, map[string]string, bool) {
 			return "", nil, false
 		}
 		execRest := rest
-		target := ""
-		for {
-			tok, next, ok := takePOSIXToken(execRest)
-			if !ok {
+		tok, next, ok := takePOSIXToken(execRest)
+		if !ok {
+			return "", nil, false
+		}
+		if tok == "-a" {
+			// Do not unwrap wrappers that override argv[0].
+			return "", nil, false
+		}
+		var target string
+		if tok == "--" {
+			tok2, afterTarget, ok2 := takePOSIXToken(next)
+			if !ok2 {
 				return "", nil, false
 			}
-			if tok == "-a" {
-				// Do not unwrap wrappers that override argv[0].
-				return "", nil, false
-			}
-			if tok == "--" {
-				tok2, afterTarget, ok2 := takePOSIXToken(next)
-				if !ok2 {
-					return "", nil, false
-				}
-				target = tok2
-				execRest = afterTarget
-				break
-			}
+			target = tok2
+			execRest = afterTarget
+		} else {
 			target = tok
 			execRest = next
-			break
 		}
 		if !strings.HasPrefix(target, "/") {
 			return "", nil, false
 		}
 		// Only unwrap when the wrapper forwards "$@" verbatim so args are never injected unexpectedly.
 		tail := strings.TrimSpace(execRest)
-		if tail != `"$@"` && tail != `$@` {
+		if tail != `"$@"` {
 			return "", nil, false
 		}
 		return target, envs, true
@@ -541,10 +575,11 @@ func ResolveCLIWrapperWithEnv(path string) (string, map[string]string) {
 	if err != nil || tInfo.IsDir() || tInfo.Mode()&0o111 == 0 {
 		return path, nil
 	}
+	resolvedTarget := target
 	if resolved, err := filepath.EvalSymlinks(target); err == nil {
-		target = resolved
+		resolvedTarget = resolved
 	}
-	if target == canon {
+	if resolvedTarget == canon {
 		return path, nil
 	}
 	return target, envs

@@ -77,6 +77,7 @@ func TestParseDesktopExecBinary(t *testing.T) {
 		{"[Desktop Entry]\nExec=/opt/antigravity/antigravity-app %U\n", "/opt/antigravity/antigravity-app"},
 		{"[Desktop Entry]\nExec=\"/opt/My App/antigravity-app\" --flag %f\n", "/opt/My App/antigravity-app"},
 		{"[Desktop Entry]\nExec=env FOO=1 /opt/antigravity/antigravity-app %U\n", "/opt/antigravity/antigravity-app"},
+		{"[Desktop Entry]\nExec=/usr/bin/env FOO=1 /opt/antigravity/antigravity-app %U\n", "/opt/antigravity/antigravity-app"},
 		{"[Desktop Entry]\n# Exec=/bad/comment\nExec=relative-bin\n", ""},
 		{"[Desktop Action New]\nExec=/opt/wrong\n", ""},
 	}

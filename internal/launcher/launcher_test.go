@@ -887,6 +887,15 @@ func TestAnalyzeAntigravityLSLogGoogleBackendAndLocationErrors(t *testing.T) {
 			t.Fatalf("expected newer GOOGLE_MESSAGE_TOO_LARGE to win over earlier no-paid-tier, got %+v", afterMissingSub)
 		}
 
+		// A newer missing subscription error must win over an earlier message size error.
+		missingSubAfterSize := AnalyzeAntigravityLSLog([]string{
+			"E1216 10:00:00.000 FAILED_PRECONDITION (code 400): The message size (37529697 bytes) exceeds 31.457MB limit.",
+			"I1216 10:00:05.000 auth_provider.go:200] LoadCodeAssist response has no paid tier",
+		})
+		if missingSubAfterSize.IssueCode != "ACCOUNT_MISSING_SUBSCRIPTION" {
+			t.Fatalf("expected newer ACCOUNT_MISSING_SUBSCRIPTION to win over earlier GOOGLE_MESSAGE_TOO_LARGE, got %+v", missingSubAfterSize)
+		}
+
 		// A newer message size error must also not be shadowed by an earlier model-not-found or webchannel drop.
 		afterModelNotFound := AnalyzeAntigravityLSLog([]string{
 			"E1216 10:00:00.000 client.go:1] unknown model key foo: model not found",

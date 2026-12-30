@@ -92,7 +92,8 @@ func SplitWindowsArgs(cmdline string) []string {
 // IsChildProcessArgs reports whether args (excluding argv[0]) look like a Chromium/Electron
 // child process or Node worker rather than the main Antigravity GUI window.
 func IsChildProcessArgs(args []string) bool {
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		lower := strings.ToLower(arg)
 		if lower == "--type" ||
 			strings.HasPrefix(lower, "--type=") ||
@@ -101,8 +102,17 @@ func IsChildProcessArgs(args []string) bool {
 			strings.HasPrefix(lower, "--inspect-port=") ||
 			strings.HasPrefix(lower, "--crashpad-handler") ||
 			strings.HasPrefix(lower, "--utility-sub-type=") ||
-			strings.HasPrefix(lower, "--service-sandbox-type=") ||
-			strings.HasSuffix(lower, "bootstrap-fork.js") ||
+			strings.HasPrefix(lower, "--service-sandbox-type=") {
+			return true
+		}
+		if safeRelaunchValueFlags[lower] && i+1 < len(args) {
+			i++
+			continue
+		}
+		if strings.HasPrefix(lower, "--") {
+			continue
+		}
+		if strings.HasSuffix(lower, "bootstrap-fork.js") ||
 			strings.HasSuffix(lower, "main.mjs") {
 			return true
 		}

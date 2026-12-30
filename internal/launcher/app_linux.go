@@ -57,7 +57,7 @@ func parseDesktopExecBinary(content string) string {
 			if !ok {
 				return ""
 			}
-			if tok == "env" || isPOSIXEnvAssignment(tok) {
+			if tok == "env" || (strings.HasPrefix(tok, "/") && filepath.Base(tok) == "env") || isPOSIXEnvAssignment(tok) {
 				rest = next
 				continue
 			}

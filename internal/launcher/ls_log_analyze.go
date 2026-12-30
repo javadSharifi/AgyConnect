@@ -348,7 +348,7 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		out.LastErrorLine = unauthorizedLine
 		out.Summary = "Antigravity language_server received 401 / invalid_grant auth errors"
 		out.Suggestion = "Sign in again through Antigravity to validate the session."
-	case lastBackendIssue == "GOOGLE_MESSAGE_TOO_LARGE" && lastBackendSeq > modelNotFoundSeq && lastBackendSeq > webChannelSeq:
+	case lastBackendIssue == "GOOGLE_MESSAGE_TOO_LARGE" && lastBackendSeq > missingSubSeq && lastBackendSeq > modelNotFoundSeq && lastBackendSeq > webChannelSeq:
 		out.IssueCode = lastBackendIssue
 		out.LastErrorLine = lastBackendLine
 		out.Summary = fmt.Sprintf("Google rejected the request because message size (%d bytes) exceeds the %s MB limit (not a proxy/VPN issue)", out.MessageSizeBytes, out.MessageSizeLimitMB)

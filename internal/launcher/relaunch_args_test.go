@@ -56,6 +56,8 @@ func TestIsChildProcessArgs(t *testing.T) {
 	for _, args := range [][]string{
 		nil,
 		{"--remote-debugging-port=9222", "--disable-gpu"},
+		{"--user-data-dir", `C:\profiles\main.mjs`},
+		{`--user-data-dir=C:\profiles\bootstrap-fork.js`},
 	} {
 		if IsChildProcessArgs(args) {
 			t.Errorf("IsChildProcessArgs(%v) = true, want false", args)

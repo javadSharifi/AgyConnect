@@ -293,18 +293,19 @@ func TestShimStatusDetectsPATHShadowing(t *testing.T) {
 		t.Fatalf("expected InPath=true and empty ShadowedBy, got %+v", stOK)
 	}
 
-	// ~/.gemini/bin before ShimsDir must NOT be reported as shadowing CLI binary.
+	// ~/.gemini/bin before ShimsDir shadows the shim in PATH and must be reported as ShadowedBy.
 	ideGeminiBinDir := filepath.Join(home, ".gemini", "bin")
 	if err := os.MkdirAll(ideGeminiBinDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(ideGeminiBinDir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+	ideGeminiBin := filepath.Join(ideGeminiBinDir, name)
+	if err := os.WriteFile(ideGeminiBin, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", ideGeminiBinDir+string(os.PathListSeparator)+paths.ShimsDir())
 	stIDE := ShimStatus(paths)
-	if stIDE.ShadowedBy != "" {
-		t.Fatalf("expected ~/.gemini/bin/agy not to report ShadowedBy, got %+v", stIDE)
+	if stIDE.ShadowedBy != ideGeminiBin {
+		t.Fatalf("expected ~/.gemini/bin/agy to report ShadowedBy=%q, got %+v", ideGeminiBin, stIDE)
 	}
 
 	// Installed shim missing from PATH entirely must be flagged as SHIM_NOT_IN_PATH in diagnostics.
@@ -380,6 +381,8 @@ func TestParseAndResolveExecWrapper(t *testing.T) {
 		"#!/bin/sh\nexec /opt/agy/antigravity \"$@\" && echo ok\n",
 		"#!/bin/sh\nexec /opt/agy/antigravity \"$@\" > /dev/null\n",
 		"#!/bin/sh\n\"FOO=bar\" exec /opt/agy/antigravity \"$@\"\n",
+		"#!/bin/sh\nFOO=~/config exec /opt/agy/antigravity \"$@\"\n",
+		"#!/bin/sh\nexec /opt/agy/antigravity $@\n",
 	} {
 		if _, _, ok := ParseExecWrapper(reject); ok {
 			t.Fatalf("expected wrapper not to unwrap: %q", reject)
@@ -390,6 +393,11 @@ func TestParseAndResolveExecWrapper(t *testing.T) {
 	quotedMeta := "#!/bin/sh\nFOO=\"a;b\" exec /opt/agy/antigravity \"$@\"\n"
 	if target, env, ok := ParseExecWrapper(quotedMeta); !ok || target != "/opt/agy/antigravity" || env["FOO"] != "a;b" {
 		t.Fatalf("expected quoted semicolon env value to unwrap cleanly, got (%q, %v, %v)", target, env, ok)
+	}
+	// Literal backslashes before non-special characters inside double quotes are preserved.
+	quotedBackslash := "#!/bin/sh\nFOO=\"a\\q\" BAR=\"~/lit\" exec /opt/agy/antigravity \"$@\"\n"
+	if target, env, ok := ParseExecWrapper(quotedBackslash); !ok || target != "/opt/agy/antigravity" || env["FOO"] != `a\q` || env["BAR"] != "~/lit" {
+		t.Fatalf("expected literal backslash and quoted tilde to be preserved, got (%q, %v, %v)", target, env, ok)
 	}
 
 	// Wrappers with setup commands or control flow before exec must not be unwrapped.
@@ -444,9 +452,8 @@ func TestParseAndResolveExecWrapper(t *testing.T) {
 		t.Fatal(err)
 	}
 	resolved, wEnv := ResolveCLIWrapperWithEnv(linkPath)
-	wantCanon, _ := filepath.EvalSymlinks(realBin)
-	if resolved != wantCanon || wEnv["AGY_CLI_DISABLE_AUTO_UPDATE"] != "true" {
-		t.Fatalf("ResolveCLIWrapperWithEnv() = (%q, %v), want (%q, map[AGY_CLI_DISABLE_AUTO_UPDATE:true])", resolved, wEnv, wantCanon)
+	if resolved != realBin || wEnv["AGY_CLI_DISABLE_AUTO_UPDATE"] != "true" {
+		t.Fatalf("ResolveCLIWrapperWithEnv() = (%q, %v), want (%q, map[AGY_CLI_DISABLE_AUTO_UPDATE:true])", resolved, wEnv, realBin)
 	}
 
 	// Plain symlinks (not wrappers) must preserve the original path so argv[0] basename stays intact.
