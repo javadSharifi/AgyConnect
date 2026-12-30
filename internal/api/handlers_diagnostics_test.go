@@ -121,6 +121,18 @@ func TestGoogleDiagnosticsMapsNewLSLogIssueCodes(t *testing.T) {
 			wantCode: "ACCOUNT_LOCATION_RESTRICTED",
 			wantCat:  accounts.ErrCategoryEligibility,
 		},
+		{
+			name:     "missing_subscription",
+			logLine:  "I1215 10:00:00.000 auth_provider.go:200] LoadCodeAssist response has no paid tier\n",
+			wantCode: "ACCOUNT_MISSING_SUBSCRIPTION",
+			wantCat:  accounts.ErrCategoryEligibility,
+		},
+		{
+			name:     "message_too_large",
+			logLine:  "E1216 10:00:00.000 client.go:1] FAILED_PRECONDITION (code 400): The message size (37529697 bytes) exceeds 31.457MB limit.\n",
+			wantCode: "GOOGLE_MESSAGE_TOO_LARGE",
+			wantCat:  accounts.ErrCategorySchema,
+		},
 	}
 
 	for _, tc := range cases {

@@ -15,28 +15,151 @@ import (
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
 
-// FindAntigravityApp locates the Antigravity binary on Linux.
-func FindAntigravityApp() string {
-	if env := strings.TrimSpace(os.Getenv("AGY_APP_PATH")); env != "" {
-		if info, err := os.Stat(env); err == nil && !info.IsDir() {
-			return env
+var linuxAntigravityBinNames = []string{
+	"antigravity",
+	"antigravity-app",
+	"antigravity-ide",
+}
+
+func matchesLinuxAntigravityProcess(exeBase, comm, extraBase string) bool {
+	exeBase = strings.ToLower(strings.TrimSpace(exeBase))
+	comm = strings.ToLower(strings.TrimSpace(comm))
+	extraBase = strings.ToLower(strings.TrimSpace(extraBase))
+	for _, name := range linuxAntigravityBinNames {
+		if exeBase == name || comm == name {
+			return true
 		}
 	}
-	if p, err := exec.LookPath("antigravity"); err == nil {
-		return p
+	return extraBase != "" && (exeBase == extraBase || comm == extraBase)
+}
+
+func parseDesktopExecBinary(content string) string {
+	inEntry := false
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			inEntry = line == "[Desktop Entry]"
+			continue
+		}
+		if !inEntry {
+			continue
+		}
+		val, ok := strings.CutPrefix(line, "Exec=")
+		if !ok {
+			continue
+		}
+		rest := strings.TrimSpace(val)
+		for rest != "" {
+			tok, next, ok := takePOSIXToken(rest)
+			if !ok {
+				return ""
+			}
+			if tok == "env" || isPOSIXEnvAssignment(tok) {
+				rest = next
+				continue
+			}
+			if strings.HasPrefix(tok, "/") {
+				return tok
+			}
+			return ""
+		}
+		return ""
 	}
-	home, _ := os.UserHomeDir()
-	candidates := []string{
-		"/usr/bin/antigravity",
-		"/opt/Antigravity/antigravity",
-		filepath.Join(home, ".local", "bin", "antigravity"),
+	return ""
+}
+
+func isValidLinuxAntigravityDesktopBinary(bin string) bool {
+	if !strings.HasPrefix(bin, "/") {
+		return false
 	}
-	for _, c := range candidates {
-		if info, err := os.Stat(c); err == nil && !info.IsDir() {
-			return c
+	base := strings.ToLower(filepath.Base(bin))
+	for _, name := range linuxAntigravityBinNames {
+		if base == name {
+			return true
+		}
+	}
+	switch base {
+	case "sh", "bash", "dash", "zsh", "fish", "env", "flatpak", "snap", "xdg-open", "gtk-launch":
+		return false
+	}
+	return strings.Contains(base, "antigravity")
+}
+
+func findAntigravityFromDesktopEntries(home string) string {
+	var dirs []string
+	if xdg := strings.TrimSpace(os.Getenv("XDG_DATA_HOME")); xdg != "" {
+		dirs = append(dirs, filepath.Join(xdg, "applications"))
+	}
+	if home != "" {
+		dirs = append(dirs, filepath.Join(home, ".local", "share", "applications"))
+	}
+	dirs = append(dirs, "/usr/local/share/applications", "/usr/share/applications")
+
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			lower := strings.ToLower(e.Name())
+			if !strings.HasPrefix(lower, "antigravity") || !strings.HasSuffix(lower, ".desktop") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			if err != nil {
+				continue
+			}
+			bin := parseDesktopExecBinary(string(raw))
+			if !isValidLinuxAntigravityDesktopBinary(bin) {
+				continue
+			}
+			if info, err := os.Stat(bin); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				return bin
+			}
 		}
 	}
 	return ""
+}
+
+var linuxDefaultAppRoots = []string{
+	"/usr/bin",
+	"/opt/Antigravity",
+	"/opt/antigravity-app",
+	"/opt/Antigravity IDE",
+}
+
+// FindAntigravityApp locates the Antigravity binary on Linux (including antigravity-app and antigravity-ide).
+func FindAntigravityApp() string {
+	if env := strings.TrimSpace(os.Getenv("AGY_APP_PATH")); env != "" {
+		if info, err := os.Stat(env); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return env
+		}
+	}
+	for _, name := range linuxAntigravityBinNames {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	home, _ := os.UserHomeDir()
+	roots := append([]string(nil), linuxDefaultAppRoots...)
+	if home != "" {
+		roots = append(roots, filepath.Join(home, ".local", "bin"))
+	}
+	for _, root := range roots {
+		for _, name := range linuxAntigravityBinNames {
+			c := filepath.Join(root, name)
+			if info, err := os.Stat(c); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+				return c
+			}
+		}
+	}
+	return findAntigravityFromDesktopEntries(home)
 }
 
 // ListAntigravityPIDs returns PIDs of running Antigravity processes on Linux
@@ -46,11 +169,9 @@ func ListAntigravityPIDs() []int {
 	if err != nil {
 		return nil
 	}
-	targetBase := "antigravity"
+	extraBase := ""
 	if app := FindAntigravityApp(); app != "" {
-		if b := strings.ToLower(filepath.Base(app)); b != "" {
-			targetBase = b
-		}
+		extraBase = filepath.Base(app)
 	}
 	self := os.Getpid()
 	var pids []int
@@ -68,10 +189,10 @@ func ListAntigravityPIDs() []int {
 		}
 		exePath, _ := os.Readlink(filepath.Join(procDir, "exe"))
 		exePath = strings.TrimSuffix(exePath, " (deleted)")
-		exeBase := strings.ToLower(filepath.Base(exePath))
+		exeBase := filepath.Base(exePath)
 		commBytes, _ := os.ReadFile(filepath.Join(procDir, "comm"))
-		comm := strings.ToLower(strings.TrimSpace(string(commBytes)))
-		if exeBase == targetBase || comm == targetBase {
+		comm := strings.TrimSpace(string(commBytes))
+		if matchesLinuxAntigravityProcess(exeBase, comm, extraBase) {
 			pids = append(pids, pid)
 		}
 	}
@@ -171,7 +292,12 @@ func QuitAntigravity(timeout time.Duration) bool {
 
 // LaunchAntigravity starts Antigravity detached with Setsid and records PIDs up to 5s.
 func LaunchAntigravity(appPath string, env map[string]string, paths *config.Paths) error {
-	cmd := exec.Command(appPath)
+	return LaunchAntigravityWithArgs(appPath, nil, env, paths)
+}
+
+// LaunchAntigravityWithArgs starts Antigravity detached with optional launch arguments.
+func LaunchAntigravityWithArgs(appPath string, args []string, env map[string]string, paths *config.Paths) error {
+	cmd := exec.Command(appPath, FilterRelaunchArgs(args)...)
 	cmd.Env = mergeEnv(os.Environ(), env)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {

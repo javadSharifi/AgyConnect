@@ -120,7 +120,7 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 		OK:      tunOK,
 		Summary: tunSummary,
 		Code:    "TUN_CONFLICT",
-		Hint:    "Disable external TUN/VPN (e.g. NordVPN) while using AgyConnect's built-in VPN.",
+		Hint:    "Disable external TUN/VPN (e.g. NordVPN) while using AgyConnect's built-in VPN, or check your VPN's bypass/routing rules (in TUN mode the adapter may still appear even when AgyConnect is excluded).",
 	})
 
 	svc := ServiceStatus(paths)
@@ -128,6 +128,37 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 		Name:    "service",
 		OK:      true,
 		Summary: fmt.Sprintf("%s installed=%v enabled=%v", svc.Kind, svc.Installed, svc.Enabled),
+	})
+
+	shimSt := ShimStatus(paths)
+	shimOK := true
+	shimCode := ""
+	shimSummary := "ok"
+	shimHint := ""
+	switch {
+	case !shimSt.Installed:
+		shimSummary = "not installed"
+	case shimSt.ShadowedBy != "":
+		shimOK = false
+		shimCode = "SHIM_SHADOWED_IN_PATH"
+		shimSummary = fmt.Sprintf("shadowed by %s", shimSt.ShadowedBy)
+		shimHint = "Move AgyConnect's shims directory ahead of other 'agy' binaries in your PATH, or run 'agyconnect shim install'."
+	case !shimSt.InPath:
+		if isShimConfiguredInShellRC(paths) {
+			shimSummary = "configured in shell profile (open a new terminal)"
+		} else {
+			shimOK = false
+			shimCode = "SHIM_NOT_IN_PATH"
+			shimSummary = "shims directory is not in PATH"
+			shimHint = "Move AgyConnect's shims directory ahead of other 'agy' binaries in your PATH, or run 'agyconnect shim install'."
+		}
+	}
+	checks = append(checks, DiagnosticCheck{
+		Name:    "agy_shim_path",
+		OK:      shimOK,
+		Summary: shimSummary,
+		Code:    shimCode,
+		Hint:    shimHint,
 	})
 
 	logDiagnosticTransitions(checks)

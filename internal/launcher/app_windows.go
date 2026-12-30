@@ -248,7 +248,59 @@ func findUnattachedAntigravity(paths *config.Paths, persist bool) []int {
 		}
 		AddAttachedPIDs(paths, list)
 	}
-	return unattached
+	if len(unattached) == 0 {
+		return nil
+	}
+	var candidates []rootProcCandidate
+	seen := make(map[int]bool, len(pairs))
+	// Pass 1: query matching user-owned Antigravity processes; only fetch command-line args when unattached.
+	for _, p := range pairs {
+		pid, ppid := p[0], p[1]
+		if seen[pid] {
+			continue
+		}
+		seen[pid] = true
+		needArgs := !updatedAttached[pid]
+		img, args, _, ok := queryWindowsProcessInfo(uint32(pid), needArgs)
+		if !ok {
+			// Process exited or became unreadable between snapshot and open; skip rather than guessing.
+			continue
+		}
+		candidates = append(candidates, rootProcCandidate{
+			PID:       pid,
+			ParentPID: ppid,
+			ImagePath: img,
+			Args:      args,
+			Attached:  updatedAttached[pid],
+		})
+	}
+	// Pass 2: walk missing user-owned ancestors (up to 32 hops) without calling NtQueryInformationProcess.
+	// ParentOnly ensures these lookup-only entries are never returned, and ownership avoids cross-user PID collisions.
+	if user, userErr := windows.GetCurrentProcessToken().GetTokenUser(); userErr == nil {
+		for _, p := range pairs {
+			cur := p[1]
+			for steps := 0; steps < 32 && cur > 0 && !seen[cur]; steps++ {
+				seen[cur] = true
+				if !windowsProcessOwnedBy(uint32(cur), user.User.Sid) {
+					break
+				}
+				pImg, _, _, pOK := queryWindowsProcessInfo(uint32(cur), false)
+				if !pOK {
+					break
+				}
+				next := parentOf[cur]
+				candidates = append(candidates, rootProcCandidate{
+					PID:        cur,
+					ParentPID:  next,
+					ImagePath:  pImg,
+					Attached:   updatedAttached[cur],
+					ParentOnly: true,
+				})
+				cur = next
+			}
+		}
+	}
+	return selectUnattachedRootPIDs(candidates)
 }
 
 func findUnattachedFromSnapshot(pairs [][2]int, parentOf map[int]int, attached map[int]bool) ([]int, map[int]bool, bool) {
@@ -331,7 +383,13 @@ func QuitAntigravity(timeout time.Duration) bool {
 
 // LaunchAntigravity starts Antigravity detached with env and records its live Electron PID tree.
 func LaunchAntigravity(appPath string, env map[string]string, paths *config.Paths) error {
-	cmd := exec.Command(appPath)
+	return LaunchAntigravityWithArgs(appPath, nil, env, paths)
+}
+
+// LaunchAntigravityWithArgs starts Antigravity detached with safe launch args and env,
+// recording its live Electron PID tree.
+func LaunchAntigravityWithArgs(appPath string, args []string, env map[string]string, paths *config.Paths) error {
+	cmd := exec.Command(appPath, FilterRelaunchArgs(args)...)
 	cmd.Env = mergeEnv(os.Environ(), env)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: 0x00000008 | 0x00000200,

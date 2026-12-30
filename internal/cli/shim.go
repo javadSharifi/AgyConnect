@@ -49,7 +49,11 @@ func runAgyShim(args []string) int {
 		return 1
 	}
 
+	execTarget, wrapperEnv := launcher.ResolveCLIWrapperWithEnv(realAgy)
 	envMap := make(map[string]string)
+	for k, v := range wrapperEnv {
+		envMap[k] = v
+	}
 	envMap[agyShimHopEnvKey] = strconv.Itoa(hop + 1)
 
 	if paths != nil && !launcher.IsProxyPaused(paths) {
@@ -74,9 +78,9 @@ func runAgyShim(args []string) int {
 	}
 
 	childEnv := mergeChildEnv(os.Environ(), envMap)
-	code, execErr := execRealAgy(realAgy, args, childEnv)
+	code, execErr := execRealAgy(execTarget, args, childEnv)
 	if execErr != nil {
-		fmt.Fprintf(os.Stderr, "Error: execute %q: %v\n", realAgy, execErr)
+		fmt.Fprintf(os.Stderr, "Error: execute %q: %v\n", execTarget, execErr)
 		if code == 0 {
 			return 1
 		}

@@ -761,6 +761,19 @@ func TestGoogleAndAIHostLists_ContainExpectedUniqueHosts(t *testing.T) {
 		"jules.google",
 		"deepmind.google",
 		"aiplatform.googleapis.com",
+		"aisandbox-pa-webchannel.clients6.google.com",
+		"flow.google.com",
+		"labs.google",
+		"notebook.google.com",
+		"notebooklm-pa.googleapis.com",
+		"flowmusic.google",
+		"www.flowmusic.google",
+		"flowmusic.app",
+		"www.flowmusic.app",
+		"sb.flowmusic.app",
+		"media.flowmusic.app",
+		"producer.ai",
+		"www.producer.ai",
 	} {
 		if !seen[required] {
 			t.Fatalf("missing expected host %q", required)
