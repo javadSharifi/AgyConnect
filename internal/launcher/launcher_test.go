@@ -775,6 +775,156 @@ func TestAnalyzeAntigravityLSLogGoogleBackendAndLocationErrors(t *testing.T) {
 			t.Fatalf("expected ACCOUNT_LOCATION_RESTRICTED for single-line API error, got %+v", singleLine)
 		}
 	})
+
+	t.Run("missing_subscription_no_plan_and_no_paid_tier", func(t *testing.T) {
+		noPaidTier := AnalyzeAntigravityLSLog([]string{
+			"I1215 10:00:00.000 auth_provider.go:200] [AuthProvider] ResolveAuthMode: error getting entitlement: LoadCodeAssist response has no paid tier",
+		})
+		if !noPaidTier.MissingSubscription || noPaidTier.AccountLocationRestricted || noPaidTier.IssueCode != "ACCOUNT_MISSING_SUBSCRIPTION" {
+			t.Fatalf("expected ACCOUNT_MISSING_SUBSCRIPTION for no paid tier, got %+v", noPaidTier)
+		}
+
+		unifiedPersonal := AnalyzeAntigravityLSLog([]string{
+			`I1215 10:01:00.000 unified_plans.go:100] Plans of the unified session: 0 listed; personal lookup done (err=<nil>, refusal="", shown=false), business lookup skipped (err=<nil>, shown=false); account known: true (by CCPA: true), Workspace: false, entitlementOverride: false, preserveFreeTier: false`,
+		})
+		if !unifiedPersonal.MissingSubscription || unifiedPersonal.IssueCode != "ACCOUNT_MISSING_SUBSCRIPTION" {
+			t.Fatalf("expected ACCOUNT_MISSING_SUBSCRIPTION for unified 0 plans, got %+v", unifiedPersonal)
+		}
+
+		// Workspace sessions whose business lookup did not complete cleanly must not trigger missing subscription.
+		workspacePending := AnalyzeAntigravityLSLog([]string{
+			`I1215 10:01:05.000 unified_plans.go:100] Plans of the unified session: 0 listed; personal lookup done (err=<nil>, refusal="", shown=false), business lookup pending; account known: true, Workspace: true`,
+		})
+		if workspacePending.MissingSubscription || workspacePending.IssueCode != "" {
+			t.Fatalf("expected Workspace pending lookup not to trigger missing subscription, got %+v", workspacePending)
+		}
+
+		// Personal lookup skipped must not trigger missing subscription.
+		personalSkipped := AnalyzeAntigravityLSLog([]string{
+			`I1215 10:01:05.200 unified_plans.go:100] Plans of the unified session: 0 listed; personal lookup skipped (err=<nil>, refusal="", shown=false), business lookup done (err=<nil>, shown=false); account known: true, Workspace: false`,
+		})
+		if personalSkipped.MissingSubscription || personalSkipped.IssueCode != "" {
+			t.Fatalf("expected personal skipped lookup not to trigger missing subscription, got %+v", personalSkipped)
+		}
+
+		// Workspace sessions whose business lookup was skipped (not done) must not trigger missing subscription.
+		workspaceSkipped := AnalyzeAntigravityLSLog([]string{
+			`I1215 10:01:05.500 unified_plans.go:100] Plans of the unified session: 0 listed; personal lookup done (err=<nil>, refusal="", shown=false), business lookup skipped (err=<nil>, shown=false); account known: true, Workspace: true`,
+		})
+		if workspaceSkipped.MissingSubscription || workspaceSkipped.IssueCode != "" {
+			t.Fatalf("expected Workspace skipped lookup not to trigger missing subscription, got %+v", workspaceSkipped)
+		}
+
+		// A Workspace session whose business lookup explicitly finished cleanly with 0 plans should still trigger.
+		workspaceClean := AnalyzeAntigravityLSLog([]string{
+			`I1215 10:01:06.000 unified_plans.go:100] Plans of the unified session: 0 listed; personal lookup done (err=<nil>, refusal="", shown=false), business lookup done (err=<nil>, shown=false); account known: true, Workspace: true`,
+		})
+		if !workspaceClean.MissingSubscription || workspaceClean.IssueCode != "ACCOUNT_MISSING_SUBSCRIPTION" {
+			t.Fatalf("expected ACCOUNT_MISSING_SUBSCRIPTION for clean Workspace 0 plans, got %+v", workspaceClean)
+		}
+
+		// Successful answer clears missing subscription.
+		cleared := AnalyzeAntigravityLSLog([]string{
+			"I1215 10:00:00.000 auth_provider.go:200] LoadCodeAssist response has no paid tier",
+			"I1215 10:00:05.000 client.go:2] Post https://daily-cloudcode-pa.googleapis.com/v1internal:streamGenerateContent?alt=sse ResponseID: resp-ok",
+		})
+		if cleared.MissingSubscription || cleared.IssueCode != "" {
+			t.Fatalf("expected streamGenerateContent response to clear missing subscription, got %+v", cleared)
+		}
+	})
+
+	t.Run("message_size_400_single_and_multiline_json", func(t *testing.T) {
+		single := AnalyzeAntigravityLSLog([]string{
+			"E1216 10:00:00.000 client.go:1] FAILED_PRECONDITION (code 400): The message size (37529697 bytes) exceeds 31.457MB limit.",
+		})
+		if !single.MessageTooLarge || single.MessageSizeBytes != 37529697 || single.MessageSizeLimitMB != "31.457" || single.IssueCode != "GOOGLE_MESSAGE_TOO_LARGE" {
+			t.Fatalf("expected GOOGLE_MESSAGE_TOO_LARGE with exact size metadata, got %+v", single)
+		}
+		if single.UnsupportedLocation || single.Quota429 {
+			t.Fatalf("message size error must not set location or quota flags, got %+v", single)
+		}
+
+		multi := AnalyzeAntigravityLSLog([]string{
+			"E1216 10:01:00.123456 1 errorreport.go:282] HTTP 400 Bad Request",
+			"{",
+			`  "error": {`,
+			`    "code": 400,`,
+			`    "message": "The message size (42000000 bytes) exceeds 32 MB limit.",`,
+			`    "status": "FAILED_PRECONDITION"`,
+			"  }",
+			"}",
+		})
+		if !multi.MessageTooLarge || multi.MessageSizeBytes != 42000000 || multi.MessageSizeLimitMB != "32" || multi.IssueCode != "GOOGLE_MESSAGE_TOO_LARGE" {
+			t.Fatalf("expected GOOGLE_MESSAGE_TOO_LARGE from multiline JSON, got %+v", multi)
+		}
+
+		// Plain HTTP 400 / FAILED_PRECONDITION without the size phrase must not match.
+		for _, benign := range []string{
+			"E1216 10:02:00.000 HTTP 400 Bad Request: FAILED_PRECONDITION",
+			"E1216 10:02:01.000 The message size (123 bytes) exceeds",
+		} {
+			s := AnalyzeAntigravityLSLog([]string{benign})
+			if s.MessageTooLarge {
+				t.Fatalf("line %q must not match MessageTooLarge, got %+v", benign, s)
+			}
+		}
+
+		// Successful answer clears MessageTooLarge.
+		cleared := AnalyzeAntigravityLSLog([]string{
+			"E1216 10:00:00.000 FAILED_PRECONDITION (code 400): The message size (37529697 bytes) exceeds 31.457MB limit.",
+			"I1216 10:00:10.000 streamGenerateContent ResponseID: resp-ok",
+		})
+		if cleared.MessageTooLarge || cleared.MessageSizeBytes != 0 || cleared.MessageSizeLimitMB != "" || cleared.IssueCode != "" {
+			t.Fatalf("expected response to clear MessageTooLarge, got %+v", cleared)
+		}
+
+		// A newer message size error must not be shadowed by an earlier missing subscription line.
+		afterMissingSub := AnalyzeAntigravityLSLog([]string{
+			"I1216 10:00:00.000 auth_provider.go:200] LoadCodeAssist response has no paid tier",
+			"E1216 10:00:05.000 FAILED_PRECONDITION (code 400): The message size (37529697 bytes) exceeds 31.457MB limit.",
+		})
+		if afterMissingSub.IssueCode != "GOOGLE_MESSAGE_TOO_LARGE" {
+			t.Fatalf("expected newer GOOGLE_MESSAGE_TOO_LARGE to win over earlier no-paid-tier, got %+v", afterMissingSub)
+		}
+
+		// A newer missing subscription error must win over an earlier message size error.
+		missingSubAfterSize := AnalyzeAntigravityLSLog([]string{
+			"E1216 10:00:00.000 FAILED_PRECONDITION (code 400): The message size (37529697 bytes) exceeds 31.457MB limit.",
+			"I1216 10:00:05.000 auth_provider.go:200] LoadCodeAssist response has no paid tier",
+		})
+		if missingSubAfterSize.IssueCode != "ACCOUNT_MISSING_SUBSCRIPTION" {
+			t.Fatalf("expected newer ACCOUNT_MISSING_SUBSCRIPTION to win over earlier GOOGLE_MESSAGE_TOO_LARGE, got %+v", missingSubAfterSize)
+		}
+
+		// A newer message size error must also not be shadowed by an earlier model-not-found or webchannel drop.
+		afterModelNotFound := AnalyzeAntigravityLSLog([]string{
+			"E1216 10:00:00.000 client.go:1] unknown model key foo: model not found",
+			"E1216 10:00:01.000 webchannel error callback triggered",
+			"E1216 10:00:05.000 FAILED_PRECONDITION (code 400): The message size (37529697 bytes) exceeds 31.457MB limit.",
+		})
+		if afterModelNotFound.IssueCode != "GOOGLE_MESSAGE_TOO_LARGE" {
+			t.Fatalf("expected newer GOOGLE_MESSAGE_TOO_LARGE to win over earlier model-not-found/webchannel, got %+v", afterModelNotFound)
+		}
+
+		// Multiline JSON error should include the opening timestamped error header line for context.
+		if !strings.Contains(multi.LastErrorLine, "E1216 10:01:00.123456") || !strings.Contains(multi.LastErrorLine, "42000000") {
+			t.Fatalf("expected multiline LastErrorLine to preserve header timestamp and message, got %q", multi.LastErrorLine)
+		}
+	})
+}
+
+func TestRunDiagnosticsTUNHintMentionsTUNMode(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	checks := RunDiagnosticsWithPort(paths, 8899, 8899)
+	for _, c := range checks {
+		if c.Name == "tun_conflict" {
+			if !strings.Contains(strings.ToLower(c.Hint), "tun mode") || !strings.Contains(strings.ToLower(c.Hint), "excluded") {
+				t.Fatalf("expected tun_conflict hint to clarify TUN mode exclusions, got %q", c.Hint)
+			}
+			return
+		}
+	}
+	t.Fatal("tun_conflict check missing from RunDiagnosticsWithPort")
 }
 
 func TestDetectForeignAntigravitySettingsProxy(t *testing.T) {

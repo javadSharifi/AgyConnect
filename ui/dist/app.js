@@ -96,6 +96,7 @@
       toggleBtn.addEventListener("click", () => {
         const next = document.documentElement.classList.contains("light") ? "dark" : "light";
         applyTheme(next);
+        toast(next === "light" ? t("toast.themeLight") : t("toast.themeDark"));
       });
     }
   })();
@@ -254,6 +255,28 @@
     return run;
   }
 
+  function syncHeaderBreadcrumb(tabName) {
+    const titleEl = document.getElementById("page-title");
+    const map = {
+      dashboard: "nav.dashboard",
+      vpn: "nav.vpn",
+      accounts: "nav.accounts",
+      diagnostics: "nav.diagnostics",
+    };
+    const tk = map[tabName] || map.dashboard;
+    if (titleEl) titleEl.textContent = t(tk);
+  }
+
+  function closeMobileSidebar() {
+    document.getElementById("sidebar")?.classList.remove("is-open");
+    document.getElementById("mobile-backdrop")?.classList.add("hidden");
+  }
+
+  function openMobileSidebar() {
+    document.getElementById("sidebar")?.classList.add("is-open");
+    document.getElementById("mobile-backdrop")?.classList.remove("hidden");
+  }
+
   // Tabs
   function activateTab(tabName) {
     const targetBtn = document.querySelector(`.tab[data-tab="${tabName}"]`);
@@ -267,6 +290,8 @@
     targetBtn.classList.add("active");
     targetBtn.setAttribute("aria-selected", "true");
     targetPanel.classList.add("active");
+    syncHeaderBreadcrumb(tabName);
+    closeMobileSidebar();
     try { sessionStorage.setItem("agy_active_tab", tabName); } catch {}
     return true;
   }
@@ -284,6 +309,14 @@
     });
   });
 
+  document.getElementById("mobile-menu-btn")?.addEventListener("click", openMobileSidebar);
+  document.getElementById("close-sidebar-btn")?.addEventListener("click", closeMobileSidebar);
+  document.getElementById("mobile-backdrop")?.addEventListener("click", closeMobileSidebar);
+  document.getElementById("sidebar-account-card")?.addEventListener("click", () => activateTab("accounts"));
+  document.getElementById("pipe-route-btn")?.addEventListener("click", () => activateTab("vpn"));
+  document.getElementById("pipe-google-btn")?.addEventListener("click", () => activateTab("diagnostics"));
+  document.getElementById("mobile-power-btn")?.addEventListener("click", () => activateTab("dashboard"));
+
   setInterval(() => {
     if (document.hidden) return;
     const activeTab = document.querySelector(".tab.active");
@@ -299,8 +332,10 @@
     const tabName = activeTab && activeTab.dataset ? activeTab.dataset.tab : "";
     if (tabName === "diagnostics") {
       refreshTraffic();
+    } else if (tabName === "dashboard") {
+      refreshTelemetrySummary();
     }
-  }, 4000);
+  }, 5000);
 
   async function refreshAll(opts = {}) {
     const forceQuota = Boolean(opts && opts.forceQuota === true);
@@ -440,9 +475,18 @@
     document.getElementById("version-badge").textContent = st.version || "v2";
     const sbVer = document.getElementById("sidebar-version-badge");
     if (sbVer) sbVer.textContent = st.version || "v2";
+    const osEl = document.getElementById("sidebar-os-label");
+    if (osEl) {
+      const asset = String(st.xray_asset || "").toLowerCase();
+      osEl.textContent = asset.includes("macos") || asset.includes("darwin")
+        ? "macOS"
+        : asset.includes("windows")
+        ? "Windows"
+        : asset.includes("linux")
+        ? "Linux"
+        : "";
+    }
 
-    const proxyBadge = document.getElementById("dash-proxy-badge");
-    const proxyStatusText = document.getElementById("dash-proxy-status-text");
     const proxyPortEl = document.getElementById("dash-proxy-port");
     const caCertEl = document.getElementById("dash-ca-cert");
     const agyPidsEl = document.getElementById("dash-agy-pids");
@@ -452,14 +496,24 @@
     const isBlocked = readiness.state === "blocked";
     const isConnecting = readiness.state === "connecting";
 
-    if (proxyBadge) {
-      proxyBadge.className = "dash-pill " + (isBlocked ? "is-error" : (isConnecting ? "is-secondary" : "is-primary"));
+    const appShellEl = document.getElementById("app-shell");
+    if (appShellEl) appShellEl.classList.toggle("engine-paused", !st.proxy_healthy || isBlocked);
+
+    const healthOrb = document.getElementById("dash-hero-health-orb");
+    const okIcon = document.getElementById("dash-hero-health-icon-ok");
+    const errIcon = document.getElementById("dash-hero-health-icon-err");
+    const connIcon = document.getElementById("dash-hero-health-icon-conn");
+    if (healthOrb) {
+      healthOrb.className = "health-status-orb " + (isBlocked ? "is-error" : (isConnecting ? "is-connecting" : "is-ok"));
+      const orbLabel = isBlocked
+        ? (readiness.reason || t("topbar.engineBlocked"))
+        : (isConnecting ? t("topbar.engineConnecting") : t("topbar.engineRunning"));
+      healthOrb.setAttribute("aria-label", orbLabel);
+      healthOrb.title = orbLabel;
     }
-    if (proxyStatusText) {
-      proxyStatusText.textContent = isBlocked
-        ? (st.proxy_healthy ? t("dash.ready.badgeBlocked") : t("dash.proxy.stopped"))
-        : (isConnecting ? t("dash.ready.badgeConnecting") : t("dash.proxy.running"));
-    }
+    if (okIcon) okIcon.classList.toggle("hidden", isBlocked || isConnecting);
+    if (errIcon) errIcon.classList.toggle("hidden", !isBlocked);
+    if (connIcon) connIcon.classList.toggle("hidden", !isConnecting);
     const inlineStatus = document.getElementById("dash-hero-inline-status");
     const inlineStatusText = document.getElementById("dash-hero-inline-text");
     if (inlineStatus) {
@@ -470,23 +524,45 @@
         ? (st.proxy_healthy ? t("dash.ready.badgeBlocked") : t("dash.proxy.stopped"))
         : (isConnecting ? t("dash.ready.badgeConnecting") : t("dash.proxy.active"));
     }
-    const sbLine = document.getElementById("sidebar-status-line");
-    const sbText = document.getElementById("sidebar-status-text");
-    if (sbLine) sbLine.classList.toggle("is-error", isBlocked);
-    if (sbText) {
-      sbText.textContent = isBlocked
-        ? (st.proxy_healthy ? t("dash.ready.badgeBlocked") : t("dash.proxy.stopped"))
-        : (isConnecting ? t("dash.ready.badgeConnecting") : t("dash.proxy.running"));
-    }
     const headerStatusPill = document.getElementById("header-status-pill");
     const headerStatusText = document.getElementById("header-status-text");
     if (headerStatusPill) {
       headerStatusPill.classList.toggle("is-error", isBlocked);
+      headerStatusPill.classList.toggle("is-connecting", isConnecting);
     }
     if (headerStatusText) {
       headerStatusText.textContent = isBlocked
+        ? (st.proxy_healthy ? t("topbar.engineBlocked") : t("topbar.engineStopped"))
+        : (isConnecting ? t("topbar.engineConnecting") : t("topbar.engineRunning"));
+    }
+    const mobBtn = document.getElementById("mobile-power-btn");
+    const mobTxt = document.getElementById("mobile-status-text");
+    if (mobBtn) mobBtn.classList.toggle("is-error", isBlocked);
+    if (mobTxt) {
+      mobTxt.textContent = isBlocked
         ? (st.proxy_healthy ? t("dash.ready.badgeBlocked") : t("dash.proxy.stopped"))
         : (isConnecting ? t("dash.ready.badgeConnecting") : t("dash.proxy.running"));
+    }
+    const pipeProxyPort = document.getElementById("pipe-proxy-port");
+    if (pipeProxyPort) pipeProxyPort.textContent = st.proxy_port ? `:${st.proxy_port}` : ":—";
+    const dashLogsPort = document.getElementById("dash-logs-port-label");
+    if (dashLogsPort) dashLogsPort.textContent = st.proxy_port ? `(:${st.proxy_port})` : "";
+    const pipeProxyIcon = document.getElementById("pipe-proxy-icon");
+    const pipeProxySub = document.getElementById("pipe-proxy-sub");
+    if (pipeProxyIcon) {
+      pipeProxyIcon.className = "pipe-icon " + (!st.proxy_healthy || !st.ca_ready ? "is-error" : "is-emerald");
+    }
+    if (pipeProxySub) {
+      if (!st.proxy_healthy) {
+        pipeProxySub.textContent = t("pipe.paused");
+        pipeProxySub.className = "pipe-sub is-error";
+      } else if (!st.ca_ready) {
+        pipeProxySub.textContent = t("pipe.caMissing");
+        pipeProxySub.className = "pipe-sub is-error";
+      } else {
+        pipeProxySub.textContent = t("pipe.caReady");
+        pipeProxySub.className = "pipe-sub is-emerald";
+      }
     }
     const heroOrb = document.getElementById("dash-hero-orb");
     if (heroOrb) {
@@ -497,12 +573,21 @@
     if (proxyPortEl) {
       proxyPortEl.textContent = st.proxy_port ? String(st.proxy_port) : "-";
     }
+    const caDot = document.getElementById("dash-ca-dot");
+    if (caDot) {
+      caDot.className = "status-dot-sm " + (st.ca_ready ? "is-active" : "is-error");
+    }
     if (caCertEl) {
-      caCertEl.textContent = st.ca_ready ? t("dash.proxy.ready") : t("dash.proxy.missing");
+      caCertEl.textContent = st.ca_ready ? t("dash.proxy.caTrusted") : t("dash.proxy.missing");
       caCertEl.className = "dash-metric-md " + (st.ca_ready ? "dash-text-primary" : "dash-text-error");
     }
     const pidCount = (st.app_pids || []).length;
     const unattachedCount = (st.unattached_pids || []).length;
+    const pipePidBadge = document.getElementById("pipe-pid-badge");
+    if (pipePidBadge) {
+      pipePidBadge.textContent = t(pidCount === 1 ? "dash.proxy.pidSingular" : "dash.proxy.pidPlural", { count: pidCount });
+      pipePidBadge.className = "pipe-chip " + (pidCount === 0 ? "is-muted" : (unattachedCount > 0 ? "is-error" : ""));
+    }
     if (agyPidsEl) {
       const pidLabel = t(pidCount === 1 ? "dash.proxy.pidSingular" : "dash.proxy.pidPlural", { count: pidCount });
       if (pidCount > 0 && unattachedCount > 0) {
@@ -519,7 +604,6 @@
     const launchBtnEl = document.getElementById("btn-app-launch");
     const launchLabelEl = document.getElementById("dash-agy-launch-label");
     if (launchBtnEl) {
-      launchBtnEl.classList.toggle("dash-btn-primary", !isBlocked);
       launchBtnEl.classList.toggle("dash-btn-danger-outline", isBlocked);
     }
     if (launchLabelEl) {
@@ -642,6 +726,7 @@
       antigravity_app: t("diag.items.antigravity_app"),
       unlockers: t("diag.items.unlockers"),
       xray: t("diag.items.xray"),
+      agy_shim_path: t("diag.items.agy_shim_path"),
     };
     const diags = st.diagnostics || [];
     const diagBody = document.getElementById("diag-body");
@@ -680,6 +765,10 @@
     }
 
     const allDiagOk = diags.length > 0 && diags.every((d) => d.ok);
+    const navDiagDot = document.getElementById("nav-diag-dot");
+    if (navDiagDot) {
+      navDiagDot.classList.toggle("is-bad", diags.length > 0 && !allDiagOk);
+    }
     const diagDot = document.getElementById("diag-footer-dot");
     const diagFooter = document.getElementById("diag-footer-status");
     if (diagDot) {
@@ -724,14 +813,19 @@
     if (spBtn) {
       spBtn.classList.toggle("hidden", sp.supported === false);
       spBtn.classList.toggle("dash-btn-active", !!sp.active);
+      spBtn.setAttribute("aria-checked", sp.active ? "true" : "false");
     }
     if (spText) {
       spText.textContent = sp.active ? t("dash.proxy.toggleOn") : t("dash.proxy.toggleOff");
+    }
+    if (typeof renderNotificationsPopover === "function") {
+      renderNotificationsPopover();
     }
   }
 
   let activeProtoFilter = "all";
   let dashProtoFilter = "all";
+  let dashSearchQuery = "";
   let poolSearchQuery = "";
 
   function normalizeProto(proto) {
@@ -757,15 +851,33 @@
   }
 
   function applyDashPoolFilters() {
-    const rows = document.querySelectorAll("#dash-vpn-pool-tbody tr[data-proto]");
+    const rows = document.querySelectorAll("#dash-vpn-pool-tbody .node-row[data-proto]");
+    let visible = 0;
     rows.forEach((row) => {
-      const matchesProto = dashProtoFilter === "all" || row.dataset.proto === dashProtoFilter;
-      row.classList.toggle("hidden", !matchesProto);
+      const proto = row.dataset.proto || "";
+      const ping = Number(row.dataset.ping || 0);
+      const matchesSearch = !dashSearchQuery || row.textContent.toLowerCase().includes(dashSearchQuery);
+      let matchesChip = true;
+      if (dashProtoFilter === "fast") matchesChip = ping > 0 && ping < 250;
+      else if (dashProtoFilter !== "all") matchesChip = proto === dashProtoFilter;
+      const show = matchesSearch && matchesChip;
+      row.classList.toggle("hidden", !show);
+      if (show) visible++;
     });
+    const container = document.getElementById("dash-vpn-pool-tbody");
+    const emptyEl = container?.querySelector(".js-dash-filter-empty");
+    if (emptyEl) emptyEl.classList.toggle("hidden", visible > 0 || rows.length === 0);
+  }
+
+  function pingTier(pingMs) {
+    if (!pingMs || pingMs <= 0) return { cls: "is-none", bars: 0, barCls: "" };
+    if (pingMs < 250) return { cls: "is-good", bars: 3, barCls: "is-on-good" };
+    if (pingMs < 600) return { cls: "is-mid", bars: 2, barCls: "is-on-mid" };
+    return { cls: "is-bad", bars: 1, barCls: "is-on-bad" };
   }
 
   function renderNodeFlag(srv) {
-    const cc = String(srv.country_code || "").toUpperCase() || (String(srv.name || "").match(/^([A-Z]{2})\b/) || [])[1] || "";
+    const cc = String(srv?.country_code || "").toUpperCase() || (String(srv?.name || "").match(/^([A-Z]{2})\b/) || [])[1] || "";
     if (cc === "US") {
       return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#B22234"/><path d="M0 2H20M0 5H20M0 8H20M0 11H20" stroke="#FFFFFF" stroke-width="1.2"/><rect width="9" height="7" fill="#3C3B6E"/></svg>`;
     }
@@ -781,7 +893,40 @@
     if (cc === "GB" || cc === "UK") {
       return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#012169"/><path d="M0 0L20 14M20 0L0 14" stroke="#FFF" stroke-width="2.2"/><path d="M0 0L20 14M20 0L0 14" stroke="#C8102E" stroke-width="1"/><path d="M10 0V14M0 7H20" stroke="#FFF" stroke-width="3.6"/><path d="M10 0V14M0 7H20" stroke="#C8102E" stroke-width="2"/></svg>`;
     }
-    return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" rx="2" fill="#1C263B"/><circle cx="10" cy="7" r="3.5" fill="none" stroke="#4EDEA3" stroke-width="1.2"/></svg>`;
+    if (cc === "FR") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="6.7" height="14" fill="#002395"/><rect x="6.7" width="6.6" height="14" fill="#FFFFFF"/><rect x="13.3" width="6.7" height="14" fill="#ED2939"/></svg>`;
+    }
+    if (cc === "FI") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#FFFFFF"/><rect x="5.5" width="3.5" height="14" fill="#003580"/><rect y="5.2" width="20" height="3.6" fill="#003580"/></svg>`;
+    }
+    if (cc === "SE") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#006AA7"/><rect x="5.5" width="3" height="14" fill="#FECC00"/><rect y="5.5" width="20" height="3" fill="#FECC00"/></svg>`;
+    }
+    if (cc === "CH") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#D52B1E"/><rect x="8.5" y="3" width="3" height="8" fill="#FFF"/><rect x="6" y="5.5" width="8" height="3" fill="#FFF"/></svg>`;
+    }
+    if (cc === "PL") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="7" fill="#FFFFFF"/><rect y="7" width="20" height="7" fill="#DC143C"/></svg>`;
+    }
+    if (cc === "JP") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#FFFFFF"/><circle cx="10" cy="7" r="3.8" fill="#BC002D"/></svg>`;
+    }
+    if (cc === "SG") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="7" fill="#EF3340"/><rect y="7" width="20" height="7" fill="#FFFFFF"/><circle cx="4.5" cy="3.5" r="2.2" fill="#FFF"/><circle cx="5.4" cy="3.5" r="1.9" fill="#EF3340"/></svg>`;
+    }
+    if (cc === "RU") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.7" fill="#FFFFFF"/><rect y="4.7" width="20" height="4.7" fill="#0039A6"/><rect y="9.4" width="20" height="4.6" fill="#D52B1E"/></svg>`;
+    }
+    if (cc === "TR") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" fill="#E30A17"/><circle cx="8" cy="7" r="3.4" fill="#FFF"/><circle cx="9.1" cy="7" r="2.7" fill="#E30A17"/></svg>`;
+    }
+    if (cc === "IR") {
+      return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="4.7" fill="#239F40"/><rect y="4.7" width="20" height="4.7" fill="#FFFFFF"/><rect y="9.4" width="20" height="4.6" fill="#DA0000"/></svg>`;
+    }
+    if (/^[A-Z]{2}$/.test(cc)) {
+      return `<span class="node-flag-fallback" aria-hidden="true">${esc(cc)}</span>`;
+    }
+    return `<svg class="dash-flag-svg" viewBox="0 0 20 14" aria-hidden="true"><rect width="20" height="14" rx="2" fill="#181a22"/><circle cx="10" cy="7" r="3.5" fill="none" stroke="#10b981" stroke-width="1.2"/></svg>`;
   }
 
   function renderPool(pool) {
@@ -815,7 +960,7 @@
         const cc = s.country_code || "-";
         const pingMs = Number(s.latency_ms || 0);
         const pingText = pingMs ? `${pingMs} ms` : "-";
-        const pingClass = !pingMs ? "vpn-cell-outline" : (pingMs < 1000 ? "vpn-cell-primary" : "vpn-cell-secondary");
+        const pingClass = !pingMs ? "vpn-cell-outline" : (pingMs < 250 ? "vpn-cell-primary" : (pingMs < 600 ? "vpn-cell-secondary" : "vpn-cell-bad"));
         const speedText = formatSpeed(s.speed_kbps);
         const speedClass = isActive && s.speed_kbps ? "vpn-cell-primary" : "vpn-cell-on";
         return `<tr data-proto="${esc(protoNorm)}" class="${isActive ? "is-active-row" : ""}">
@@ -833,7 +978,7 @@
           <td><span class="vpn-state-pill">${esc(state)}</span></td>
           <td class="vpn-td-right">
             <div class="vpn-row-actions">
-              <button type="button" class="vpn-btn-use ${isActive ? "is-active" : ""}" data-switch-idx="${i}">${esc(isActive ? t("btn.active") : t("btn.use"))}</button>
+              <button type="button" class="vpn-btn-use ${isActive ? "is-active" : ""}" data-switch-idx="${i}" ${isActive ? `title="${esc(t("vpn.btn.disconnect"))}" aria-pressed="true"` : `aria-pressed="false"`}>${esc(isActive ? t("btn.active") : t("btn.use"))}</button>
               <button type="button" class="vpn-btn-copy-icon" data-copy-link="${esc(s.link)}" title="${esc(t("vpn.pool.copyLinkTitle"))}" aria-label="${esc(t("vpn.pool.copyLinkTitle"))}">
                 <svg class="vpn-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
@@ -870,57 +1015,97 @@
         toast(t("vpn.pool.copiedLink"));
       });
     });
-    tbody.querySelectorAll("[data-switch-idx]").forEach((b) => {
-      b.addEventListener("click", async () => {
-        try {
-          await api("/api/vpn/switch", { method: "POST", body: JSON.stringify({ index: Number(b.dataset.switchIdx) }) });
+    async function handlePoolNodeToggle(btn, idx) {
+      if (!btn || btn.disabled) return;
+      const wasActive = btn.classList.contains("is-active");
+      btn.disabled = true;
+      try {
+        if (wasActive) {
+          monitorState.userInitiatedVpnDisconnect = true;
+          await api("/api/vpn/disconnect", { method: "POST" });
+          window.__lastIPReport = null;
+          window.__lastExitOrg = "";
+          toast(t("vpn.pool.disconnected"));
+          await refreshAll();
+          runEndpointProbe();
+        } else {
+          await api("/api/vpn/switch", { method: "POST", body: JSON.stringify({ index: idx }) });
+          window.__lastIPReport = null;
+          window.__lastExitOrg = "";
           toast(t("vpn.pool.switched"));
-          refreshAll();
-        } catch (e) { toast(e.message, true); }
-      });
+          await refreshAll();
+        }
+      } catch (e) {
+        if (wasActive) monitorState.userInitiatedVpnDisconnect = false;
+        toast(e.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    tbody.querySelectorAll("[data-switch-idx]").forEach((b) => {
+      b.addEventListener("click", () => handlePoolNodeToggle(b, Number(b.dataset.switchIdx)));
     });
 
-    // Dashboard Minimal VPN Pool
+    // Dashboard Minimal VPN Pool (sorted by ping ascending, keeping original switch index)
+    const navNodeBadge = document.getElementById("nav-node-badge");
+    if (navNodeBadge) navNodeBadge.textContent = String(servers.length);
+    const dashAllChip = document.querySelector('#dash-vpn-filter-chips [data-dash-chip="all"]');
+    if (dashAllChip) dashAllChip.textContent = t("dash.pool.chipAll", { count: servers.length });
+
     const dashCountEl = document.getElementById("dash-pool-count");
     if (dashCountEl && !dashCountEl.classList.contains("is-running")) {
       const countLabel = t(servers.length === 1 ? "dash.pool.nodesReadySingular" : "dash.pool.nodesReadyPlural", { count: servers.length });
-      dashCountEl.textContent = `• ${countLabel}`;
+      dashCountEl.textContent = countLabel;
     }
     const dashTbody = document.getElementById("dash-vpn-pool-tbody");
     if (dashTbody) {
       if (!servers.length) {
-        dashTbody.innerHTML = `<tr class="dash-empty-row"><td colspan="4">${esc(t("dash.pool.empty"))}</td></tr>`;
+        dashTbody.innerHTML = `<div class="empty-state">${esc(t("dash.pool.empty"))}</div>`;
       } else {
-        dashTbody.innerHTML = servers.map((s, i) => {
-          const isActive = i === activeIdx && running;
+        const ranked = servers.map((s, idx) => ({ s, idx })).sort((a, b) => {
+          const ap = Number(a.s.latency_ms || 0);
+          const bp = Number(b.s.latency_ms || 0);
+          if (ap > 0 && bp > 0) return ap - bp;
+          if (ap > 0) return -1;
+          if (bp > 0) return 1;
+          return a.idx - b.idx;
+        });
+        dashTbody.innerHTML = ranked.map(({ s, idx }) => {
+          const isActive = idx === activeIdx && running;
           const protoRaw = s.protocol || "-";
           const protoNorm = normalizeProto(protoRaw);
           const pingMs = Number(s.latency_ms || 0);
           const pingText = pingMs ? `${pingMs} ms` : "-";
-          const pingColor = !pingMs ? "#94A3B8" : (pingMs < 1000 ? "#4EDEA3" : "#F59E0B");
-          return `<tr data-proto="${esc(protoNorm)}" class="${isActive ? "is-active-row" : ""}">
-            <td class="dash-node-name" title="${esc(s.name || s.link)}">
-              <div class="dash-node-cell">
-                ${renderNodeFlag(s)}
-                <span class="dash-node-name-text">${esc(s.name || s.link)}</span>
+          const pt = pingTier(pingMs);
+          const cc = s.country_code || "";
+          return `<div class="node-row ${isActive ? "is-active-row" : ""}" data-proto="${esc(protoNorm)}" data-ping="${pingMs}">
+            <div class="node-row-left">
+              ${renderNodeFlag(s)}
+              <div class="node-row-meta">
+                <div class="node-row-name" title="${esc(s.name || s.link)}">${esc(s.name || s.link)}</div>
+                <div class="node-row-sub">
+                  <span class="dash-proto-pill">${esc(protoRaw)}</span>
+                  ${cc ? `<span class="node-row-cc">${esc(cc)}</span>` : ""}
+                </div>
               </div>
-            </td>
-            <td class="dash-node-proto"><span class="dash-proto-pill">${esc(protoRaw)}</span></td>
-            <td class="dash-node-ping" style="color:${pingColor}">${esc(pingText)}</td>
-            <td class="dash-td-right">
-              <button type="button" class="dash-use-btn ${isActive ? "is-active" : ""}" data-dash-switch-idx="${i}">${esc(isActive ? t("btn.active") : t("btn.use"))}</button>
-            </td>
-          </tr>`;
-        }).join("");
+            </div>
+            <div class="node-row-right">
+              <div class="ping-signal-wrap">
+                <div class="signal-bars" title="${esc(pingText)}">
+                  <span class="signal-bar ${pt.bars >= 1 ? pt.barCls : ""}"></span>
+                  <span class="signal-bar ${pt.bars >= 2 ? pt.barCls : ""}"></span>
+                  <span class="signal-bar ${pt.bars >= 3 ? pt.barCls : ""}"></span>
+                </div>
+                <span class="node-ping-val ${pt.cls}">${esc(pingText)}</span>
+              </div>
+              <button type="button" class="dash-use-btn ${isActive ? "is-active" : ""}" data-dash-switch-idx="${idx}" ${isActive ? `title="${esc(t("vpn.btn.disconnect"))}" aria-pressed="true"` : `aria-pressed="false"`}>${esc(isActive ? t("btn.active") : t("btn.use"))}</button>
+            </div>
+          </div>`;
+        }).join("") + `<div class="empty-state hidden js-dash-filter-empty">${esc(t("dash.pool.noMatch"))}</div>`;
 
         dashTbody.querySelectorAll("[data-dash-switch-idx]").forEach((b) => {
-          b.addEventListener("click", async () => {
-            try {
-              await api("/api/vpn/switch", { method: "POST", body: JSON.stringify({ index: Number(b.dataset.dashSwitchIdx) }) });
-              toast(t("vpn.pool.switched"));
-              refreshAll();
-            } catch (e) { toast(e.message, true); }
-          });
+          b.addEventListener("click", () => handlePoolNodeToggle(b, Number(b.dataset.dashSwitchIdx)));
         });
       }
       applyDashPoolFilters();
@@ -1024,6 +1209,14 @@
 
     const dashAcctList = document.getElementById("dash-accounts-list");
     const dashAcctStatus = document.getElementById("dash-account-status");
+    const dashAcctCount = document.getElementById("dash-accounts-count");
+    const sbAvatar = document.getElementById("sidebar-user-avatar");
+    const sbName = document.getElementById("sidebar-active-user");
+    const pipeUserSub = document.getElementById("pipe-user-sub");
+    if (dashAcctCount) dashAcctCount.textContent = String(accounts.length);
+    if (sbAvatar) sbAvatar.textContent = isSignedIn && displayName ? displayName.charAt(0).toUpperCase() : "-";
+    if (sbName) sbName.textContent = isSignedIn ? (displayName || displayEmail) : t("dash.accounts.none");
+    if (pipeUserSub) pipeUserSub.textContent = isSignedIn ? (displayName || displayEmail) : "—";
     if (dashAcctStatus) {
       dashAcctStatus.textContent = isSignedIn
         ? t("dash.accounts.signedInAs", { name: displayName || displayEmail })
@@ -1031,25 +1224,33 @@
     }
     if (dashAcctList) {
       if (accounts.length === 0) {
-        dashAcctList.innerHTML = `<div class="dash-empty-acct">${esc(t("dash.accounts.empty"))}</div>`;
+        dashAcctList.innerHTML = `<div class="empty-state">${esc(t("dash.accounts.empty"))}</div>`;
       } else {
         dashAcctList.innerHTML = accounts.map((a) => {
           const initial = (a.name || a.email || "?").charAt(0).toUpperCase();
-          const dashPills = renderDashQuotaPills(a.quota);
+          const tierPill = (a.quota && a.quota.tier && a.quota.tier.name)
+            ? `<span class="acct-tier-mini ${a.quota.tier.paid ? "is-paid" : ""}">${esc(a.quota.tier.name)}</span>`
+            : "";
+          const quotaBars = renderDashQuotaBars(a.quota);
+          const warnBox = renderDashAccountWarningBox(a.quota);
           const isSwitching = switchingAccountName !== null && a.name === switchingAccountName;
-          return `<div class="dash-acct-row">
-          <div class="dash-acct-left">
-            <div class="dash-acct-avatar ${a.active ? "is-active" : ""}">${esc(initial)}</div>
-            <div class="dash-acct-info">
-              <div class="dash-acct-name-row">
-                <span class="dash-acct-name">${esc(a.name)}</span>
-                ${a.active ? `<span class="dash-acct-active-tag"><span class="dash-acct-active-dot"></span>${esc(t("acct.active"))}</span>` : ""}
+          return `<div class="dash-acct-card ${a.active ? "is-active" : ""}">
+          <div class="dash-acct-head">
+            <div class="dash-acct-left">
+              <div class="dash-acct-avatar ${a.active ? "is-active" : ""}">${esc(initial)}</div>
+              <div class="dash-acct-info">
+                <div class="dash-acct-name-row">
+                  <span class="dash-acct-name">${esc(a.name)}</span>
+                  ${a.active ? `<span class="dash-acct-active-tag"><span class="dash-acct-active-dot"></span>${esc(t("acct.active"))}</span>` : ""}
+                  ${tierPill}
+                </div>
+                <span class="dash-acct-email">${esc(a.email || "-")}</span>
               </div>
-              <span class="dash-acct-email">${esc(a.email || "-")}</span>
-              ${dashPills}
             </div>
+            <button type="button" class="dash-acct-btn ${a.active ? "is-active" : ""} ${isSwitching ? "is-switching" : ""}" aria-busy="${isSwitching ? "true" : "false"}" data-dash-acct-switch="${esc(a.name)}">${renderSwitchButtonMarkup(a.active, isSwitching)}</button>
           </div>
-          <button type="button" class="dash-acct-btn ${a.active ? "is-active" : ""} ${isSwitching ? "is-switching" : ""}" aria-busy="${isSwitching ? "true" : "false"}" data-dash-acct-switch="${esc(a.name)}">${renderSwitchButtonMarkup(a.active, isSwitching)}</button>
+          ${quotaBars}
+          ${warnBox}
         </div>`;
         }).join("");
 
@@ -1059,7 +1260,22 @@
             await switchAccountProfile(b.dataset.dashAcctSwitch);
           });
         });
+        dashAcctList.querySelectorAll(".js-dash-acct-warn-btn").forEach((b) => {
+          b.addEventListener("click", () => {
+            const action = b.dataset.action;
+            if (action === "refresh") {
+              document.getElementById("btn-refresh-quota")?.click();
+            } else if (action === "vpn") {
+              activateTab("vpn");
+            } else {
+              activateTab("accounts");
+            }
+          });
+        });
       }
+    }
+    if (typeof renderNotificationsPopover === "function") {
+      renderNotificationsPopover();
     }
 
     const tbody = document.getElementById("accounts-body");
@@ -1132,6 +1348,7 @@
   // Event bindings
   document.getElementById("btn-refresh").addEventListener("click", () => refreshAll({ forceQuota: true }));
   document.getElementById("btn-shutdown").addEventListener("click", async () => {
+    if (!window.confirm(t("topbar.shutdownConfirm"))) return;
     monitorState.userInitiatedShutdown = true;
     try {
       await api("/api/shutdown", { method: "POST" });
@@ -1141,6 +1358,19 @@
       monitorState.userInitiatedShutdown = false;
       toast(e.message, true);
     }
+  });
+  document.getElementById("btn-copy-proxy-addr")?.addEventListener("click", async () => {
+    const port = window.__lastStatus?.proxy_port;
+    if (!port) return;
+    const addr = `127.0.0.1:${port}`;
+    await copyText(addr);
+    toast(t("dash.proxy.copiedAddr", { addr }));
+  });
+  document.getElementById("btn-copy-exit-ip")?.addEventListener("click", async () => {
+    const ip = window.__lastExitIP;
+    if (!ip) return;
+    await copyText(ip);
+    toast(t("dash.vpn.copiedIp"));
   });
   document.getElementById("btn-proxy-enable").addEventListener("click", async () => {
     try { await api("/api/proxy/enable", { method: "POST", body: JSON.stringify({ launch: false }) }); toast(t("toast.proxyEnabled")); refreshAll(); } catch (e) { toast(e.message, true); }
@@ -1294,13 +1524,43 @@
     if (dashExitLat) {
       const lat = Number(res.latency_ms || 0);
       dashExitLat.textContent = lat ? `${lat} ms` : "-";
-      dashExitLat.className = "dash-ping-badge" + (lat && lat < 800 ? " is-good" : "");
+      dashExitLat.className = "dash-ping-badge mono tabular " + (!lat ? "" : (lat < 380 ? "is-good" : (lat < 800 ? "is-warn" : "is-bad")));
+      const bar = document.getElementById("dash-exit-latency-bar");
+      if (bar) {
+        const pct = lat ? Math.min(100, Math.max(10, Math.round((lat / 1200) * 100))) : 0;
+        bar.style.width = `${pct}%`;
+        bar.className = "latency-fill " + (lat < 380 ? "" : (lat < 800 ? "is-warn" : "is-bad"));
+      }
+      const pipeLat = document.getElementById("pipe-latency-pill");
+      if (pipeLat) pipeLat.textContent = lat ? `${lat}ms` : "—";
     }
     if (dashExitOrg) {
       const countryName = geo.country || geo.country_code || t("probe.unknown");
       const countryStr = cc ? `${countryName} (${cc})` : countryName;
-      window.__lastExitOrg = flag ? `${flag} ${countryStr}` : countryStr;
-      dashExitOrg.textContent = window.__lastExitOrg;
+      window.__lastExitOrg = countryStr;
+      dashExitOrg.textContent = countryStr;
+      const flagWrap = document.getElementById("dash-exit-flag");
+      if (flagWrap) flagWrap.innerHTML = cc ? renderNodeFlag({ country_code: cc }) : "";
+      const pipeFlag = document.getElementById("pipe-flag");
+      if (pipeFlag && cc) pipeFlag.innerHTML = renderNodeFlag({ country_code: cc });
+      const sbRoute = document.getElementById("sidebar-route-text");
+      if (sbRoute) {
+        const routePrefix = window.__dashVpnRunning ? t("sidebar.routeVpn") : t("sidebar.routeDirect");
+        sbRoute.textContent = cc ? `${routePrefix} · ${cc}` : routePrefix;
+      }
+    }
+    const pipeIpSub = document.getElementById("pipe-ip-sub");
+    if (pipeIpSub) pipeIpSub.textContent = geo.ip || t("dash.vpn.notProbed");
+    const pipeRouteTitle = document.getElementById("pipe-route-title");
+    if (pipeRouteTitle) pipeRouteTitle.textContent = window.__dashVpnRunning ? t("dash.vpn.vpnExit") : t("dash.vpn.directExit");
+    const pipeGoogleStatus = document.getElementById("pipe-google-status");
+    const pipeGoogleIcon = document.getElementById("pipe-google-icon");
+    if (pipeGoogleStatus) {
+      pipeGoogleStatus.textContent = probeKeys.length ? `${okCount}/${probeKeys.length} OK` : st.toUpperCase();
+      pipeGoogleStatus.className = "pipe-sub mono " + (probeKeys.length && okCount === probeKeys.length ? "is-emerald" : "is-error");
+    }
+    if (pipeGoogleIcon) {
+      pipeGoogleIcon.className = "pipe-icon " + (probeKeys.length && okCount === probeKeys.length ? "is-emerald" : "is-error");
     }
     const dashProviderEl = document.getElementById("dash-exit-provider");
     if (dashProviderEl) {
@@ -1347,10 +1607,27 @@
     }
   }
 
+  let endpointProbeInFlight = false;
   async function runEndpointProbe() {
+    if (endpointProbeInFlight) return;
+    endpointProbeInFlight = true;
     const out = document.getElementById("ip-report");
     const diagBadgeText = document.getElementById("diag-probe-badge-text");
     const diagGeo = document.getElementById("diag-probe-geo");
+    const probeBtns = [
+      document.getElementById("btn-check-ip"),
+      document.getElementById("btn-reprobe"),
+      document.getElementById("btn-dash-reprobe"),
+    ].filter(Boolean);
+    const savedHtml = probeBtns.map((b) => b.innerHTML);
+    probeBtns.forEach((b) => {
+      b.disabled = true;
+      b.classList.add("is-loading");
+      b.setAttribute("aria-busy", "true");
+      b.innerHTML = `<span class="btn-spinner" aria-hidden="true"></span><span>${esc(t("diag.probeProbing"))}</span>`;
+    });
+    const exitBox = document.querySelector(".exit-ip-box");
+    if (exitBox) exitBox.classList.add("is-probing");
     if (out) out.textContent = t("diag.probeProbing");
     if (diagBadgeText) diagBadgeText.textContent = t("diag.probeProbing");
     if (diagGeo) diagGeo.textContent = t("diag.probeProbingDesc");
@@ -1359,6 +1636,15 @@
       renderIPReport(res);
     } catch (e) {
       renderIPReport({ error: e.message });
+    } finally {
+      endpointProbeInFlight = false;
+      if (exitBox) exitBox.classList.remove("is-probing");
+      probeBtns.forEach((b, i) => {
+        b.disabled = false;
+        b.classList.remove("is-loading");
+        b.setAttribute("aria-busy", "false");
+        b.innerHTML = savedHtml[i];
+      });
     }
   }
 
@@ -1489,13 +1775,33 @@
     });
   }
 
-  document.getElementById("scan-mode").addEventListener("change", (e) => {
-    document.getElementById("scan-input").classList.toggle("hidden", e.target.value !== "paste");
-    document.getElementById("scan-source").classList.toggle("hidden", e.target.value !== "free");
+  function syncScanModeUI(mode) {
+    const inputEl = document.getElementById("scan-input");
+    const sourceWrap = document.getElementById("scan-source-wrap");
+    const sourceEl = document.getElementById("scan-source");
+    if (inputEl) inputEl.classList.toggle("hidden", mode !== "paste");
+    if (sourceWrap) sourceWrap.classList.toggle("hidden", mode !== "free");
+    else if (sourceEl) sourceEl.classList.toggle("hidden", mode !== "free");
+    document.querySelectorAll("#scan-mode-segment [data-scan-mode]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.scanMode === mode);
+    });
+  }
+  document.querySelectorAll("#scan-mode-segment [data-scan-mode]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sel = document.getElementById("scan-mode");
+      if (!sel) return;
+      sel.value = btn.dataset.scanMode;
+      sel.dispatchEvent(new Event("change"));
+    });
   });
+  document.getElementById("scan-mode").addEventListener("change", (e) => {
+    syncScanModeUI(e.target.value);
+  });
+  syncScanModeUI(document.getElementById("scan-mode").value);
   function updateScanProgress(state, done, total, okCount, errMsg) {
     const progressEl = document.getElementById("scan-progress");
     const barEl = document.getElementById("scan-progress-bar");
+    const pctEl = document.getElementById("scan-progress-pct");
     const dashCountEl = document.getElementById("dash-pool-count");
     const dashScanText = document.getElementById("dash-scan-btn-text");
     const isRunning = state === "running";
@@ -1530,6 +1836,7 @@
     if (barEl) {
       const pct = total > 0 ? Math.min(100, Math.max(0, Math.round((done / total) * 100))) : 0;
       barEl.style.width = `${pct}%`;
+      if (pctEl) pctEl.textContent = `${pct}%`;
     }
   }
 
@@ -2715,6 +3022,7 @@
 
   function updateNotifButton() {
     const btn = document.getElementById("btn-notif-toggle");
+    const stateEl = document.getElementById("notif-browser-state");
     if (!btn) return;
     if (!notifSupported()) {
       btn.classList.add("hidden");
@@ -2725,10 +3033,13 @@
     btn.classList.toggle("is-notif-off", perm === "denied");
     if (perm === "granted") {
       btn.title = t("notif.btnEnabled");
+      if (stateEl) stateEl.textContent = t("topbar.alertsBrowserOn");
     } else if (perm === "denied") {
       btn.title = t("notif.btnBlocked");
+      if (stateEl) stateEl.textContent = t("topbar.alertsBrowserBlocked");
     } else {
       btn.title = t("notif.btnDefault");
+      if (stateEl) stateEl.textContent = t("topbar.alertsBrowserOff");
     }
   }
 
@@ -3216,6 +3527,7 @@
       pollIPHealth();
       refreshLogs();
       refreshTraffic();
+      refreshTelemetrySummary();
       api("/api/vpn/scan/status").then((s) => {
         if (s?.state === "running") {
           updateScanProgress("running", s.completed || 0, s.total || 0, s.ok_count || 0);
@@ -3227,18 +3539,384 @@
     }
   }
 
+  function renderDashQuotaBars(quota) {
+    if (!quota || quota.reauth_required || !quota.groups || quota.groups.length === 0) return "";
+    const items = [];
+    for (const g of quota.groups) {
+      const shortName = g.id === "gemini" ? "Gem" : (g.id === "third_party" ? "C/G" : (g.name || g.id));
+      for (const b of (g.buckets || [])) {
+        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        const cls = quotaLevelClass(pct);
+        const win = b.window ? ` ${b.window}` : "";
+        const cd = formatResetCountdown(b.reset_at);
+        items.push(`<div class="dash-quota-bar-item" ${cd ? `title="${esc(t("acct.resetIn", { time: cd }))}"` : ""}>
+          <div class="dash-quota-bar-top">
+            <span class="dash-quota-bar-label">${esc(shortName + win)}</span>
+            <span class="dash-quota-bar-pct">${pct}%</span>
+          </div>
+          <div class="dash-quota-track"><div class="dash-quota-fill ${cls}" style="width:${pct}%"></div></div>
+        </div>`);
+      }
+    }
+    if (items.length === 0) return "";
+    return `<div class="dash-quota-grid">${items.join("")}</div>`;
+  }
+
+  function renderDashAccountWarningBox(quota) {
+    if (!quota) return "";
+    if (quota.reauth_required) {
+      return `<div class="dash-acct-warn-box is-error">
+        <span class="dash-acct-warn-text">⚠ ${esc(t("acct.reauthRequired"))}</span>
+        <button type="button" class="dash-acct-warn-btn js-dash-acct-warn-btn" data-action="accounts">${esc(t("dash.accounts.reauthAction"))}</button>
+      </div>`;
+    }
+    const issue = quotaRefreshIssue(quota);
+    if (issue) {
+      const text = issue.deferred ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
+      return `<div class="dash-acct-warn-box" title="${esc(issue.raw)}">
+        <span class="dash-acct-warn-text">⚠ ${esc(text)}</span>
+        <button type="button" class="dash-acct-warn-btn js-dash-acct-warn-btn" data-action="refresh">${esc(t("dash.accounts.refresh"))}</button>
+      </div>`;
+    }
+    if (needsVerificationWarning(quota)) {
+      return `<div class="dash-acct-warn-box">
+        <span class="dash-acct-warn-text">⚠ ${esc(t("acct.verifyWarning"))}</span>
+        <button type="button" class="dash-acct-warn-btn js-dash-acct-warn-btn" data-action="vpn">${esc(t("dash.accounts.fixRoute"))}</button>
+      </div>`;
+    }
+    return "";
+  }
+
+  function collectActiveNotices() {
+    const notices = [];
+    const st = window.__lastStatus || {};
+    const ipRes = window.__lastIPReport || null;
+    const rt = st.vpn_runtime || {};
+    const unlockerDiag = (st.diagnostics || []).find((d) => d.name === "unlockers" && !d.ok);
+
+    if (st.proxy_healthy === false) {
+      notices.push({
+        level: "error",
+        title: t("dash.alert.proxyStoppedTitle"),
+        body: t("dash.alert.proxyStoppedDesc"),
+        action: t("dash.proxy.enable"),
+        run: () => document.getElementById("btn-proxy-enable")?.click(),
+      });
+    }
+    if (unlockerDiag) {
+      notices.push({
+        level: "error",
+        title: t("dash.alert.unlockersTitle"),
+        body: t("dash.alert.unlockersDesc", { detail: unlockerDiag.summary || "agunlocker" }),
+        action: t("dash.alert.cleanUnlockers"),
+        run: async () => {
+          try {
+            await api("/api/diagnostics/resolve-unlockers", { method: "POST" });
+            toast(t("diag.unlockersCleaned"));
+            await refreshAll();
+          } catch (e) { toast(e.message, true); }
+        },
+      });
+    }
+    if (ipRes && (ipRes.status === "blocked" || ipRes.geo?.is_restricted)) {
+      const ipInfo = ipRes.geo?.ip ? `${ipRes.geo.ip} (${ipRes.geo.country_code || "-"})` : t("dash.alert.currentIp");
+      notices.push({
+        level: "error",
+        title: t("dash.alert.dirtyIpTitle"),
+        body: t("dash.alert.dirtyIpDesc", { ip: ipInfo }),
+        action: t("dash.vpn.wizard"),
+        run: () => document.getElementById("btn-start-wizard")?.click(),
+      });
+    } else if (rt.last_error && !rt.running) {
+      notices.push({
+        level: "error",
+        title: t("dash.alert.vpnErrTitle"),
+        body: rt.last_error,
+        action: t("nav.vpn"),
+        run: () => activateTab("vpn"),
+      });
+    }
+
+    const accts = window.__lastAccounts?.accounts || [];
+    let acctWarnCount = 0;
+    for (const a of accts) {
+      const q = a.quota;
+      if (!q) continue;
+      if (q.reauth_required) {
+        acctWarnCount++;
+        notices.push({
+          level: "error",
+          title: a.name,
+          body: t("acct.reauthRequired"),
+          action: t("dash.accounts.reauthAction"),
+          run: () => activateTab("accounts"),
+        });
+      } else {
+        const issue = quotaRefreshIssue(q);
+        if (issue) {
+          acctWarnCount++;
+          notices.push({
+            level: "warn",
+            title: a.name,
+            body: issue.display,
+            action: t("dash.accounts.refresh"),
+            run: () => document.getElementById("btn-refresh-quota")?.click(),
+          });
+        } else if (needsVerificationWarning(q)) {
+          acctWarnCount++;
+          notices.push({
+            level: "warn",
+            title: a.name,
+            body: t("acct.verifyWarning"),
+            action: t("dash.accounts.fixRoute"),
+            run: () => activateTab("vpn"),
+          });
+        }
+      }
+    }
+    return { notices, acctWarnCount };
+  }
+
+  function renderNotificationsPopover() {
+    const { notices, acctWarnCount } = collectActiveNotices();
+    const warnBadge = document.getElementById("nav-account-warn");
+    if (warnBadge) {
+      warnBadge.textContent = String(acctWarnCount);
+      warnBadge.classList.toggle("hidden", acctWarnCount === 0);
+    }
+    const dot = document.getElementById("notif-dot");
+    if (dot) dot.classList.toggle("hidden", notices.length === 0);
+
+    const listEl = document.getElementById("notif-list");
+    if (!listEl) return;
+    if (notices.length === 0) {
+      listEl.innerHTML = `<div class="notif-empty">${esc(t("topbar.alertsEmpty"))}</div>`;
+      return;
+    }
+    listEl.innerHTML = notices.map((n, i) => `
+      <div class="notif-item ${n.level === "error" ? "is-error" : ""}">
+        <div class="notif-item-top">
+          <span class="notif-item-title">${esc(n.title)}</span>
+          <button type="button" class="notif-item-action" data-notif-idx="${i}">${esc(n.action)}</button>
+        </div>
+        <p class="notif-item-body">${esc(n.body)}</p>
+      </div>
+    `).join("");
+    listEl.querySelectorAll("[data-notif-idx]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const n = notices[Number(btn.dataset.notifIdx)];
+        document.getElementById("notif-popover")?.classList.add("hidden");
+        if (n && n.run) n.run();
+      });
+    });
+  }
+
+  // Real Traffic Sparkline & Live Logs Drawer
+  let telemetryInFlight = false;
+  function renderSparklineFromEntries(entries) {
+    const lineEl = document.getElementById("spark-line");
+    const areaEl = document.getElementById("spark-area");
+    if (!lineEl || !areaEl) return;
+    const w = 180, h = 40;
+    const slice = (entries || []).slice(-24);
+    if (slice.length < 2) {
+      lineEl.setAttribute("d", "M 0,36 L 180,36");
+      areaEl.setAttribute("d", "M 0,36 L 180,36 L 180,40 L 0,40 Z");
+      return;
+    }
+    const vals = slice.map((e) => Math.max(0, Number(e.latency_ms || 0)));
+    const max = Math.max(100, ...vals);
+    const step = w / (vals.length - 1);
+    const pts = vals.map((v, i) => {
+      const x = (i * step).toFixed(1);
+      const y = (h - (v / max) * (h - 8) - 4).toFixed(1);
+      return `${x},${y}`;
+    });
+    const lp = `M ${pts.join(" L ")}`;
+    lineEl.setAttribute("d", lp);
+    areaEl.setAttribute("d", `${lp} L ${w},${h} L 0,${h} Z`);
+  }
+
+  function renderTrafficTelemetry(res) {
+    const entries = res?.entries || [];
+    const paused = Boolean(res?.paused);
+    const badge = document.getElementById("sidebar-traffic-badge");
+    const okEl = document.getElementById("sidebar-ok-val");
+    const avgEl = document.getElementById("sidebar-avg-val");
+    const errEl = document.getElementById("sidebar-err-val");
+    const pauseBtn = document.getElementById("btn-dash-logs-pause");
+
+    if (badge) {
+      badge.textContent = paused ? t("sidebar.trafficPaused") : `${entries.length} ${t("sidebar.reqShort")}`;
+      badge.classList.toggle("is-paused", paused);
+    }
+    let okCount = 0;
+    let errCount = 0;
+    let latSum = 0;
+    let latCount = 0;
+    for (const e of entries) {
+      const st = Number(e.status || 0);
+      if (e.error || st >= 400) errCount++;
+      else if (st > 0) okCount++;
+      const l = Number(e.latency_ms || 0);
+      if (l > 0) { latSum += l; latCount++; }
+    }
+    if (okEl) okEl.textContent = `${okCount} ok`;
+    if (errEl) errEl.textContent = `${errCount} err`;
+    if (avgEl) avgEl.textContent = latCount ? `${Math.round(latSum / latCount)}ms` : "—";
+    if (pauseBtn) {
+      pauseBtn.textContent = t(paused ? "diag.trafficResume" : "diag.trafficPause");
+      pauseBtn.dataset.paused = paused ? "1" : "0";
+    }
+    renderSparklineFromEntries(entries);
+
+    const feed = document.getElementById("dash-live-logs-feed");
+    if (feed) {
+      if (!entries.length) {
+        feed.innerHTML = `<div class="live-logs-empty">${esc(t("dash.cli.emptyLogs"))}</div>`;
+      } else {
+        const recent = entries.slice(-20).reverse();
+        feed.innerHTML = recent.map((e) => {
+          const st = Number(e.status || 0);
+          const codeCls = e.error || st >= 400 ? "is-err" : (st >= 300 ? "is-warn" : "");
+          const time = (e.ts || "").replace(/^.*T/, "").replace(/\.\d+Z$/, "");
+          const target = e.path ? `${e.host || ""}${e.path}` : (e.host || "");
+          return `<div class="live-log-row">
+            <div class="live-log-left">
+              <span class="live-log-time">${esc(time)}</span>
+              <span class="live-log-code ${codeCls}">${st || (e.error ? "ERR" : "-")}</span>
+              <span class="live-log-method">${esc(e.method || e.kind || "")}</span>
+              <span class="live-log-target">${esc(target)}</span>
+            </div>
+            <span class="live-log-ms">${esc(String(e.latency_ms ?? 0))}ms</span>
+          </div>`;
+        }).join("");
+      }
+    }
+  }
+
+  async function refreshTelemetrySummary() {
+    if (telemetryInFlight) return;
+    telemetryInFlight = true;
+    try {
+      const res = await api("/api/traffic?limit=60");
+      renderTrafficTelemetry(res);
+    } catch {}
+    finally { telemetryInFlight = false; }
+  }
+
+  // Auto Best Node (lowest positive ping in pool)
+  async function connectAutoBestNode() {
+    const servers = window.__lastPool?.servers || [];
+    if (!servers.length) {
+      toast(t("dash.pool.autoBestEmpty"), true);
+      return;
+    }
+    let bestIdx = 0;
+    let bestPing = Infinity;
+    servers.forEach((s, i) => {
+      const p = Number(s.latency_ms || 0);
+      if (p > 0 && p < bestPing) {
+        bestPing = p;
+        bestIdx = i;
+      }
+    });
+    const best = servers[bestIdx];
+    if (!window.__xrayInstalled) {
+      toast(t("vpn.xrayRequired"), true);
+      activateTab("vpn");
+      return;
+    }
+    try {
+      await api("/api/vpn/switch", { method: "POST", body: JSON.stringify({ index: bestIdx }) });
+      const pingText = best.latency_ms ? `${best.latency_ms} ms` : "-";
+      toast(t("dash.pool.autoBestToast", { name: best.name || best.protocol || "Node", ping: pingText }));
+      window.__lastExitOrg = "";
+      await refreshAll();
+    } catch (e) {
+      toast(e.message, true);
+    }
+  }
+
+  document.getElementById("btn-dash-auto-best")?.addEventListener("click", connectAutoBestNode);
+  document.getElementById("btn-vpn-auto-best")?.addEventListener("click", connectAutoBestNode);
+  document.getElementById("btn-dash-sync-quotas")?.addEventListener("click", () => {
+    document.getElementById("btn-refresh-quota")?.click();
+  });
+
+  // Dashboard VPN Quick Search & Filter Chips
+  document.getElementById("dash-node-search")?.addEventListener("input", (e) => {
+    dashSearchQuery = (e.target.value || "").trim().toLowerCase();
+    applyDashPoolFilters();
+  });
+  document.querySelectorAll("#dash-vpn-filter-chips [data-dash-chip]").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      dashProtoFilter = chip.dataset.dashChip || "all";
+      document.querySelectorAll("#dash-vpn-filter-chips [data-dash-chip]").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      applyDashPoolFilters();
+    });
+  });
+
+  // Dashboard CLI Live Logs Drawer
+  document.getElementById("btn-dash-live-logs")?.addEventListener("click", () => {
+    const drawer = document.getElementById("dash-live-logs-drawer");
+    if (!drawer) return;
+    const willOpen = drawer.classList.contains("hidden");
+    drawer.classList.toggle("hidden");
+    if (willOpen) refreshTelemetrySummary();
+  });
+  document.getElementById("btn-dash-logs-refresh")?.addEventListener("click", refreshTelemetrySummary);
+  document.getElementById("btn-dash-logs-pause")?.addEventListener("click", async (ev) => {
+    const paused = ev.currentTarget.dataset.paused === "1";
+    try {
+      await api("/api/traffic/toggle", { method: "POST", body: JSON.stringify({ paused: !paused }) });
+      await refreshTelemetrySummary();
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btn-dash-logs-clear")?.addEventListener("click", async () => {
+    try {
+      await api("/api/traffic", { method: "DELETE" });
+      await refreshTelemetrySummary();
+      toast(t("diag.trafficCleared"));
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btn-dash-logs-full")?.addEventListener("click", () => {
+    activateTab("diagnostics");
+    refreshTraffic(true);
+    setTimeout(() => document.getElementById("diag-traffic-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80);
+  });
+
+  // Notifications Bell Popover
+  document.getElementById("btn-notif-bell")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    renderNotificationsPopover();
+    document.getElementById("notif-popover")?.classList.toggle("hidden");
+  });
+  document.addEventListener("click", (ev) => {
+    const pop = document.getElementById("notif-popover");
+    const bell = document.getElementById("btn-notif-bell");
+    if (pop && !pop.classList.contains("hidden") && !pop.contains(ev.target) && !bell?.contains(ev.target)) {
+      pop.classList.add("hidden");
+    }
+  });
+
   window.addEventListener("agy:lang-change", () => {
     window.__lastExitOrg = "";
+    const curTab = document.querySelector(".tab.active")?.dataset?.tab || "dashboard";
+    syncHeaderBreadcrumb(curTab);
     if (window.__lastStatus) renderStatus(window.__lastStatus);
     if (window.__lastPool) renderPool(window.__lastPool);
     if (window.__lastAccounts) renderAccounts(window.__lastAccounts);
     if (window.__lastIPReport) renderIPReport(window.__lastIPReport);
     if (latestUpdate) renderUpdateResult(latestUpdate, false);
     updateNotifButton();
+    renderNotificationsPopover();
   });
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
+    document.getElementById("notif-popover")?.classList.add("hidden");
     if (!wizardModal?.classList.contains("hidden")) {
       document.getElementById("btn-wizard-close")?.click();
     } else if (!document.getElementById("star-support-modal")?.classList.contains("hidden")) {

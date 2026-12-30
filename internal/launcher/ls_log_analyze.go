@@ -1,13 +1,16 @@
 package launcher
 
 import (
+	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 var lsSafetyJSONRE = regexp.MustCompile(`"(?:finish|block)reason"\s*:\s*"(?:safety|prohibited_content|blocklist)"`)
 var lsSafetyKeyRE = regexp.MustCompile(`"(?:finish|block)reason"\s*:\s*$`)
 var lsSafetyValueRE = regexp.MustCompile(`^\s*"(?:safety|prohibited_content|blocklist)"`)
+var lsMessageSizeRE = regexp.MustCompile(`\bmessage size \(([0-9]+) bytes\) exceeds ([0-9]{1,10}(?:\.[0-9]{1,6})?)\s*mb limit\b`)
 var lsLogRecordPrefixRE = regexp.MustCompile(`^[iwef]\d{4}\s+\d{2}:\d{2}:\d{2}`)
 
 var lsSafetyMarkers = []string{
@@ -56,6 +59,37 @@ func hasSafetyMarker(lower string) bool {
 	return strings.Contains(lower, "reason") && lsSafetyJSONRE.MatchString(lower)
 }
 
+func isNoPlanError(lower string) bool {
+	const (
+		unifiedNoPlans      = "plans of the unified session: 0 listed;"
+		personalLookupClean = `personal lookup done (err=<nil>, refusal="", shown=false)`
+		businessLookupClean = "business lookup done (err=<nil>, shown=false)"
+		workspaceTrue       = "workspace: true"
+		noPaidTier          = "loadcodeassist response has no paid tier"
+	)
+	if strings.Contains(lower, noPaidTier) {
+		return true
+	}
+	return strings.Contains(lower, unifiedNoPlans) &&
+		strings.Contains(lower, personalLookupClean) &&
+		!(strings.Contains(lower, workspaceTrue) && !strings.Contains(lower, businessLookupClean))
+}
+
+func parseLSMessageSizeError(lower string) (int64, string, bool) {
+	if !strings.Contains(lower, "message size (") {
+		return 0, "", false
+	}
+	m := lsMessageSizeRE.FindStringSubmatch(lower)
+	if len(m) != 3 {
+		return 0, "", false
+	}
+	n, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return 0, "", false
+	}
+	return n, m[2], true
+}
+
 type lsBackendMeta struct {
 	summary    string
 	suggestion string
@@ -95,8 +129,11 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 	out.Found = true
 	var (
 		notLoggedInLine, unauthorizedLine, modelNotFoundLine string
-		locationLine, accountLocLine, socket10013Line        string
-		webChannelLine, lastBackendIssue, lastBackendLine    string
+		locationLine, accountLocLine, missingSubLine         string
+		socket10013Line, webChannelLine                      string
+		lastBackendIssue, lastBackendLine, lastRecordHeader  string
+		missingSubSeq, lastBackendSeq                        int
+		modelNotFoundSeq, webChannelSeq                      int
 		pendingAccountLines, pendingLocationLines            int
 		unsupportedDuringPending, pendingSafetyKey           bool
 	)
@@ -107,10 +144,12 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		maxPendingAccountLines = 4
 	)
 
-	for _, raw := range lines {
+	for lineIdx, raw := range lines {
+		seq := lineIdx + 1
 		line := strings.TrimSpace(raw)
 		lower := strings.ToLower(line)
 		if lsLogRecordPrefixRE.MatchString(lower) {
+			lastRecordHeader = line
 			pendingAccountLines = 0
 			pendingLocationLines = 0
 			unsupportedDuringPending = false
@@ -157,16 +196,21 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		if strings.Contains(lower, "streamgeneratecontent") && strings.Contains(lower, "responseid:") {
 			out.UnsupportedLocation = false
 			out.AccountLocationRestricted = false
+			out.MissingSubscription = false
 			out.NotFound404 = false
 			out.SafetyFiltered = false
 			out.Overloaded503 = false
 			out.Quota429 = false
 			out.ServerError500 = false
+			out.MessageTooLarge = false
+			out.MessageSizeBytes = 0
+			out.MessageSizeLimitMB = ""
 			pendingAccountLines = 0
 			pendingLocationLines = 0
 			unsupportedDuringPending = false
-			locationLine, accountLocLine, modelNotFoundLine = "", "", ""
+			locationLine, accountLocLine, missingSubLine, modelNotFoundLine = "", "", "", ""
 			lastBackendIssue, lastBackendLine = "", ""
+			missingSubSeq, lastBackendSeq, modelNotFoundSeq = 0, 0, 0
 		}
 
 		switch {
@@ -179,12 +223,19 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 			out.NotLoggedIn = false
 			out.Unauthorized401 = false
 			out.AccountLocationRestricted = false
+			out.MissingSubscription = false
 			pendingAccountLines = 0
 			pendingLocationLines = 0
 			unsupportedDuringPending = false
-			notLoggedInLine, unauthorizedLine, modelNotFoundLine, accountLocLine = "", "", "", ""
+			notLoggedInLine, unauthorizedLine, modelNotFoundLine, accountLocLine, missingSubLine = "", "", "", "", ""
+			missingSubSeq, modelNotFoundSeq = 0, 0
+		case isNoPlanError(lower):
+			out.MissingSubscription = true
+			missingSubLine = line
+			missingSubSeq = seq
 		case strings.Contains(lower, "unknown model key") && strings.Contains(lower, "model not found"):
 			modelNotFoundLine = line
+			modelNotFoundSeq = seq
 		case !(hasIndiv && hasAcctLoc) && !(pendingAccountLines > 0 && hasAcctLoc) && containsAnyFold(lower, lsUnsupportedLocationMarkers):
 			if !out.UnsupportedLocation {
 				if pendingAccountLines > 0 {
@@ -214,13 +265,16 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 			out.WebChannelUnrecovered++
 			out.WebChannelReconnected = false
 			webChannelLine = line
+			webChannelSeq = seq
 		case strings.Contains(lower, "connection status: connected"):
 			out.WebChannelUnrecovered = 0
 			out.WebChannelReconnected = true
+			webChannelSeq = 0
 		case hasSafetyMarker(lower) || (pendingSafetyKey && lsSafetyValueRE.MatchString(lower)):
 			out.SafetyFiltered = true
 			lastBackendIssue = "GOOGLE_SAFETY_FILTER"
 			lastBackendLine = line
+			lastBackendSeq = seq
 			pendingSafetyKey = false
 		case lsSafetyKeyRE.MatchString(lower):
 			pendingSafetyKey = true
@@ -228,20 +282,37 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 			out.Quota429 = true
 			lastBackendIssue = "GOOGLE_QUOTA_429"
 			lastBackendLine = line
+			lastBackendSeq = seq
 		case strings.Contains(lower, "unavailable (code 503)") || strings.Contains(lower, "experiencing high traffic"):
 			out.Overloaded503 = true
 			lastBackendIssue = "GOOGLE_OVERLOAD_503"
 			lastBackendLine = line
+			lastBackendSeq = seq
 		case strings.Contains(lower, "not_found (code 404)"):
 			out.NotFound404 = true
 			lastBackendIssue = "GOOGLE_NOT_FOUND_404"
 			lastBackendLine = line
+			lastBackendSeq = seq
 		case strings.Contains(lower, "internal (code 500)"):
 			out.ServerError500 = true
 			lastBackendIssue = "GOOGLE_INTERNAL_500"
 			lastBackendLine = line
+			lastBackendSeq = seq
 		case strings.Contains(lower, "shutting down language server"):
 			out.RestartCount++
+		default:
+			if sizeBytes, limitMB, ok := parseLSMessageSizeError(lower); ok {
+				out.MessageTooLarge = true
+				out.MessageSizeBytes = sizeBytes
+				out.MessageSizeLimitMB = limitMB
+				lastBackendIssue = "GOOGLE_MESSAGE_TOO_LARGE"
+				lastBackendSeq = seq
+				if !lsLogRecordPrefixRE.MatchString(lower) && lastRecordHeader != "" {
+					lastBackendLine = lastRecordHeader + " | " + line
+				} else {
+					lastBackendLine = line
+				}
+			}
 		}
 		if line != "" && !lsSafetyKeyRE.MatchString(lower) {
 			pendingSafetyKey = false
@@ -277,6 +348,16 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		out.LastErrorLine = unauthorizedLine
 		out.Summary = "Antigravity language_server received 401 / invalid_grant auth errors"
 		out.Suggestion = "Sign in again through Antigravity to validate the session."
+	case lastBackendIssue == "GOOGLE_MESSAGE_TOO_LARGE" && lastBackendSeq > missingSubSeq && lastBackendSeq > modelNotFoundSeq && lastBackendSeq > webChannelSeq:
+		out.IssueCode = lastBackendIssue
+		out.LastErrorLine = lastBackendLine
+		out.Summary = fmt.Sprintf("Google rejected the request because message size (%d bytes) exceeds the %s MB limit (not a proxy/VPN issue)", out.MessageSizeBytes, out.MessageSizeLimitMB)
+		out.Suggestion = "Start a new conversation or reduce attached files/context size, then retry."
+	case out.MissingSubscription && missingSubSeq >= modelNotFoundSeq && missingSubSeq >= webChannelSeq && missingSubSeq >= lastBackendSeq:
+		out.IssueCode = "ACCOUNT_MISSING_SUBSCRIPTION"
+		out.LastErrorLine = missingSubLine
+		out.Summary = "Google returned no active Antigravity plan or paid tier for this account"
+		out.Suggestion = "Verify the account's Gemini/Antigravity subscription or switch to another eligible account."
 	case modelNotFoundLine != "":
 		out.IssueCode = "MODEL_NOT_FOUND"
 		out.LastErrorLine = modelNotFoundLine
@@ -287,12 +368,22 @@ func AnalyzeAntigravityLSLog(lines []string) LSLogSummary {
 		out.LastErrorLine = webChannelLine
 		out.Summary = "Antigravity WebChannel stream dropped (XMLHTTP Bad status 0)"
 		out.Suggestion = "Usually caused by VPN/TUN connection drops (e.g. NordVPN) or a stale session; switch/refresh account or check VPN stability."
+	case lastBackendIssue == "GOOGLE_MESSAGE_TOO_LARGE":
+		out.IssueCode = lastBackendIssue
+		out.LastErrorLine = lastBackendLine
+		out.Summary = fmt.Sprintf("Google rejected the request because message size (%d bytes) exceeds the %s MB limit (not a proxy/VPN issue)", out.MessageSizeBytes, out.MessageSizeLimitMB)
+		out.Suggestion = "Start a new conversation or reduce attached files/context size, then retry."
 	case lastBackendIssue != "":
 		meta := lsBackendIssueCatalog[lastBackendIssue]
 		out.IssueCode = lastBackendIssue
 		out.LastErrorLine = lastBackendLine
 		out.Summary = meta.summary
 		out.Suggestion = meta.suggestion
+	case out.MissingSubscription:
+		out.IssueCode = "ACCOUNT_MISSING_SUBSCRIPTION"
+		out.LastErrorLine = missingSubLine
+		out.Summary = "Google returned no active Antigravity plan or paid tier for this account"
+		out.Suggestion = "Verify the account's Gemini/Antigravity subscription or switch to another eligible account."
 	default:
 		out.Summary = "No critical errors detected in recent language_server.log"
 	}

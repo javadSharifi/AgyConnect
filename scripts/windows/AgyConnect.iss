@@ -35,6 +35,12 @@ UninstallDisplayIcon={app}\agyconnect.exe
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
+SetupLogging=yes
+; Restart Manager handles graceful closes for windowed instances; verify headless
+; daemon/watcher shutdown on Windows upgrades before changing to force close.
+CloseApplications=yes
+CloseApplicationsFilter=agyconnect.exe
+RestartApplications=no
 OutputDir={#OutputDir}
 OutputBaseFilename={#OutputBase}
 

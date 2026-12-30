@@ -116,10 +116,11 @@ func WatchStep(ctx context.Context, opts WatchOptions) (bool, error) {
 	}
 	env := ProxyEnvForPort(port, false, certFile)
 
+	savedArgs := CaptureLaunchArgs(appPath)
 	if !QuitAntigravity(5 * time.Second) {
 		return false, fmt.Errorf("failed to quit Antigravity cleanly before relaunch")
 	}
-	if err := LaunchAntigravity(appPath, env, opts.Paths); err != nil {
+	if err := LaunchAntigravityWithArgs(appPath, savedArgs, env, opts.Paths); err != nil {
 		return false, err
 	}
 	config.DefaultLogger().Log("INFO", "antigravity", "auto-attached unattached Antigravity instance to AgyConnect proxy port=%d", port)

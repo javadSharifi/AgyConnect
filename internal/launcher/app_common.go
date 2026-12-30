@@ -173,9 +173,11 @@ func (a *AppControllerAdapter) Relaunch(attachProxy bool) error {
 		}
 		env = ProxyEnvForPort(port, false, certPath)
 		if a.IsRunning() {
+			savedArgs := CaptureLaunchArgs(appPath)
 			if !a.Quit(10 * time.Second) {
 				return fmt.Errorf("failed to quit unattached Antigravity before relaunch")
 			}
+			return LaunchAntigravityWithArgs(appPath, savedArgs, env, a.Paths)
 		}
 	}
 	return LaunchAntigravity(appPath, env, a.Paths)

@@ -62,6 +62,19 @@ var GeminiAndAIStudioHosts = []string{
 	"ogads-pa.clients6.google.com",
 	"signaler-pa.clients6.google.com",
 	"geminiweb-pa.clients6.google.com",
+	"aisandbox-pa-webchannel.clients6.google.com",
+	"flow.google.com",
+	"labs.google",
+	"notebook.google.com",
+	"notebooklm-pa.googleapis.com",
+	"flowmusic.google",
+	"www.flowmusic.google",
+	"flowmusic.app",
+	"www.flowmusic.app",
+	"sb.flowmusic.app",
+	"media.flowmusic.app",
+	"producer.ai",
+	"www.producer.ai",
 }
 
 // UnsupportedCountries are ISO-3166-1 alpha-2 codes where Antigravity/Gemini is restricted.

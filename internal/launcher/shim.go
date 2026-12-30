@@ -18,13 +18,15 @@ const (
 
 // ShimStatusInfo describes the installation and PATH state of the transparent agy CLI shim.
 type ShimStatusInfo struct {
-	Installed   bool     `json:"installed"`
-	InPath      bool     `json:"in_path"`
-	Disabled    bool     `json:"disabled"`
-	ShimPath    string   `json:"shim_path"`
-	ShimsDir    string   `json:"shims_dir"`
-	RealAgyPath string   `json:"real_agy_path,omitempty"`
-	RCFiles     []string `json:"rc_files,omitempty"`
+	Installed       bool     `json:"installed"`
+	InPath          bool     `json:"in_path"`
+	Disabled        bool     `json:"disabled"`
+	ShimPath        string   `json:"shim_path"`
+	ShimsDir        string   `json:"shims_dir"`
+	RealAgyPath     string   `json:"real_agy_path,omitempty"`
+	ResolvedAgyPath string   `json:"resolved_agy_path,omitempty"`
+	ShadowedBy      string   `json:"shadowed_by,omitempty"`
+	RCFiles         []string `json:"rc_files,omitempty"`
 }
 
 // IsShimDisabled reports whether the user explicitly uninstalled the agy CLI shim.
@@ -103,7 +105,28 @@ func fallbackRealAgyCandidates() []string {
 	return out
 }
 
+func isIDEGeminiBinPath(cand string) bool {
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return false
+	}
+	ideBin := filepath.Join(home, ".gemini", "bin")
+	if isSameDir(filepath.Dir(cand), ideBin) {
+		return true
+	}
+	if resolved, err := filepath.EvalSymlinks(cand); err == nil {
+		if isSameDir(filepath.Dir(resolved), ideBin) {
+			return true
+		}
+	}
+	return false
+}
+
 func isValidRealAgyCandidate(cand string, paths *config.Paths, selfExe, arg0 string) bool {
+	return isValidAgyCandidate(cand, paths, selfExe, arg0, true)
+}
+
+func isValidAgyCandidate(cand string, paths *config.Paths, selfExe, arg0 string, excludeIDEBin bool) bool {
 	if strings.TrimSpace(cand) == "" {
 		return false
 	}
@@ -112,6 +135,9 @@ func isValidRealAgyCandidate(cand string, paths *config.Paths, selfExe, arg0 str
 		return false
 	}
 	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		return false
+	}
+	if excludeIDEBin && isIDEGeminiBinPath(cand) {
 		return false
 	}
 	if paths != nil && isSameDir(filepath.Dir(cand), paths.ShimsDir()) {
@@ -175,15 +201,388 @@ func ShimStatus(paths *config.Paths) ShimStatusInfo {
 		}
 	}
 	realAgy := FindRealAgyCLI(paths)
-	inPath := isShimsDirPrecedingRealAgy(shimsDir, realAgy)
-	return ShimStatusInfo{
-		Installed:   installed,
-		InPath:      inPath,
-		Disabled:    IsShimDisabled(paths),
-		ShimPath:    shimPath,
-		ShimsDir:    shimsDir,
-		RealAgyPath: realAgy,
+	resolvedAgy := ""
+	if realAgy != "" {
+		if target, _ := ResolveCLIWrapperWithEnv(realAgy); target != "" && target != realAgy {
+			resolvedAgy = target
+		}
 	}
+	inPath := isShimsDirPrecedingRealAgy(shimsDir, realAgy)
+	shadowedBy := findShadowingAgyInPATH(paths, installed)
+	return ShimStatusInfo{
+		Installed:       installed,
+		InPath:          inPath,
+		Disabled:        IsShimDisabled(paths),
+		ShimPath:        shimPath,
+		ShimsDir:        shimsDir,
+		RealAgyPath:     realAgy,
+		ResolvedAgyPath: resolvedAgy,
+		ShadowedBy:      shadowedBy,
+	}
+}
+
+func windowsAgyCandidateNames() []string {
+	pathexts := strings.TrimSpace(os.Getenv("PATHEXT"))
+	if pathexts == "" {
+		pathexts = ".COM;.EXE;.BAT;.CMD"
+	}
+	seen := make(map[string]bool)
+	var names []string
+	for _, ext := range strings.Split(pathexts, ";") {
+		ext = strings.ToLower(strings.TrimSpace(ext))
+		if ext == "" || !strings.HasPrefix(ext, ".") {
+			continue
+		}
+		if seen[ext] {
+			continue
+		}
+		seen[ext] = true
+		names = append(names, "agy"+ext)
+	}
+	if len(names) == 0 {
+		return []string{"agy.exe", "agy.cmd", "agy.bat"}
+	}
+	return names
+}
+
+func findShadowingAgyInPATH(paths *config.Paths, installed bool) string {
+	if !installed || paths == nil {
+		return ""
+	}
+	shimsDir := paths.ShimsDir()
+	selfExe, _ := os.Executable()
+	arg0 := ""
+	if len(os.Args) > 0 {
+		arg0 = os.Args[0]
+	}
+	names := []string{"agy"}
+	if runtime.GOOS == "windows" {
+		names = windowsAgyCandidateNames()
+	}
+	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+		dir = strings.TrimSpace(dir)
+		if dir == "" {
+			continue
+		}
+		if isSameDir(dir, shimsDir) {
+			return ""
+		}
+		for _, name := range names {
+			cand := filepath.Join(dir, name)
+			if isValidAgyCandidate(cand, paths, selfExe, arg0, false) {
+				return cand
+			}
+		}
+	}
+	return ""
+}
+
+func takePOSIXToken(rest string) (token, remaining string, ok bool) {
+	rest = strings.TrimLeft(rest, " \t\r\n")
+	if rest == "" {
+		return "", "", false
+	}
+	var out strings.Builder
+	var quote byte
+	for i := 0; i < len(rest); i++ {
+		ch := rest[i]
+		switch quote {
+		case '\'':
+			if ch == '\'' {
+				quote = 0
+			} else {
+				out.WriteByte(ch)
+			}
+		case '"':
+			if ch == '"' {
+				quote = 0
+			} else if ch == '\\' {
+				if i+1 >= len(rest) {
+					return "", "", false
+				}
+				next := rest[i+1]
+				if next == '$' || next == '`' || next == '"' || next == '\\' || next == '\n' {
+					i++
+					out.WriteByte(next)
+				} else {
+					out.WriteByte('\\')
+				}
+			} else {
+				out.WriteByte(ch)
+			}
+		default:
+			if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+				return out.String(), rest[i:], true
+			}
+			if ch == '\'' || ch == '"' {
+				quote = ch
+			} else if ch == '\\' {
+				if i+1 >= len(rest) {
+					return "", "", false
+				}
+				i++
+				out.WriteByte(rest[i])
+			} else {
+				out.WriteByte(ch)
+			}
+		}
+	}
+	if quote != 0 {
+		return "", "", false
+	}
+	return out.String(), "", true
+}
+
+func isPOSIXEnvAssignment(raw string) bool {
+	key, _, ok := strings.Cut(raw, "=")
+	if !ok || key == "" {
+		return false
+	}
+	for i := 0; i < len(key); i++ {
+		c := key[i]
+		isAlpha := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isAlpha {
+			return false
+		}
+		if !isAlpha && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func hasUnquotedShellMeta(line string) bool {
+	var quote byte
+	for i := 0; i < len(line); i++ {
+		ch := line[i]
+		switch quote {
+		case '\'':
+			if ch == '\'' {
+				quote = 0
+			}
+		case '"':
+			if ch == '\\' {
+				i++
+			} else if ch == '"' {
+				quote = 0
+			}
+		default:
+			if ch == '\\' {
+				i++
+			} else if ch == '\'' || ch == '"' {
+				quote = ch
+			} else if ch == ';' || ch == '&' || ch == '|' || ch == '<' || ch == '>' {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func blockReferencesDir(block, dir string) bool {
+	if dir == "" {
+		return false
+	}
+	search := block
+	for {
+		idx := strings.Index(search, dir)
+		if idx < 0 {
+			return false
+		}
+		if idx > 0 {
+			switch search[idx-1] {
+			case ':', '"', '\'', ' ', '\t', '\r', '\n', '=':
+			default:
+				search = search[idx+1:]
+				continue
+			}
+		}
+		end := idx + len(dir)
+		if end == len(search) {
+			return true
+		}
+		switch search[end] {
+		case ':', '"', '\'', ' ', '\t', '\r', '\n', '/':
+			if search[end] == '/' && end+1 < len(search) && search[end+1] != ':' && search[end+1] != '"' && search[end+1] != '\'' && search[end+1] != ' ' && search[end+1] != '\t' && search[end+1] != '\r' && search[end+1] != '\n' {
+				search = search[end:]
+				continue
+			}
+			return true
+		}
+		search = search[end:]
+	}
+}
+
+func isShimConfiguredInShellRC(paths *config.Paths) bool {
+	if runtime.GOOS == "windows" || paths == nil || strings.TrimSpace(paths.ShimsDir()) == "" {
+		return false
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || strings.TrimSpace(home) == "" {
+		return false
+	}
+	cleanShims := filepath.Clean(paths.ShimsDir())
+	homeExpr := ""
+	if rel, err := filepath.Rel(filepath.Clean(home), cleanShims); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		homeExpr = "$HOME/" + filepath.ToSlash(rel)
+	}
+	candidates := []string{
+		filepath.Join(home, ".zshrc"),
+		filepath.Join(home, ".bashrc"),
+		filepath.Join(home, ".bash_profile"),
+		filepath.Join(home, ".profile"),
+		filepath.Join(home, ".config", "fish", "config.fish"),
+	}
+	for _, rc := range candidates {
+		raw, err := os.ReadFile(rc)
+		if err != nil {
+			continue
+		}
+		rest := string(raw)
+		for {
+			start := strings.Index(rest, shimMarkerStart)
+			if start < 0 {
+				break
+			}
+			afterStart := rest[start+len(shimMarkerStart):]
+			end := strings.Index(afterStart, shimMarkerEnd)
+			if end < 0 {
+				break
+			}
+			block := afterStart[:end]
+			if blockReferencesDir(block, cleanShims) || blockReferencesDir(block, homeExpr) {
+				return true
+			}
+			rest = afterStart[end+len(shimMarkerEnd):]
+		}
+	}
+	return false
+}
+
+// ParseExecWrapper parses a simple POSIX #! exec wrapper script (such as a Homebrew cask
+// .homebrew-command-wrappers/agy launcher) that forwards "$@" directly to an absolute target
+// executable with optional leading KEY=VALUE assignments.
+func ParseExecWrapper(script string) (string, map[string]string, bool) {
+	if !strings.HasPrefix(script, "#!") ||
+		strings.Contains(script, "# AI Unlocker PAID CLI") ||
+		strings.Contains(script, shimMarkerStart) {
+		return "", nil, false
+	}
+	lines := strings.Split(script, "\n")
+	for _, rawLine := range lines[1:] {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		if hasUnquotedShellMeta(line) {
+			return "", nil, false
+		}
+		rest := line
+		var envs map[string]string
+		sawExec := false
+		for {
+			trimmedRest := strings.TrimLeft(rest, " \t\r\n")
+			tok, next, ok := takePOSIXToken(rest)
+			if !ok {
+				return "", nil, false
+			}
+			if tok == "exec" {
+				sawExec = true
+				rest = next
+				break
+			}
+			if !strings.HasPrefix(trimmedRest, `"`) && !strings.HasPrefix(trimmedRest, `'`) && isPOSIXEnvAssignment(tok) {
+				k, v, _ := strings.Cut(tok, "=")
+				// Reject empty values (mergeChildEnv treats "" as unset), dynamic shell expressions,
+				// and unquoted tilde expansion (e.g. FOO=~/bar).
+				if v == "" || strings.ContainsAny(v, "$`") {
+					return "", nil, false
+				}
+				if _, rawVal, hasEq := strings.Cut(trimmedRest, "="); hasEq && strings.HasPrefix(rawVal, "~") {
+					return "", nil, false
+				}
+				if envs == nil {
+					envs = make(map[string]string)
+				}
+				envs[k] = v
+				rest = next
+				continue
+			}
+			return "", nil, false
+		}
+		if !sawExec {
+			return "", nil, false
+		}
+		execRest := rest
+		tok, next, ok := takePOSIXToken(execRest)
+		if !ok {
+			return "", nil, false
+		}
+		if tok == "-a" {
+			// Do not unwrap wrappers that override argv[0].
+			return "", nil, false
+		}
+		var target string
+		if tok == "--" {
+			tok2, afterTarget, ok2 := takePOSIXToken(next)
+			if !ok2 {
+				return "", nil, false
+			}
+			target = tok2
+			execRest = afterTarget
+		} else {
+			target = tok
+			execRest = next
+		}
+		if !strings.HasPrefix(target, "/") {
+			return "", nil, false
+		}
+		// Only unwrap when the wrapper forwards "$@" verbatim so args are never injected unexpectedly.
+		tail := strings.TrimSpace(execRest)
+		if tail != `"$@"` {
+			return "", nil, false
+		}
+		return target, envs, true
+	}
+	return "", nil, false
+}
+
+// ResolveCLIWrapperWithEnv unwraps small POSIX #! exec wrapper scripts (e.g. Homebrew cask
+// command wrappers) to the real underlying executable and its env assignments.
+// Non-wrapper paths (including plain symlinks) are returned unchanged so argv[0] is preserved.
+func ResolveCLIWrapperWithEnv(path string) (string, map[string]string) {
+	if runtime.GOOS == "windows" || strings.TrimSpace(path) == "" {
+		return path, nil
+	}
+	canon := path
+	if resolved, err := filepath.EvalSymlinks(path); err == nil {
+		canon = resolved
+	}
+	info, err := os.Stat(canon)
+	if err != nil || info.IsDir() || info.Size() > 8192 {
+		return path, nil
+	}
+	raw, err := os.ReadFile(canon)
+	if err != nil {
+		return path, nil
+	}
+	target, envs, ok := ParseExecWrapper(string(raw))
+	if !ok {
+		return path, nil
+	}
+	tInfo, err := os.Stat(target)
+	if err != nil || tInfo.IsDir() || tInfo.Mode()&0o111 == 0 {
+		return path, nil
+	}
+	resolvedTarget := target
+	if resolved, err := filepath.EvalSymlinks(target); err == nil {
+		resolvedTarget = resolved
+	}
+	if resolvedTarget == canon {
+		return path, nil
+	}
+	return target, envs
 }
 
 func isShimsDirPrecedingRealAgy(shimsDir, realAgy string) bool {

@@ -55,6 +55,9 @@ func newShimCmd(opts *rootOpts) *cobra.Command {
 			} else {
 				fmt.Println("Real 'agy' CLI   : not found yet (shim will activate once 'agy' is installed)")
 			}
+			if st.ShadowedBy != "" {
+				fmt.Printf("Warning          : %s precedes the shim in PATH and will shadow it.\n", st.ShadowedBy)
+			}
 			if len(st.RCFiles) > 0 {
 				fmt.Printf("Updated PATH in  : %v\n", st.RCFiles)
 				if runtime.GOOS != "windows" {
@@ -104,6 +107,12 @@ func runShimStatus(opts *rootOpts, jsonOut bool) error {
 		fmt.Printf("Real agy : %s\n", st.RealAgyPath)
 	} else {
 		fmt.Println("Real agy : not found")
+	}
+	if st.ResolvedAgyPath != "" {
+		fmt.Printf("Resolved : %s\n", st.ResolvedAgyPath)
+	}
+	if st.ShadowedBy != "" {
+		fmt.Printf("Warning  : %s precedes the shim in PATH and shadows it.\n", st.ShadowedBy)
 	}
 	return nil
 }

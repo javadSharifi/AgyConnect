@@ -17,6 +17,7 @@ type LSLogSummary struct {
 	NotLoggedIn               bool   `json:"not_logged_in,omitempty"`
 	UnsupportedLocation       bool   `json:"unsupported_location,omitempty"`
 	AccountLocationRestricted bool   `json:"account_location_restricted,omitempty"`
+	MissingSubscription       bool   `json:"missing_subscription,omitempty"`
 	SocketBlocked10013        bool   `json:"socket_blocked_10013,omitempty"`
 	Unauthorized401           bool   `json:"unauthorized_401,omitempty"`
 	NotFound404               bool   `json:"not_found_404,omitempty"`
@@ -24,6 +25,9 @@ type LSLogSummary struct {
 	Overloaded503             bool   `json:"overloaded_503,omitempty"`
 	Quota429                  bool   `json:"quota_429,omitempty"`
 	ServerError500            bool   `json:"server_error_500,omitempty"`
+	MessageTooLarge           bool   `json:"message_too_large,omitempty"`
+	MessageSizeBytes          int64  `json:"message_size_bytes,omitempty"`
+	MessageSizeLimitMB        string `json:"message_size_limit_mb,omitempty"`
 	WebChannelDrops           int    `json:"webchannel_drops,omitempty"`
 	WebChannelUnrecovered     int    `json:"webchannel_unrecovered,omitempty"`
 	WebChannelReconnected     bool   `json:"webchannel_reconnected,omitempty"`

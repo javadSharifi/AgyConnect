@@ -193,6 +193,11 @@ func QuitAntigravity(timeout time.Duration) bool {
 
 // LaunchAntigravity launches Antigravity.app with env and records newly spawned PIDs up to 12s.
 func LaunchAntigravity(appPath string, env map[string]string, paths *config.Paths) error {
+	return LaunchAntigravityWithArgs(appPath, nil, env, paths)
+}
+
+// LaunchAntigravityWithArgs launches Antigravity.app with optional safe launch arguments.
+func LaunchAntigravityWithArgs(appPath string, extraArgs []string, env map[string]string, paths *config.Paths) error {
 	before := make(map[int]bool)
 	for _, p := range ListAntigravityPIDs() {
 		before[p] = true
@@ -200,6 +205,10 @@ func LaunchAntigravity(appPath string, env map[string]string, paths *config.Path
 	args := []string{"-n", "-a", appPath}
 	for k, v := range env {
 		args = append(args, "--env", k+"="+v)
+	}
+	if safe := FilterRelaunchArgs(extraArgs); len(safe) > 0 {
+		args = append(args, "--args")
+		args = append(args, safe...)
 	}
 	if err := exec.Command("open", args...).Run(); err != nil {
 		return err
