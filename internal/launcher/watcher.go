@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
@@ -24,10 +26,13 @@ type WatchOptions struct {
 	OnAccountSync       func(context.Context)
 	// OnWebChannelRecovery reconnects Antigravity without replacing its credentials.
 	OnWebChannelRecovery func(context.Context) error
+	// OnRTLCheck optionally reconciles opt-in Smart RTL auto re-patching when Antigravity is stopped.
+	OnRTLCheck func(context.Context)
 }
 
 const (
 	lsLogCheckInterval         = 15 * time.Second
+	rtlCheckInterval           = 60 * time.Second
 	webChannelDropWindow       = 3 * time.Minute
 	webChannelRecoveryCooldown = 10 * time.Minute
 	webChannelDropThreshold    = 3
@@ -249,9 +254,14 @@ func RunWatch(ctx context.Context, opts WatchOptions) error {
 	defer syncTicker.Stop()
 	lsTicker := time.NewTicker(lsLogCheckInterval)
 	defer lsTicker.Stop()
+	rtlTicker := time.NewTicker(rtlCheckInterval)
+	defer rtlTicker.Stop()
 
 	var limiter AutoAttachLimiter
 	var wcMonitor webChannelMonitor
+	var rtlWG sync.WaitGroup
+	var rtlRunning atomic.Bool
+	defer rtlWG.Wait()
 
 	for {
 		select {
@@ -263,6 +273,15 @@ func RunWatch(ctx context.Context, opts WatchOptions) error {
 			}
 		case <-lsTicker.C:
 			checkWebChannelRecovery(ctx, opts, &wcMonitor)
+		case <-rtlTicker.C:
+			if opts.OnRTLCheck != nil && rtlRunning.CompareAndSwap(false, true) {
+				rtlWG.Add(1)
+				go func() {
+					defer rtlWG.Done()
+					defer rtlRunning.Store(false)
+					opts.OnRTLCheck(ctx)
+				}()
+			}
 		case <-pollTicker.C:
 			if opts.StartProxy && !IsProxyPaused(opts.Paths) && FindHealthyPort(opts.PreferredPort, opts.Paths, true) == 0 {
 				_, _ = StartProxyDaemon(ctx, opts.Paths, opts.PreferredPort, opts.ExePath)

@@ -43,6 +43,9 @@ func (s *Server) busyOperationReason() string {
 	if s.getXrayInstallState().Active {
 		return "xray_install"
 	}
+	if s.isBypassBusy() {
+		return "bypass_op"
+	}
 	if s.accounts != nil && s.accounts.HasPendingAdd() {
 		return "account_add"
 	}

@@ -112,7 +112,11 @@ func newAccountCmd(opts *rootOpts) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Switched to %q (%s, restarted=%v)\n", res.SwitchedTo, res.Email, res.Restarted)
+			statusLabel := res.Status
+			if statusLabel == "" {
+				statusLabel = "credentials_installed"
+			}
+			fmt.Printf("Switched to %q (%s, status=%s, restarted=%v)\n", res.SwitchedTo, res.Email, statusLabel, res.Restarted)
 			if res.Warning != "" {
 				fmt.Fprintf(os.Stderr, "Warning: %s\n", res.Warning)
 			}
@@ -246,7 +250,7 @@ func formatCompactQuota(q *accounts.QuotaSnapshot) string {
 	if q.ReauthReq {
 		return "re-login required"
 	}
-	if q.Error != "" && len(q.Groups) == 0 {
+	if q.Error != "" && len(q.Groups) == 0 && len(q.UnavailablePools) == 0 && !q.IdentityConflict && !q.RefreshDeferred {
 		return "error"
 	}
 	var parts []string
@@ -266,6 +270,9 @@ func formatCompactQuota(q *accounts.QuotaSnapshot) string {
 		if len(g.Buckets) > 0 {
 			var bParts []string
 			for _, b := range g.Buckets {
+				if b.Synthetic {
+					continue
+				}
 				win := b.Window
 				if win == "weekly" {
 					win = "wk"
@@ -276,10 +283,28 @@ func formatCompactQuota(q *accounts.QuotaSnapshot) string {
 					bParts = append(bParts, fmt.Sprintf("%d%%", b.RemainingPercent))
 				}
 			}
-			parts = append(parts, fmt.Sprintf("%s %s", label, strings.Join(bParts, "/")))
+			if len(bParts) > 0 {
+				parts = append(parts, fmt.Sprintf("%s %s", label, strings.Join(bParts, "/")))
+			}
 		}
 	}
-	if q.RefreshError != "" {
+	for _, pool := range q.UnavailablePools {
+		label := pool
+		switch pool {
+		case "gemini":
+			label = "Gem"
+		case "third_party":
+			label = "C/G"
+		case "argon":
+			label = "Argon"
+		}
+		parts = append(parts, fmt.Sprintf("%s ?", label))
+	}
+	if q.IdentityConflict {
+		parts = append(parts, "! identity conflict")
+	} else if q.RefreshDeferred {
+		parts = append(parts, "! deferred (app running)")
+	} else if q.Cached || q.RefreshError != "" {
 		parts = append(parts, "! cached (refresh failed)")
 	}
 	if q.VerificationWarning {
@@ -297,20 +322,43 @@ func printQuotaSnapshot(label string, snap *accounts.QuotaSnapshot) {
 	if snap.Tier != nil && snap.Tier.Name != "" {
 		tier = " [" + snap.Tier.Name + "]"
 	}
-	if snap.Error != "" {
+	if snap.Error != "" && len(snap.Groups) == 0 && !snap.IdentityConflict && !snap.RefreshDeferred {
 		fmt.Printf("%-20s%s ERROR: %s\n", label, tier, snap.Error)
 		return
 	}
 	fmt.Printf("%-20s%s\n", label, tier)
 	for _, g := range snap.Groups {
 		for _, b := range g.Buckets {
-			fmt.Printf("  %-14s %-8s %3d%% remaining (reset: %s)\n", g.Name, b.Window, b.RemainingPercent, b.ResetAt)
+			if b.Synthetic {
+				fmt.Printf("  %-14s %-8s unavailable (not reported by API)\n", g.Name, b.Window)
+				continue
+			}
+			reset := b.ResetAt
+			if reset == "" {
+				reset = "unknown"
+			}
+			fmt.Printf("  %-14s %-8s %3d%% remaining (reset: %s)\n", g.Name, b.Window, b.RemainingPercent, reset)
 		}
+	}
+	for _, pool := range snap.UnavailablePools {
+		fmt.Printf("  %-14s unavailable (not reported by API)\n", pool)
 	}
 	if snap.VerificationWarning {
 		fmt.Printf("  ! Warning: no weekly limit detected — account likely requires verification\n")
 	}
-	if snap.RefreshError != "" {
+	if snap.IdentityConflict {
+		msg := snap.RefreshError
+		if msg == "" {
+			msg = snap.Error
+		}
+		fmt.Printf("  ! Identity conflict: %s\n", msg)
+	} else if snap.RefreshDeferred {
+		if len(snap.Groups) > 0 || snap.Cached {
+			fmt.Printf("  ! Cached snapshot (%s); refresh deferred while Antigravity is running\n", snap.ObservedAt)
+		} else {
+			fmt.Printf("  ! Refresh deferred while Antigravity is running\n")
+		}
+	} else if snap.Cached || snap.RefreshError != "" {
 		fmt.Printf("  ! Cached snapshot (%s); refresh failed: %s\n", snap.ObservedAt, snap.RefreshError)
 	}
 }

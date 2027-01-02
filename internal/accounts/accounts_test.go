@@ -637,7 +637,7 @@ func TestHasUsableToken_LoggedOutPayloads(t *testing.T) {
 	}
 }
 
-func TestSwitchAccount_PreservesUnsavedSessionAndDoesNotRelaunchWhenStopped(t *testing.T) {
+func TestSwitchAccount_PreservesUnsavedSessionAndLaunchesWhenStopped(t *testing.T) {
 	kr := &memKeyring{available: true}
 	mgr, dbPath, appPath := setupTestEnv(t, kr)
 	app := &mockApp{running: false}
@@ -655,8 +655,8 @@ func TestSwitchAccount_PreservesUnsavedSessionAndDoesNotRelaunchWhenStopped(t *t
 	if err != nil {
 		t.Fatalf("SwitchAccount: %v", err)
 	}
-	if res.Restarted || app.relaunches != 0 {
-		t.Fatalf("expected no relaunch when Antigravity was stopped, got restarted=%v calls=%d", res.Restarted, app.relaunches)
+	if !res.Restarted || !res.AppStarted || !res.PostLaunchVerified || res.Status != SwitchStatusVerified || app.relaunches != 1 {
+		t.Fatalf("expected verified launch when Antigravity was stopped with restart=true, got res=%+v calls=%d", res, app.relaunches)
 	}
 
 	// Unsaved A must have been auto-saved before switching to B.

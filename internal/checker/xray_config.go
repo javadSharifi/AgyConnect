@@ -297,6 +297,12 @@ func BuildTunnelOutbounds(ctx context.Context, link, baseText string, profile *A
 
 // BuildManagedXrayConfig builds a full Xray JSON config with classic outbounds and routing rules.
 func BuildManagedXrayConfig(outbounds []map[string]any, port int, logFile string) map[string]any {
+	return BuildManagedXrayConfigWithBypass(outbounds, port, logFile, nil, nil)
+}
+
+// BuildManagedXrayConfigWithBypass builds a full Xray JSON config with optional
+// direct regional bypass domain/IP rules.
+func BuildManagedXrayConfigWithBypass(outbounds []map[string]any, port int, logFile string, bypassDomains, bypassIPs []string) map[string]any {
 	capHint := len(outbounds)
 	if capHint <= math.MaxInt-2 {
 		capHint += 2
@@ -322,6 +328,42 @@ func BuildManagedXrayConfig(outbounds []map[string]any, port int, logFile string
 	logCfg := map[string]any{"loglevel": "warning"}
 	if logFile != "" {
 		logCfg["error"] = logFile
+	}
+
+	rules := []any{
+		map[string]any{"type": "field", "network": "udp", "port": "443", "outboundTag": "block"},
+		map[string]any{"type": "field", "ip": PrivateCIDRs, "outboundTag": "direct"},
+		map[string]any{"type": "field", "inboundTag": []string{"dns-module"}, "outboundTag": "proxy"},
+	}
+	domainStrategy := "AsIs"
+	if len(bypassDomains) > 0 || len(bypassIPs) > 0 {
+		domainStrategy = "IPIfNonMatch"
+		rules = append(rules,
+			map[string]any{
+				"type":        "field",
+				"domain":      pinnedProxyDomainRules(),
+				"outboundTag": "proxy",
+			},
+			map[string]any{
+				"type":        "field",
+				"domain":      []string{"domain:local"},
+				"outboundTag": "direct",
+			},
+		)
+		if len(bypassDomains) > 0 {
+			rules = append(rules, map[string]any{
+				"type":        "field",
+				"domain":      append([]string(nil), bypassDomains...),
+				"outboundTag": "direct",
+			})
+		}
+		if len(bypassIPs) > 0 {
+			rules = append(rules, map[string]any{
+				"type":        "field",
+				"ip":          append([]string(nil), bypassIPs...),
+				"outboundTag": "direct",
+			})
+		}
 	}
 
 	return map[string]any{
@@ -354,14 +396,34 @@ func BuildManagedXrayConfig(outbounds []map[string]any, port int, logFile string
 		},
 		"outbounds": classic,
 		"routing": map[string]any{
-			"domainStrategy": "AsIs",
-			"rules": []any{
-				map[string]any{"type": "field", "network": "udp", "port": "443", "outboundTag": "block"},
-				map[string]any{"type": "field", "ip": PrivateCIDRs, "outboundTag": "direct"},
-				map[string]any{"type": "field", "inboundTag": []string{"dns-module"}, "outboundTag": "proxy"},
-			},
+			"domainStrategy": domainStrategy,
+			"rules":          rules,
 		},
 	}
+}
+
+func pinnedProxyDomainRules() []string {
+	base := []string{
+		"cloudcode-pa.googleapis.com",
+		"daily-cloudcode-pa.googleapis.com",
+		"daily-cloudcode-pa.sandbox.googleapis.com",
+	}
+	seen := make(map[string]bool, len(base)+len(AntigravitySupportHosts)+len(GeminiAndAIStudioHosts))
+	out := make([]string, 0, len(base)+len(AntigravitySupportHosts)+len(GeminiAndAIStudioHosts))
+	addList := func(hosts []string) {
+		for _, h := range hosts {
+			h = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(h), "."))
+			if h == "" || seen[h] {
+				continue
+			}
+			seen[h] = true
+			out = append(out, "domain:"+h)
+		}
+	}
+	addList(base)
+	addList(AntigravitySupportHosts)
+	addList(GeminiAndAIStudioHosts)
+	return out
 }
 
 func cloneMap(m map[string]any) map[string]any {

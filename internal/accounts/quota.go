@@ -133,23 +133,38 @@ func (c *QuotaClient) fetchQuotaForState(ctx context.Context, state *LiveState, 
 	})
 }
 
+type quotaAccountFilter struct {
+	Email       string
+	Fingerprint string
+	KnownOwners map[string]string
+	RereadLive  func() (LiveState, bool)
+	Saved       *Profile
+}
+
 func (c *QuotaClient) fetchQuotaWithRefresh(ctx context.Context, state *LiveState, mayRefresh bool, refresh func() (string, string, bool, error)) (*QuotaSnapshot, bool) {
+	return c.fetchQuotaWithRefreshAccount(ctx, state, mayRefresh, quotaAccountFilter{}, refresh)
+}
+
+func (c *QuotaClient) fetchQuotaWithRefreshAccount(ctx context.Context, state *LiveState, mayRefresh bool, filter quotaAccountFilter, refresh func() (string, string, bool, error)) (*QuotaSnapshot, bool) {
 	now := c.now()
 	snap := &QuotaSnapshot{
-		ObservedAt: now.Format(time.RFC3339),
+		ObservedAt:  now.Format(time.RFC3339),
+		AttemptedAt: now.Format(time.RFC3339Nano),
 	}
 	if state == nil {
 		snap.Error = "no credential state"
 		return snap, false
 	}
 
-	cands := collectTokenCandidates(*state)
-	if len(cands) == 0 {
-		snap.Error = "no OAuth token found in saved profile"
+	cands := collectTokenCandidatesForAccount(*state, filter.Email, filter.Fingerprint, filter.KnownOwners)
+	if len(cands) == 0 && (mayRefresh || filter.RereadLive == nil) {
+		snap.Error = "no OAuth token found for this account"
 		return snap, false
 	}
 
 	choices := usableAccessTokens(cands, c.now(), mayRefresh)
+	tried := make(map[string]bool, len(choices))
+	attempted := false
 
 	var (
 		access     string
@@ -159,17 +174,42 @@ func (c *QuotaClient) fetchQuotaWithRefresh(ctx context.Context, state *LiveStat
 		tier       *QuotaTier
 		err        error
 	)
-	for _, ch := range choices {
-		access, authMethod = ch.access, ch.authMethod
-		project, tier, err = c.fetchProjectAndTier(ctx, access, authMethod)
-		if tier != nil {
+	// Only retry authentication failures. A transient Cloud error must not
+	// trigger OAuth or replace the live credentials with a saved snapshot.
+	tryAccess := func(options []accessTokenChoice) bool {
+		for _, ch := range options {
+			key := ch.authMethod + "\x00" + ch.access
+			if tried[key] {
+				continue
+			}
+			attempted = true
+			tried[key] = true
+			access, authMethod = ch.access, ch.authMethod
+			project, tier, err = c.fetchProjectAndTier(ctx, access, authMethod)
 			snap.Tier = tier
+			if !isUnauthorizedQuotaErr(err) {
+				return err == nil
+			}
 		}
-		if !isUnauthorizedQuotaErr(err) {
-			break
+		return false
+	}
+	tryAccess(choices)
+	if (!attempted || isUnauthorizedQuotaErr(err)) && !mayRefresh && filter.RereadLive != nil {
+		if freshLive, ok := filter.RereadLive(); ok {
+			fresh := collectTokenCandidatesForAccount(freshLive, filter.Email, filter.Fingerprint, filter.KnownOwners)
+			if tryAccess(usableAccessTokens(fresh, c.now(), false)) {
+				*state = freshLive
+			}
 		}
 	}
-	if len(choices) == 0 || isUnauthorizedQuotaErr(err) {
+	// The desktop can still have an expired access token while the matching
+	// profile holds a usable one. This fallback never rotates or installs it.
+	if p := filter.Saved; p != nil && !mayRefresh && (!attempted || isUnauthorizedQuotaErr(err)) {
+		saved, _ := sanitizeStateForAccount(p.State, p.Email, p.Fingerprint, filter.KnownOwners)
+		candidates := collectTokenCandidatesForAccount(saved, p.Email, p.Fingerprint, filter.KnownOwners)
+		tryAccess(usableAccessTokens(candidates, c.now(), false))
+	}
+	if !attempted || isUnauthorizedQuotaErr(err) {
 		// A failed renewal supersedes the original access-token 401.
 		access, authMethod, updated, err = refresh()
 		if err == nil {
@@ -181,6 +221,9 @@ func (c *QuotaClient) fetchQuotaWithRefresh(ctx context.Context, state *LiveStat
 	}
 	if err != nil {
 		snap.Error = err.Error()
+		if errors.Is(err, errQuotaRefreshDeferred) || IsQuotaRefreshDeferred(err.Error()) {
+			snap.RefreshDeferred = true
+		}
 		var httpErr *cloudHTTPError
 		var ge *GoogleAPIError
 		var reauthErr *reauthRequiredError
@@ -219,11 +262,19 @@ func (c *QuotaClient) fetchQuotaWithRefresh(ctx context.Context, state *LiveStat
 	}
 
 	groups := parseQuotaGroupsFromSummary(summary, now)
+	var unavailablePools []string
 	if modelsErr == nil && models != nil {
-		groups = mergeModelFallbacks(groups, models, now)
+		groups, unavailablePools = mergeModelFallbacksWithUnavailable(groups, models, now)
+	}
+	if len(unavailablePools) > 0 {
+		snap.UnavailablePools = unavailablePools
 	}
 	if len(groups) == 0 {
-		snap.Error = "no quota groups returned"
+		if len(unavailablePools) > 0 {
+			snap.Error = "quota data unavailable for entitled model pools"
+		} else {
+			snap.Error = "no quota groups returned"
+		}
 		return snap, updated
 	}
 
@@ -277,6 +328,11 @@ type tokenCandidate struct {
 }
 
 func collectTokenCandidates(state LiveState) []tokenCandidate {
+	return collectTokenCandidatesForAccount(state, "", "", nil)
+}
+
+func collectTokenCandidatesForAccount(state LiveState, expectedEmail, expectedFP string, knownOwners map[string]string) []tokenCandidate {
+	state = sanitizeUnifiedSnapshot(state)
 	sources := make([]tokenSource, 0, 9)
 	if strings.TrimSpace(state.UnifiedKeyring) != "" {
 		sources = append(sources, tokenSource{kind: "unified_keyring", raw: state.UnifiedKeyring})
@@ -303,8 +359,12 @@ func collectTokenCandidates(state LiveState) []tokenCandidate {
 		}
 	}
 
+	requireOwner := expectedEmail != "" || expectedFP != "" || len(knownOwners) > 0
 	out := make([]tokenCandidate, 0, len(sources))
 	for _, cand := range sources {
+		if requireOwner && !isTokenOwnerMatch(cand.raw, expectedEmail, expectedFP, knownOwners) {
+			continue
+		}
 		decoded := DecodeTokenPayload(cand.raw)
 		if decoded == nil {
 			continue
@@ -429,9 +489,13 @@ func usableAccessTokens(cands []tokenCandidate, now time.Time, mayRefresh bool) 
 }
 
 func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, forceRefresh bool, canRefresh func() bool) (accessToken, authMethod string, updated bool, err error) {
-	cands := collectTokenCandidates(*state)
+	return c.ensureAccessTokenForAccount(ctx, state, forceRefresh, canRefresh, "", "", nil)
+}
+
+func (c *QuotaClient) ensureAccessTokenForAccount(ctx context.Context, state *LiveState, forceRefresh bool, canRefresh func() bool, expectedEmail, expectedFP string, knownOwners map[string]string) (accessToken, authMethod string, updated bool, err error) {
+	cands := collectTokenCandidatesForAccount(*state, expectedEmail, expectedFP, knownOwners)
 	if len(cands) == 0 {
-		return "", "", false, fmt.Errorf("no OAuth token found in saved profile")
+		return "", "", false, fmt.Errorf("no OAuth token found for this account")
 	}
 
 	mayRefresh := canRefresh == nil || canRefresh()
@@ -503,7 +567,7 @@ func (c *QuotaClient) ensureAccessToken(ctx context.Context, state *LiveState, f
 			otherRefresh := strVal(other.inner, "refresh_token", "refreshToken")
 			sameGrant := otherRefresh == refresh
 			// A store with access-only credentials can follow the same known account.
-			if !sameGrant && (otherRefresh != "" || targetEmail == "" || otherEmail != targetEmail) {
+			if !sameGrant && (otherRefresh != "" || targetEmail == "" || NormalizeEmail(otherEmail) != NormalizeEmail(targetEmail)) {
 				continue
 			}
 			c.applyRefreshedFields(other.inner, result, sameGrant)
@@ -917,7 +981,7 @@ func (c *QuotaClient) cloudPost(ctx context.Context, access, authMethod, method 
 	return nil, lastErr
 }
 
-func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaGroup {
+func parseQuotaGroupsFromSummary(summary map[string]any, _ time.Time) []QuotaGroup {
 	if summary == nil {
 		return nil
 	}
@@ -931,9 +995,9 @@ func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaG
 			continue
 		}
 		rawBuckets, _ := gm["buckets"].([]any)
-		var groupID string
-		var buckets []QuotaBucket
-		var unusedFallbacks []QuotaBucket
+		groupDisplayName := strings.TrimSpace(strVal(gm, "displayName"))
+		perPool := make(map[string][]QuotaBucket)
+		var poolOrder []string
 
 		for _, rb := range rawBuckets {
 			bm, ok := rb.(map[string]any)
@@ -948,8 +1012,9 @@ func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaG
 			if disabled, _ := bm["disabled"].(bool); disabled {
 				continue
 			}
-			if groupID == "" {
-				groupID = quotaPoolForBucket(id, window)
+			poolID := quotaPoolForBucket(id, window)
+			if poolID == "" {
+				continue
 			}
 			frac, hasFrac := floatVal(bm["remainingFraction"])
 			resetAt := strings.TrimSpace(strVal(bm, "resetTime"))
@@ -959,40 +1024,45 @@ func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaG
 			}
 
 			if resetAt == "" {
-				if hasFrac && frac >= 0.99 {
-					unusedFallbacks = append(unusedFallbacks, makeQuotaBucket(id, displayName, window, frac, defaultResetForWindow(window, now)))
+				if !hasFrac {
+					// Neither resetTime nor remainingFraction is present: quota is unknown,
+					// do not fabricate 0% or 100% or a reset timestamp.
+					continue
 				}
-				continue
-			}
-			if !hasFrac {
+				// Preserve valid buckets even when resetTime is omitted (do not fabricate resetTime).
+			} else if !hasFrac {
 				// Protobuf3 JSON omits 0.0 remainingFraction or sends null on exhausted buckets.
 				if rawFrac, exists := bm["remainingFraction"]; exists && rawFrac != nil {
 					continue
 				}
 				frac = 0
 			}
-			buckets = append(buckets, makeQuotaBucket(id, displayName, window, frac, resetAt))
+			if _, exists := perPool[poolID]; !exists {
+				poolOrder = append(poolOrder, poolID)
+			}
+			perPool[poolID] = append(perPool[poolID], makeQuotaBucket(id, displayName, window, frac, resetAt))
 		}
 
-		if len(buckets) == 0 && len(unusedFallbacks) > 0 {
-			buckets = append(buckets, unusedFallbacks...)
-		}
-		if groupID == "" || len(buckets) == 0 {
-			continue
-		}
-		if existing, exists := byID[groupID]; exists {
-			existing.Buckets = append(existing.Buckets, buckets...)
-		} else {
-			gName := strings.TrimSpace(strVal(gm, "displayName"))
-			if gName == "" {
-				gName = defaultGroupName(groupID)
+		singlePool := len(poolOrder) == 1
+		for _, poolID := range poolOrder {
+			buckets := perPool[poolID]
+			if len(buckets) == 0 {
+				continue
 			}
-			byID[groupID] = &QuotaGroup{
-				ID:      groupID,
+			if existing, exists := byID[poolID]; exists {
+				existing.Buckets = append(existing.Buckets, buckets...)
+				continue
+			}
+			gName := defaultGroupName(poolID)
+			if singlePool && groupDisplayName != "" {
+				gName = groupDisplayName
+			}
+			byID[poolID] = &QuotaGroup{
+				ID:      poolID,
 				Name:    gName,
 				Buckets: buckets,
 			}
-			order = append(order, groupID)
+			order = append(order, poolID)
 		}
 	}
 
@@ -1004,6 +1074,11 @@ func parseQuotaGroupsFromSummary(summary map[string]any, now time.Time) []QuotaG
 }
 
 func mergeModelFallbacks(groups []QuotaGroup, models map[string]any, now time.Time) []QuotaGroup {
+	out, _ := mergeModelFallbacksWithUnavailable(groups, models, now)
+	return out
+}
+
+func mergeModelFallbacksWithUnavailable(groups []QuotaGroup, models map[string]any, now time.Time) ([]QuotaGroup, []string) {
 	hasGroup := func(id string) bool {
 		for _, g := range groups {
 			if g.ID == id {
@@ -1013,17 +1088,21 @@ func mergeModelFallbacks(groups []QuotaGroup, models map[string]any, now time.Ti
 		return false
 	}
 
+	var unavailable []string
 	if !hasGroup(poolGemini) {
 		if g := geminiGroupFromModels(models, now); g != nil {
 			groups = append([]QuotaGroup{*g}, groups...)
 		}
 	}
 	if !hasGroup(poolThirdParty) {
-		if g := thirdPartyGroupFromModels(models, now); g != nil {
+		g, entitledUnavailable := thirdPartyGroupFromModels(models, now)
+		if g != nil {
 			groups = append(groups, *g)
+		} else if entitledUnavailable {
+			unavailable = append(unavailable, poolThirdParty)
 		}
 	}
-	return groups
+	return groups, unavailable
 }
 
 func geminiGroupFromModels(models map[string]any, now time.Time) *QuotaGroup {
@@ -1072,7 +1151,7 @@ func geminiGroupFromModels(models map[string]any, now time.Time) *QuotaGroup {
 	}
 }
 
-func thirdPartyGroupFromModels(models map[string]any, now time.Time) *QuotaGroup {
+func thirdPartyGroupFromModels(models map[string]any, now time.Time) (*QuotaGroup, bool) {
 	modelMap, _ := models["models"].(map[string]any)
 	var (
 		foundDated  bool
@@ -1116,18 +1195,10 @@ func thirdPartyGroupFromModels(models map[string]any, now time.Time) *QuotaGroup
 			ID:      poolThirdParty,
 			Name:    "Claude & GPT",
 			Buckets: []QuotaBucket{makeQuotaBucket("3p-"+window, name, window, fraction, resetRaw)},
-		}
+		}, false
 	}
-	if !hasEntitled {
-		return nil
-	}
-	b := makeQuotaBucket("3p-weekly", "Weekly", "weekly", 1.0, defaultResetForWindow("weekly", now))
-	b.Synthetic = true
-	return &QuotaGroup{
-		ID:      poolThirdParty,
-		Name:    "Claude & GPT",
-		Buckets: []QuotaBucket{b},
-	}
+	// Never fabricate a synthetic 100% quota when only model entitlement is known.
+	return nil, hasEntitled
 }
 
 func makeQuotaBucket(id, name, window string, fraction float64, resetAt string) QuotaBucket {
@@ -1182,17 +1253,6 @@ func defaultGroupName(id string) string {
 		return "Argon"
 	default:
 		return id
-	}
-}
-
-func defaultResetForWindow(window string, now time.Time) string {
-	switch strings.ToLower(strings.TrimSpace(window)) {
-	case "5h":
-		return now.Add(5 * time.Hour).Format(time.RFC3339)
-	case "weekly":
-		return now.Add(7 * 24 * time.Hour).Format(time.RFC3339)
-	default:
-		return now.Add(24 * time.Hour).Format(time.RFC3339)
 	}
 }
 

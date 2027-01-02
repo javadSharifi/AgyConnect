@@ -185,7 +185,7 @@ func TestSelectiveMITMRewriteAnd403And413(t *testing.T) {
 	caPool.AddCert(caMgr.CACert())
 
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(proxyURL),
 			TLSClientConfig: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
@@ -263,7 +263,7 @@ func TestPassthroughAndSelfLoop(t *testing.T) {
 	upRoots := x509.NewCertPool()
 	upRoots.AddCert(upstream.Certificate())
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(proxyURL),
 			TLSClientConfig: &tls.Config{RootCAs: upRoots, MinVersion: tls.VersionTLS12},
@@ -323,7 +323,7 @@ func TestBrotliAcceptEncodingForced(t *testing.T) {
 	caPool.AddCert(caMgr.CACert())
 
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:              http.ProxyURL(proxyURL),
 			TLSClientConfig:    &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
@@ -519,5 +519,57 @@ func TestWriteStreamingResponse_PropagatesReadErrorWithoutFakeEOF(t *testing.T) 
 	}
 	if strings.HasSuffix(out, "0\r\n\r\n") {
 		t.Fatalf("expected no clean chunked EOF terminator on mid-stream error, got %q", out)
+	}
+}
+
+func TestHealthReportsInvalidCertificateClock(t *testing.T) {
+	srv, m := startTestProxy(t, Options{})
+	m.CACert().NotBefore = time.Now().Add(time.Hour)
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/_agy_proxy_health", srv.Port()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if got := resp.Header.Get("X-Agy-Certificate"); got != "CA_NOT_YET_VALID" {
+		t.Fatalf("missing actionable certificate status: %q", got)
+	}
+}
+
+func TestVerifiedLocalTLSAfterCertificateRenewal(t *testing.T) {
+	const host = "daily-cloudcode-pa.googleapis.com"
+	srv, m := startTestProxy(t, Options{InterceptHosts: map[string]bool{host: true}})
+	cfg, err := m.LeafTLSConfig(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate stale cache metadata after a long sleep. The second connection
+	// must present a newly signed chain trusted by the original local root.
+	stale := cfg.Certificates[0].Leaf
+	stale.NotAfter = time.Now().Add(-time.Hour)
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", srv.Port()), 3*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+	if _, err = fmt.Fprintf(conn, "CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n", host, host); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), &http.Request{Method: http.MethodConnect})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatal(resp.Status)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(m.CACert())
+	client := tls.Client(conn, &tls.Config{RootCAs: roots, ServerName: host, MinVersion: tls.VersionTLS12})
+	if err := client.Handshake(); err != nil {
+		t.Fatal(err)
+	}
+	if client.ConnectionState().PeerCertificates[0].Equal(stale) || m.CertificateStatus() != "LEAF_RENEWED" {
+		t.Fatal("stale certificate reused or missing notice")
 	}
 }

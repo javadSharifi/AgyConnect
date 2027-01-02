@@ -92,7 +92,7 @@ func (s *Server) handleClientConn(ctx context.Context, conn net.Conn) {
 
 	if strings.HasPrefix(req.URL.Path, "/_agy_") && req.URL.Host == "" {
 		_ = req.Body.Close()
-		handleControlConn(conn, req, s.token, s.opts.ControlHandler, s.traffic != nil, s.dirTag)
+		handleControlConn(conn, req, s.token, s.opts.ControlHandler, s.traffic != nil, s.dirTag, s.ca.CertificateStatus)
 		return
 	}
 
@@ -109,7 +109,7 @@ func (s *Server) handleOverflowConn(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Time{})
 	if strings.HasPrefix(req.URL.Path, "/_agy_") && req.URL.Host == "" {
 		_ = req.Body.Close()
-		handleControlConn(conn, req, s.token, s.opts.ControlHandler, s.traffic != nil, s.dirTag)
+		handleControlConn(conn, req, s.token, s.opts.ControlHandler, s.traffic != nil, s.dirTag, s.ca.CertificateStatus)
 		return
 	}
 	_ = req.Body.Close()
@@ -174,7 +174,8 @@ func (s *Server) handleConnect(ctx context.Context, clientConn net.Conn, br *buf
 func (s *Server) handleMITMConnect(ctx context.Context, clientConn net.Conn, br *bufio.Reader, host string, port int) {
 	tlsCfg, err := s.ca.LeafTLSConfig(host)
 	if err != nil {
-		writeSimpleResponse(clientConn, http.StatusInternalServerError, nil, []byte("leaf cert error"))
+		config.DefaultLogger().Log("ERROR", "ca", "cannot issue local TLS certificate: %v", err)
+		writeSimpleResponse(clientConn, http.StatusInternalServerError, nil, []byte("Local TLS certificate unavailable. Check your system clock and restart the AgyConnect proxy."))
 		return
 	}
 

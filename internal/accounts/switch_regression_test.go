@@ -57,6 +57,9 @@ func TestSwitchDoesNotOverwriteTargetFromConflictingLiveStores(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedLiveCreds(t, mgr, dbPath, appPath, "previous@example.com", "previous-token")
+	if _, err := mgr.SaveCurrentAccount(ctx, "previous"); err != nil {
+		t.Fatal(err)
+	}
 	if err := kr.Write(makeCredJSON("target@example.com", "target-token")); err != nil {
 		t.Fatal(err)
 	}
@@ -67,6 +70,10 @@ func TestSwitchDoesNotOverwriteTargetFromConflictingLiveStores(t *testing.T) {
 	got, err := ReadDBAuth(dbPath)
 	if err != nil || ExtractEmail(got["antigravityUnifiedStateSync.oauthToken"]) != "target@example.com" {
 		t.Fatalf("desktop did not switch to the target account (err=%v)", err)
+	}
+	savedTarget, err := mgr.loadProfile("target")
+	if err != nil || savedTarget.Fingerprint != sha256Hex("target-token") {
+		t.Fatalf("target profile was corrupted by conflicting live stores: %+v (err=%v)", savedTarget, err)
 	}
 }
 

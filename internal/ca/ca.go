@@ -8,6 +8,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"os"
@@ -31,6 +32,15 @@ const (
 	CAValidityYears = 1
 )
 
+var errFutureCA = errors.New("local CA is not valid yet; check the system clock")
+
+type caReadError struct {
+	err error
+}
+
+func (e *caReadError) Error() string { return e.err.Error() }
+func (e *caReadError) Unwrap() error { return e.err }
+
 // Manager manages the local MITM root CA, system bundle, and cached leaf certificates.
 type Manager struct {
 	paths *config.Paths
@@ -40,9 +50,12 @@ type Manager struct {
 	caKey  *rsa.PrivateKey
 	caPEM  []byte
 
-	leafMu       sync.Mutex
-	leaves       map[string]cachedLeaf
-	leafInFlight map[string]chan struct{}
+	leafMu           sync.Mutex
+	certificateEvent string
+	eventUntil       time.Time
+	leaves           map[string]cachedLeaf
+	leafFailures     map[string]bool
+	leafInFlight     map[string]chan struct{}
 }
 
 // NewManager creates a CA Manager backed by paths.
@@ -53,6 +66,7 @@ func NewManager(paths *config.Paths) (*Manager, error) {
 	return &Manager{
 		paths:        paths,
 		leaves:       make(map[string]cachedLeaf),
+		leafFailures: make(map[string]bool),
 		leafInFlight: make(map[string]chan struct{}),
 	}, nil
 }
@@ -81,36 +95,68 @@ func (m *Manager) EnsureCA() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	return m.ensureCALocked()
+}
+
+func (m *Manager) ensureCALocked() error {
 	if err := config.EnsureDir(m.paths.CADir(), 0o700); err != nil {
 		return err
 	}
 
 	cert, key, certPEM, err := m.loadExistingCA()
+	if errors.Is(err, errFutureCA) {
+		// Replacing a trusted root cannot fix an incorrect system clock.
+		return err
+	}
+	var readErr *caReadError
+	if errors.As(err, &readErr) {
+		// Do not wipe a potentially valid root CA on transient OS read errors (EACCES, EMFILE, EIO).
+		return fmt.Errorf("read existing local CA: %w", readErr.err)
+	}
+	replaced := false
 	if err != nil {
-		cert, key, certPEM, err = m.generateAndPersistCA()
+		_, statErr := os.Stat(m.CAPEMPath())
+		replaced = statErr == nil
+		var keyPEM []byte
+		cert, key, certPEM, keyPEM, err = m.generateCA()
 		if err != nil {
 			return err
 		}
-		// Clear cached leaves when CA is regenerated.
+		if err := m.persistCAWithBundle(certPEM, keyPEM); err != nil {
+			return err
+		}
+	} else {
+		// Publish the signing key only once the trust bundle is available to clients.
+		if err := m.writeCABundle(certPEM); err != nil {
+			return err
+		}
+	}
+	if m.caCert == nil || !cert.Equal(m.caCert) {
 		m.leafMu.Lock()
-		m.leaves = make(map[string]cachedLeaf)
+		clear(m.leaves)
+		clear(m.leafFailures)
+		if replaced || m.caCert != nil {
+			m.recordCertificateEventLocked("CA_RENEWED")
+		}
 		m.leafMu.Unlock()
 	}
-
-	m.caCert = cert
-	m.caKey = key
-	m.caPEM = certPEM
-
-	return m.writeCABundle(certPEM)
+	m.caCert, m.caKey, m.caPEM = cert, key, certPEM
+	return nil
 }
 
 func (m *Manager) loadExistingCA() (*x509.Certificate, *rsa.PrivateKey, []byte, error) {
 	certPEM, err := os.ReadFile(m.CAPEMPath())
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, nil, &caReadError{err: err}
+		}
 		return nil, nil, nil, err
 	}
 	keyPEM, err := os.ReadFile(m.paths.CAKey())
 	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, nil, &caReadError{err: err}
+		}
 		return nil, nil, nil, err
 	}
 
@@ -125,8 +171,12 @@ func (m *Manager) loadExistingCA() (*x509.Certificate, *rsa.PrivateKey, []byte, 
 	if !cert.IsCA {
 		return nil, nil, nil, fmt.Errorf("certificate is not a CA")
 	}
-	if now := time.Now(); now.Before(cert.NotBefore) || now.After(cert.NotAfter) {
-		return nil, nil, nil, fmt.Errorf("CA certificate expired or not yet valid")
+	now := time.Now()
+	if now.Before(cert.NotBefore) {
+		return nil, nil, nil, errFutureCA
+	}
+	if !now.Before(cert.NotAfter) {
+		return nil, nil, nil, errors.New("CA certificate expired")
 	}
 	if err := cert.CheckSignatureFrom(cert); err != nil {
 		return nil, nil, nil, fmt.Errorf("CA self-signature invalid: %w", err)
@@ -168,15 +218,15 @@ func parseRSAPrivateKey(der []byte) (*rsa.PrivateKey, error) {
 	return k, nil
 }
 
-func (m *Manager) generateAndPersistCA() (*x509.Certificate, *rsa.PrivateKey, []byte, error) {
+func (m *Manager) generateCA() (*x509.Certificate, *rsa.PrivateKey, []byte, []byte, error) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("generate CA RSA key: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("generate CA RSA key: %w", err)
 	}
 
 	serial, err := randomSerial()
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
 
 	pubDER := x509.MarshalPKCS1PublicKey(&key.PublicKey)
@@ -200,23 +250,53 @@ func (m *Manager) generateAndPersistCA() (*x509.Certificate, *rsa.PrivateKey, []
 
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("create CA certificate: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("create CA certificate: %w", err)
 	}
 	cert, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("parse generated CA certificate: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("parse generated CA certificate: %w", err)
 	}
 
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	return cert, key, certPEM, keyPEM, nil
+}
 
+func (m *Manager) persistCAWithBundle(certPEM, keyPEM []byte) error {
+	oldKeyPEM, oldKeyErr := os.ReadFile(m.paths.CAKey())
+	oldCertPEM, oldCertErr := os.ReadFile(m.CAPEMPath())
+	oldBundlePEM, oldBundleErr := os.ReadFile(m.paths.CABundle())
+
+	restoreFile := func(path string, prev []byte, prevErr error, mode os.FileMode) {
+		if prevErr == nil {
+			_ = config.AtomicWriteFile(path, prev, mode)
+		} else if errors.Is(prevErr, os.ErrNotExist) {
+			_ = os.Remove(path)
+		}
+	}
+
+	// Write ca-bundle.pem before replacing ca.key / ca.pem so failures never split-brain.
+	if err := m.writeCABundle(certPEM); err != nil {
+		return err
+	}
+	if oldCertErr == nil && oldKeyErr == nil {
+		if err := config.AtomicWriteFile(m.paths.CAKey()+".prev", oldKeyPEM, 0o600); err != nil {
+			config.DefaultLogger().Log("WARN", "ca", "failed to back up previous CA key: %v", err)
+		}
+		if err := config.AtomicWriteFile(m.CAPEMPath()+".prev", oldCertPEM, 0o644); err != nil {
+			config.DefaultLogger().Log("WARN", "ca", "failed to back up previous CA cert: %v", err)
+		}
+	}
 	if err := config.AtomicWriteFile(m.paths.CAKey(), keyPEM, 0o600); err != nil {
-		return nil, nil, nil, err
+		restoreFile(m.paths.CABundle(), oldBundlePEM, oldBundleErr, 0o644)
+		return err
 	}
 	if err := config.AtomicWriteFile(m.CAPEMPath(), certPEM, 0o644); err != nil {
-		return nil, nil, nil, err
+		restoreFile(m.paths.CAKey(), oldKeyPEM, oldKeyErr, 0o600)
+		restoreFile(m.paths.CABundle(), oldBundlePEM, oldBundleErr, 0o644)
+		return err
 	}
-	return cert, key, certPEM, nil
+	return nil
 }
 
 func (m *Manager) writeCABundle(localCAPEM []byte) error {

@@ -143,8 +143,8 @@ type AppControllerAdapter struct {
 	ExePath       string
 }
 
-// IsRunning reports whether Antigravity is currently running.
-func (a *AppControllerAdapter) IsRunning() bool {
+// MainRunning verifies launch separately from the account store safety check.
+func (a *AppControllerAdapter) MainRunning() bool {
 	return len(ListAntigravityPIDs()) > 0
 }
 

@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -265,5 +266,261 @@ func TestEnsureCARegeneratesUnconstrainedLegacyCA(t *testing.T) {
 	}
 	if !mgr.CACert().PermittedDNSDomainsCritical {
 		t.Fatal("expected regenerated CA to carry critical name constraints")
+	}
+}
+
+func TestLeafCacheChecksWallClockAfterSleep(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	const host = "daily-cloudcode-pa.googleapis.com"
+	for name, offset := range map[string]time.Duration{"expired": -49 * time.Hour, "not yet valid": 2 * time.Hour, "nearly expired": -48*time.Hour + time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			old, err := generateLeafCert(host, m.CACert(), m.CAKey(), time.Now().Add(offset))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The process clock has not advanced during sleep, but the X.509 validity window has.
+			m.leaves[host] = cachedLeaf{cert: old, expiresAt: time.Now().Add(time.Hour)}
+			cfg, err := m.LeafTLSConfig(host)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.CertificateStatus() != "LEAF_RENEWED" {
+				t.Fatal("missing automatic renewal notice")
+			}
+			leaf, err := x509.ParseCertificate(cfg.Certificates[0].Certificate[0])
+			if err != nil {
+				t.Fatal(err)
+			}
+			roots := x509.NewCertPool()
+			roots.AddCert(m.CACert())
+			if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, DNSName: host, CurrentTime: time.Now().Add(2 * time.Minute)}); err != nil {
+				t.Fatalf("returned stale certificate: %v", err)
+			}
+		})
+	}
+}
+
+func TestRuntimeCAExpiryCannotIssueExpiredLeaf(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	const host = "daily-cloudcode-pa.googleapis.com"
+	m.caCert.NotAfter = time.Now().Add(-time.Hour)
+	cfg, err := m.LeafTLSConfig(host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(cfg.Certificates[0].Certificate[0])
+	if err != nil || time.Now().After(leaf.NotAfter) {
+		t.Fatalf("invalid leaf after runtime CA expiry: %v", err)
+	}
+}
+
+func TestStartupReportsExpiredRootReplacement(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	expired := *m.CACert()
+	expired.NotBefore = time.Now().Add(-48 * time.Hour)
+	expired.NotAfter = time.Now().Add(-time.Hour)
+	der, err := x509.CreateCertificate(rand.Reader, &expired, &expired, expired.PublicKey, m.CAKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = config.AtomicWriteFile(m.CAPEMPath(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted, _ := NewManager(paths)
+	if err := restarted.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.CertificateStatus() != "CA_RENEWED" {
+		t.Fatal("missing root renewal notice on restart")
+	}
+	bundle, err := os.ReadFile(paths.CABundle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(bundle) {
+		t.Fatal("invalid CA bundle")
+	}
+	if _, err := restarted.CACert().Verify(x509.VerifyOptions{Roots: roots}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLeafFailurePersistsUntilRecovery(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	key := m.caKey
+	other, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.caKey = other
+	const host = "daily-cloudcode-pa.googleapis.com"
+	if _, err := m.LeafTLSConfig(host); err == nil {
+		t.Fatal("accepted invalid signing key")
+	}
+	m.caKey = key
+	m.eventUntil = time.Now().Add(-time.Minute)
+	if _, err := m.LeafTLSConfig("cloudcode-pa.googleapis.com"); err != nil {
+		t.Fatal(err)
+	}
+	if m.CertificateStatus() != "LEAF_FAILED" {
+		t.Fatal("reported success before affected host recovered")
+	}
+	if _, err := m.LeafTLSConfig(host); err != nil {
+		t.Fatal(err)
+	}
+	if m.CertificateStatus() != "LEAF_RENEWED" {
+		t.Fatal("recovery notice missing")
+	}
+}
+
+func TestStartupClockRollbackPreservesRoot(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	future := *m.CACert()
+	future.NotBefore = time.Now().Add(time.Hour)
+	der, err := x509.CreateCertificate(rand.Reader, &future, &future, future.PublicKey, m.CAKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = config.AtomicWriteFile(m.CAPEMPath(), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted, _ := NewManager(paths)
+	if err := restarted.EnsureCA(); err == nil {
+		t.Fatal("unexpected success with a future root")
+	}
+	raw, err := os.ReadFile(m.CAPEMPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || string(block.Bytes) != string(der) {
+		t.Fatal("clock rollback replaced existing CA")
+	}
+}
+
+func TestCARenewalClearsLeafFailuresAndWritesBackup(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	m.leafMu.Lock()
+	m.leafFailures["daily-cloudcode-pa.googleapis.com"] = true
+	m.leafMu.Unlock()
+	if m.CertificateStatus() != "LEAF_FAILED" {
+		t.Fatalf("expected LEAF_FAILED, got %s", m.CertificateStatus())
+	}
+
+	expired := *m.CACert()
+	expired.NotBefore = time.Now().Add(-48 * time.Hour)
+	expired.NotAfter = time.Now().Add(-time.Hour)
+	der, err := x509.CreateCertificate(rand.Reader, &expired, &expired, expired.PublicKey, m.CAKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiredPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := config.AtomicWriteFile(m.CAPEMPath(), expiredPEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.caCert.NotAfter = expired.NotAfter
+	if _, err := m.LeafTLSConfig("daily-cloudcode-pa.googleapis.com"); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.CertificateStatus(); st != "CA_RENEWED" {
+		t.Fatalf("expected CA_RENEWED after root renewal clearing leafFailures, got %s", st)
+	}
+	prevCertPEM, err := os.ReadFile(m.CAPEMPath() + ".prev")
+	if err != nil || string(prevCertPEM) != string(expiredPEM) {
+		t.Fatalf("expected ca.pem.prev backup of previous CA, err=%v", err)
+	}
+	if _, err := os.Stat(paths.CAKey() + ".prev"); err != nil {
+		t.Fatalf("expected ca.key.prev backup, err=%v", err)
+	}
+}
+
+func TestWriteCABundleFailureLeavesKeyAndCertIntact(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	// Replace ca.pem with corrupt content (so regeneration triggers) and save original ca.key.
+	corruptPEM := []byte("corrupt-pem")
+	if err := os.WriteFile(m.CAPEMPath(), corruptPEM, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	origKeyPEM, err := os.ReadFile(paths.CAKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace ca-bundle.pem with a directory so AtomicWriteFile fails.
+	if err := os.Remove(paths.CABundle()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(paths.CABundle(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.EnsureCA(); err == nil {
+		t.Fatal("expected EnsureCA to fail when ca-bundle.pem cannot be written")
+	}
+	gotKeyPEM, err := os.ReadFile(paths.CAKey())
+	if err != nil || string(gotKeyPEM) != string(origKeyPEM) {
+		t.Fatalf("ca.key was modified despite ca-bundle.pem write failure (err=%v)", err)
+	}
+	gotCertPEM, err := os.ReadFile(m.CAPEMPath())
+	if err != nil || string(gotCertPEM) != string(corruptPEM) {
+		t.Fatalf("ca.pem was modified despite ca-bundle.pem write failure (err=%v)", err)
+	}
+}
+
+func TestTransientCAReadErrorDoesNotOverwriteRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod(0o000) does not deny reads on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root bypasses chmod 0000 read checks")
+	}
+	paths, _ := config.ResolvePaths(t.TempDir())
+	m, _ := NewManager(paths)
+	if err := m.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	origCertPEM, err := os.ReadFile(m.CAPEMPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(paths.CAKey(), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Chmod(paths.CAKey(), 0o600) }()
+
+	restarted, _ := NewManager(paths)
+	if err := restarted.EnsureCA(); err == nil {
+		t.Fatal("expected EnsureCA to fail on unreadable ca.key")
+	}
+	gotCertPEM, err := os.ReadFile(m.CAPEMPath())
+	if err != nil || string(gotCertPEM) != string(origCertPEM) {
+		t.Fatalf("ca.pem was overwritten on transient read error (err=%v)", err)
 	}
 }

@@ -2,6 +2,10 @@ package launcher
 
 import (
 	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1061,5 +1065,83 @@ func TestDetectForeignAntigravitySettingsProxy(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("antigravity_settings_proxy check missing from RunDiagnosticsWithPort")
+	}
+}
+
+func TestDiagnosticsReportClockErrorFromProxy(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	mgr, _ := ca.NewManager(paths)
+	if err := mgr.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+	mgr.CACert().NotBefore = time.Now().Add(time.Hour)
+	srv, err := proxy.NewServer(mgr, proxy.Options{Paths: paths, PreferredPort: 19831})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	for _, d := range RunDiagnosticsWithPort(paths, srv.Port(), srv.Port()) {
+		if d.Name == "ca" && !d.OK && d.Code == "CA_NOT_YET_VALID" && strings.Contains(d.Summary, "clock") {
+			return
+		}
+	}
+	t.Error("desktop still considers the certificate healthy")
+}
+
+func TestCertificateDiagnosticHardening(t *testing.T) {
+	paths, _ := config.ResolvePaths(t.TempDir())
+	mgr, _ := ca.NewManager(paths)
+	if err := mgr.EnsureCA(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unreachable proxy port reports CA_UNVERIFIED (not OK).
+	d := CertificateDiagnostic(paths, 1)
+	if d.OK || d.Code != "CA_UNVERIFIED" {
+		t.Fatalf("expected CA_UNVERIFIED when proxy unreachable, got %+v", d)
+	}
+
+	// Custom mock proxy returning unknown status or mismatched dir tag.
+	var respCert, respDir string
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Agy-Proxy", "1")
+		if respDir != "" {
+			w.Header().Set("X-Agy-Proxy-Dir", respDir)
+		}
+		if respCert != "" {
+			w.Header().Set("X-Agy-Certificate", respCert)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer ts.Close()
+	_, portStr, _ := net.SplitHostPort(strings.TrimPrefix(ts.URL, "http://"))
+	var port int
+	_, _ = fmt.Sscanf(portStr, "%d", &port)
+
+	respDir = config.ProxyDirTag(paths.BaseDir)
+	respCert = "WEIRD_STATUS"
+	d = CertificateDiagnostic(paths, port)
+	if d.OK || d.Code != "CA_UNKNOWN" {
+		t.Fatalf("expected CA_UNKNOWN for unrecognized header, got %+v", d)
+	}
+
+	respDir = "other-dir"
+	respCert = "OK"
+	d = CertificateDiagnostic(paths, port)
+	if d.OK || d.Code != "CA_UNVERIFIED" {
+		t.Fatalf("expected CA_UNVERIFIED for mismatched proxy dir, got %+v", d)
+	}
+
+	// Bundle missing root cert reports CA_MISSING.
+	if err := os.WriteFile(paths.CABundle(), []byte("not-the-root"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d = CertificateDiagnostic(paths, 0)
+	if d.OK || d.Code != "CA_MISSING" {
+		t.Fatalf("expected CA_MISSING when bundle lacks root cert, got %+v", d)
 	}
 }

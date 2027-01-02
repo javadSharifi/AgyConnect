@@ -1,11 +1,14 @@
 package launcher
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
@@ -59,18 +62,7 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 		Hint:    "Run 'agyconnect up' to start the proxy daemon.",
 	})
 
-	caOK := false
-	if paths != nil {
-		_, e1 := os.Stat(filepath.Join(paths.CADir(), "ca.pem"))
-		_, e2 := os.Stat(paths.CABundle())
-		caOK = e1 == nil && e2 == nil
-	}
-	checks = append(checks, DiagnosticCheck{
-		Name:    "ca",
-		OK:      caOK,
-		Summary: fmt.Sprintf("ready=%v", caOK),
-		Code:    "CA_MISSING",
-	})
+	checks = append(checks, CertificateDiagnostic(paths, port))
 
 	appPath := FindAntigravityApp()
 	checks = append(checks, DiagnosticCheck{
@@ -163,4 +155,96 @@ func RunDiagnosticsWithPort(paths *config.Paths, preferredPort, knownPort int) [
 
 	logDiagnosticTransitions(checks)
 	return checks
+}
+
+func bundleContainsCert(bundlePEM []byte, target *x509.Certificate) bool {
+	rest := bundlePEM
+	for {
+		var block *pem.Block
+		block, rest = pem.Decode(rest)
+		if block == nil {
+			return false
+		}
+		if block.Type != "CERTIFICATE" {
+			continue
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err == nil && cert.Equal(target) {
+			return true
+		}
+	}
+}
+
+// CertificateDiagnostic checks the installed root and the signing daemon.
+// A healthy listener alone cannot establish that the client can use TLS.
+func CertificateDiagnostic(paths *config.Paths, port int) DiagnosticCheck {
+	d := DiagnosticCheck{Name: "ca", Code: "CA_MISSING", Summary: "Local certificate missing or unreadable. Restart the AgyConnect proxy."}
+	if paths == nil {
+		return d
+	}
+	raw, err := os.ReadFile(filepath.Join(paths.CADir(), "ca.pem"))
+	if err != nil {
+		return d
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return d
+	}
+	root, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || !root.IsCA {
+		return d
+	}
+	bundleRaw, err := os.ReadFile(paths.CABundle())
+	if err != nil || len(bundleRaw) == 0 || !bundleContainsCert(bundleRaw, root) {
+		return d
+	}
+	if _, err := os.Stat(paths.CAKey()); err != nil {
+		return d
+	}
+	code := "OK"
+	now := time.Now()
+	switch {
+	case now.Before(root.NotBefore):
+		code = "CA_NOT_YET_VALID"
+	case !now.Before(root.NotAfter):
+		code = "CA_EXPIRED"
+	case port > 0:
+		hdr := proxyHealthHeaders(port, 250*time.Millisecond)
+		if hdr == nil || hdr.Get("X-Agy-Proxy-Dir") != config.ProxyDirTag(paths.BaseDir) {
+			code = "CA_UNVERIFIED"
+		} else {
+			code = hdr.Get("X-Agy-Certificate")
+		}
+	}
+	d.Code = code
+	switch code {
+	case "CA_EXPIRED":
+		d.Summary = "Local CA expired. Retry to renew it. If needed, restart the proxy and reopen Antigravity."
+	case "CA_NOT_YET_VALID":
+		d.Summary = "Local certificate not valid yet. Check the system clock and retry."
+	case "LEAF_FAILED":
+		d.Summary = "Local certificate renewal failed. Check the clock and restart the proxy."
+	case "CA_RENEWED":
+		d.OK = true
+		d.Summary = "Local CA renewed. Reopen Antigravity to load the new certificate."
+	case "LEAF_RENEWED":
+		d.OK = true
+		d.Summary = "Local TLS certificate renewed automatically. Retry any failed request."
+	case "CA_MISSING":
+		return d
+	case "CA_UNVERIFIED":
+		d.Summary = "Could not verify local certificate status with the running proxy."
+	case "":
+		d.OK = true
+		d.Code = "CA_LEGACY"
+		d.Summary = "Older proxy cannot report certificate validity. Restart the proxy to enable automatic renewal."
+	case "OK":
+		d.OK = true
+		d.Code = ""
+		d.Summary = "Local certificate ready"
+	default:
+		d.Code = "CA_UNKNOWN"
+		d.Summary = fmt.Sprintf("Unrecognized certificate status from proxy (%q). Restart the proxy.", code)
+	}
+	return d
 }

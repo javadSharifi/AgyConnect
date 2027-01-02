@@ -3,9 +3,11 @@ package vpn
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/bypass"
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
@@ -43,9 +45,11 @@ type Supervisor struct {
 	activeLink        string
 	activeAntiDPI     bool
 	activeBaseText    string
+	activeBypass      string
 	cooldowns         map[string]time.Time
 	lastMtime         time.Time
 	lastSize          int64
+	lastBypassSig     string
 	consecFailures    int
 	degradedFailures  int
 	nextDegradedRetry time.Time
@@ -408,18 +412,24 @@ func (s *Supervisor) stateFileChanged() bool {
 	if s.paths == nil {
 		return false
 	}
-	info, err := os.Stat(s.paths.VPNStateFile())
-	if err != nil {
-		return false
+	changed := false
+	if info, err := os.Stat(s.paths.VPNStateFile()); err == nil {
+		s.mu.Lock()
+		if !info.ModTime().Equal(s.lastMtime) || info.Size() != s.lastSize {
+			s.lastMtime = info.ModTime()
+			s.lastSize = info.Size()
+			changed = true
+		}
+		s.mu.Unlock()
 	}
+	bypassSig := bypass.ActiveSignature(s.paths)
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !info.ModTime().Equal(s.lastMtime) || info.Size() != s.lastSize {
-		s.lastMtime = info.ModTime()
-		s.lastSize = info.Size()
-		return true
+	if bypassSig != s.lastBypassSig {
+		s.lastBypassSig = bypassSig
+		changed = true
 	}
-	return false
+	s.mu.Unlock()
+	return changed
 }
 
 func (s *Supervisor) syncFromDisk(ctx context.Context) {
@@ -451,8 +461,11 @@ func (s *Supervisor) syncFromDisk(ctx context.Context) {
 		}
 	}
 
+	bypassSig := bypass.ActiveSignature(s.paths)
+
 	s.mu.Lock()
 	s.state = st
+	s.lastBypassSig = bypassSig
 	targetIdx := st.ActiveIndex
 	if targetIdx < 0 || targetIdx >= len(st.Servers) {
 		targetIdx = 0
@@ -461,10 +474,14 @@ func (s *Supervisor) syncFromDisk(ctx context.Context) {
 		s.tunnel != nil && s.tunnel.IsAlive() && s.runtime.Running &&
 		s.activeLink == st.Servers[targetIdx].Link &&
 		s.activeAntiDPI == st.AntiDPI &&
-		s.activeBaseText == st.BaseText
+		s.activeBaseText == st.BaseText &&
+		s.activeBypass == bypassSig
 	if unchangedAlive {
 		s.runtime.ActiveIndex = targetIdx
 		s.runtime.ServerName = st.Servers[targetIdx].Name
+		if strings.HasPrefix(s.runtime.LastError, "bypass activation failed") {
+			s.runtime.LastError = ""
+		}
 		s.mu.Unlock()
 		return
 	}
@@ -547,6 +564,7 @@ func (s *Supervisor) deactivate(lastErr string) {
 	s.activeLink = ""
 	s.activeAntiDPI = false
 	s.activeBaseText = ""
+	s.activeBypass = ""
 	s.runtime = VPNRuntime{
 		Running:     false,
 		Status:      "disabled",

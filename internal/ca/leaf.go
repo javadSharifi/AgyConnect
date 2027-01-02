@@ -12,11 +12,14 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 )
 
 const (
 	leafCacheTTL    = 12 * time.Hour
 	leafCertValid   = 48 * time.Hour
+	leafRenewBefore = 5 * time.Minute
 )
 
 type cachedLeaf struct {
@@ -31,63 +34,92 @@ func (m *Manager) LeafTLSConfig(host string) (*tls.Config, error) {
 		return nil, err
 	}
 
-	var waitCh chan struct{}
+	// Keep the signing generation stable until publication. Never hold leafMu
+	// while acquiring mu. A waiting reader releases both before retrying.
 	for {
-		now := time.Now()
+		now := time.Now().UTC()
+		m.mu.RLock()
+		root := m.caCert
+		if root == nil || m.caKey == nil {
+			m.mu.RUnlock()
+			return nil, fmt.Errorf("CA not initialized; call EnsureCA first")
+		}
+		if now.Before(root.NotBefore) {
+			m.mu.RUnlock()
+			return nil, errFutureCA
+		}
+		if !now.Before(root.NotAfter) {
+			m.mu.RUnlock()
+			m.mu.Lock()
+			if m.caCert == root {
+				config.DefaultLogger().Log("WARN", "ca", "local CA expired at %s; backing up previous CA and renewing", root.NotAfter.Format(time.RFC3339))
+				err = m.ensureCALocked()
+			}
+			m.mu.Unlock()
+			if err != nil {
+				return nil, fmt.Errorf("renew expired local CA: %w", err)
+			}
+			continue
+		}
 		m.leafMu.Lock()
-		if entry, ok := m.leaves[norm]; ok && now.Before(entry.expiresAt) {
+		cached, exists := m.leaves[norm]
+		// UTC strips Go's monotonic clock, which can stop during device sleep.
+		// Independently check the certificate's actual validity, even on a TTL hit.
+		valid := exists && cached.validAt(now, root)
+		if valid && now.Before(cached.expiresAt) {
 			m.leafMu.Unlock()
-			return &tls.Config{
-				Certificates: []tls.Certificate{entry.cert},
-				NextProtos:   []string{"http/1.1"},
-			}, nil
+			m.mu.RUnlock()
+			return leafConfig(cached.cert), nil
 		}
 		if ch, busy := m.leafInFlight[norm]; busy {
 			m.leafMu.Unlock()
+			m.mu.RUnlock()
 			<-ch
 			continue
 		}
-		waitCh = make(chan struct{})
-		if m.leafInFlight == nil {
-			m.leafInFlight = make(map[string]chan struct{})
+		ch := make(chan struct{})
+		m.leafInFlight[norm] = ch
+		m.leafMu.Unlock()
+
+		cert, err := func() (tls.Certificate, error) {
+			defer func() {
+				m.leafMu.Lock()
+				delete(m.leafInFlight, norm)
+				close(ch)
+				m.leafMu.Unlock()
+				m.mu.RUnlock()
+			}()
+			c, genErr := generateLeafCert(norm, root, m.caKey, now)
+			m.leafMu.Lock()
+			if genErr == nil {
+				m.leaves[norm] = cachedLeaf{cert: c, expiresAt: now.Add(leafCacheTTL)}
+				if (exists && !valid) || m.leafFailures[norm] {
+					delete(m.leafFailures, norm)
+					m.recordCertificateEventLocked("LEAF_RENEWED")
+				}
+			} else {
+				m.leafFailures[norm] = true
+			}
+			m.leafMu.Unlock()
+			return c, genErr
+		}()
+		if err != nil {
+			return nil, err
 		}
-		m.leafInFlight[norm] = waitCh
-		m.leafMu.Unlock()
-		break
+		return leafConfig(cert), nil
 	}
+}
 
-	defer func() {
-		m.leafMu.Lock()
-		delete(m.leafInFlight, norm)
-		close(waitCh)
-		m.leafMu.Unlock()
-	}()
+func leafConfig(cert tls.Certificate) *tls.Config {
+	return &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"http/1.1"}}
+}
 
-	m.mu.RLock()
-	caCert := m.caCert
-	caKey := m.caKey
-	m.mu.RUnlock()
-	if caCert == nil || caKey == nil {
-		return nil, fmt.Errorf("CA not initialized; call EnsureCA first")
-	}
-
-	now := time.Now()
-	tlsCert, err := generateLeafCert(norm, caCert, caKey, now)
-	if err != nil {
-		return nil, err
-	}
-
-	m.leafMu.Lock()
-	m.leaves[norm] = cachedLeaf{
-		cert:      tlsCert,
-		expiresAt: now.Add(leafCacheTTL),
-	}
-	m.leafMu.Unlock()
-
-	return &tls.Config{
-		Certificates: []tls.Certificate{tlsCert},
-		NextProtos:   []string{"http/1.1"},
-	}, nil
+func (c cachedLeaf) validAt(now time.Time, root *x509.Certificate) bool {
+	leaf := c.cert.Leaf
+	// Renew a short-lived leaf early unless it already ends at the root's
+	// expiry. Re-signing under that same root cannot extend its validity.
+	return leaf != nil && !now.Before(leaf.NotBefore) && now.Before(leaf.NotAfter) &&
+		(now.Add(leafRenewBefore).Before(leaf.NotAfter) || leaf.NotAfter.Equal(root.NotAfter))
 }
 
 func normalizeLeafHost(host string) (string, error) {
@@ -143,7 +175,12 @@ func generateLeafCert(host string, caCert *x509.Certificate, caKey *rsa.PrivateK
 		return tls.Certificate{}, fmt.Errorf("sign leaf certificate for %q: %w", host, err)
 	}
 
+	leaf, err := x509.ParseCertificate(der)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
 	return tls.Certificate{
+		Leaf:        leaf,
 		Certificate: [][]byte{der, caCert.Raw},
 		PrivateKey:  leafKey,
 	}, nil

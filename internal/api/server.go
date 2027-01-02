@@ -51,7 +51,12 @@ type Server struct {
 	scanJob      scanJobState
 	xrayMu       sync.Mutex
 	xrayInstall  xrayInstallState
-	opCoord      *opCoordinator
+	bypassMu       sync.Mutex
+	bypassDL       bypassDownloadState
+	bypassClearing bool
+	bypassCancel   context.CancelFunc
+	rtlOpMu        sync.Mutex
+	opCoord        *opCoordinator
 	updateMu     sync.Mutex
 	updateOp     updateOpRecord
 	latestUpdate *updater.UpdateInfo
@@ -147,6 +152,9 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	apiMux.HandleFunc("/api/proxy/disable", s.handleProxyDisable)
 	apiMux.HandleFunc("/api/system-proxy/enable", s.handleSystemProxyEnable)
 	apiMux.HandleFunc("/api/system-proxy/disable", s.handleSystemProxyDisable)
+	apiMux.HandleFunc("/api/bypass/status", s.handleBypassStatus)
+	apiMux.HandleFunc("/api/bypass/set", s.handleBypassSet)
+	apiMux.HandleFunc("/api/bypass/cancel", s.handleBypassCancel)
 	apiMux.HandleFunc("/api/service/enable", s.handleServiceEnable)
 	apiMux.HandleFunc("/api/service/disable", s.handleServiceDisable)
 	apiMux.HandleFunc("/api/app/launch", s.handleAppLaunch)
@@ -185,6 +193,11 @@ func (s *Server) Start(ctx context.Context) (string, error) {
 	apiMux.HandleFunc("/api/accounts/add/begin", s.handleAccountsAddBegin)
 	apiMux.HandleFunc("/api/accounts/add/finish", s.handleAccountsAddFinish)
 	apiMux.HandleFunc("/api/accounts/add/cancel", s.handleAccountsAddCancel)
+
+	apiMux.HandleFunc("/api/rtl/status", s.handleRTLStatus)
+	apiMux.HandleFunc("/api/rtl/enable", s.handleRTLEnable)
+	apiMux.HandleFunc("/api/rtl/disable", s.handleRTLDisable)
+	apiMux.HandleFunc("/api/rtl/config", s.handleRTLConfig)
 
 	rootMux := http.NewServeMux()
 	rootMux.HandleFunc("/favicon.ico", func(w http.ResponseWriter, r *http.Request) {

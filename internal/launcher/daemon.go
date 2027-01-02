@@ -25,8 +25,23 @@ func IsProxyHealthy(port int, timeout time.Duration) bool {
 }
 
 func probeProxyHealth(port int, timeout time.Duration) (healthy bool, pid int, hasCapture bool, dirTag string) {
-	if port <= 0 {
+	hdr := proxyHealthHeaders(port, timeout)
+	if hdr == nil {
 		return false, 0, false, ""
+	}
+	if rawPID := strings.TrimSpace(hdr.Get("X-Agy-Proxy-PID")); rawPID != "" {
+		if parsed, convErr := strconv.Atoi(rawPID); convErr == nil && parsed > 0 {
+			pid = parsed
+		}
+	}
+	hasCapture = hdr.Get("X-Agy-Proxy-Capture") == "1"
+	dirTag = strings.TrimSpace(hdr.Get("X-Agy-Proxy-Dir"))
+	return true, pid, hasCapture, dirTag
+}
+
+func proxyHealthHeaders(port int, timeout time.Duration) http.Header {
+	if port <= 0 {
+		return nil
 	}
 	if timeout <= 0 {
 		timeout = 150 * time.Millisecond
@@ -39,21 +54,14 @@ func probeProxyHealth(port int, timeout time.Duration) (healthy bool, pid int, h
 	defer client.CloseIdleConnections()
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/_agy_proxy_health", port))
 	if err != nil {
-		return false, 0, false, ""
+		return nil
 	}
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK || resp.Header.Get("X-Agy-Proxy") != "1" {
-		return false, 0, false, ""
+		return nil
 	}
-	if rawPID := strings.TrimSpace(resp.Header.Get("X-Agy-Proxy-PID")); rawPID != "" {
-		if parsed, convErr := strconv.Atoi(rawPID); convErr == nil && parsed > 0 {
-			pid = parsed
-		}
-	}
-	hasCapture = resp.Header.Get("X-Agy-Proxy-Capture") == "1"
-	dirTag = strings.TrimSpace(resp.Header.Get("X-Agy-Proxy-Dir"))
-	return true, pid, hasCapture, dirTag
+	return resp.Header
 }
 
 // ReadPortFile reads proxy.port, returning 0 if missing or invalid.

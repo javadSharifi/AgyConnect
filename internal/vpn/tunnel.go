@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/bypass"
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
@@ -36,6 +37,8 @@ type ManagedTunnel struct {
 	Paths          *config.Paths
 	StartupTimeout time.Duration
 	TrackPID       bool
+	bypassSnapshot *bypass.Snapshot
+	bypassApplied  bool
 
 	mu        sync.Mutex
 	cmd       *exec.Cmd
@@ -129,6 +132,7 @@ func (t *ManagedTunnel) Start(ctx context.Context) error {
 		t.proxyURL = directProxy
 		t.port = cfg.Port
 		t.alive = true
+		t.bypassApplied = false
 		t.mu.Unlock()
 		return nil
 	}
@@ -222,7 +226,16 @@ func (t *ManagedTunnel) startXrayAttempt(startCtx, tunCtx context.Context, xrayB
 	}
 	cfgPath := cfgFile.Name()
 
-	cfgData, _ := json.Marshal(checker.BuildManagedXrayConfig(outs, port, ""))
+	var assetDir string
+	var bypassDomains, bypassIPs []string
+	if t.bypassSnapshot != nil {
+		assetDir = t.bypassSnapshot.AssetDir
+		bypassDomains = t.bypassSnapshot.Domains
+		bypassIPs = t.bypassSnapshot.IPRules
+	} else {
+		assetDir, bypassDomains, bypassIPs = bypass.ActiveRules(t.Paths)
+	}
+	cfgData, _ := json.Marshal(checker.BuildManagedXrayConfigWithBypass(outs, port, "", bypassDomains, bypassIPs))
 	_, wErr := cfgFile.Write(cfgData)
 	_ = cfgFile.Close()
 	if wErr != nil {
@@ -233,13 +246,20 @@ func (t *ManagedTunnel) startXrayAttempt(startCtx, tunCtx context.Context, xrayB
 	stderrBuf := newRingBuffer(32 * 1024)
 	cmd := exec.CommandContext(tunCtx, xrayBin, "run", "-c", cfgPath)
 	hideConsoleWindow(cmd)
-	cmd.Env = cleanEnv(os.Environ())
+	env := cleanEnv(os.Environ())
+	if assetDir != "" {
+		env = append(env, "XRAY_LOCATION_ASSET="+assetDir)
+	}
+	cmd.Env = env
 	cmd.Stderr = stderrBuf
 
 	if err := cmd.Start(); err != nil {
 		_ = os.Remove(cfgPath)
 		return err
 	}
+	t.mu.Lock()
+	t.bypassApplied = assetDir != "" || len(bypassDomains) > 0 || len(bypassIPs) > 0
+	t.mu.Unlock()
 
 	waitDone := make(chan struct{})
 	go func() {
@@ -361,6 +381,13 @@ func (t *ManagedTunnel) stopXrayAttempt() string {
 }
 
 // IsAlive reports whether the tunnel is currently running.
+// BypassApplied reports whether bypass routing rules were loaded into this tunnel.
+func (t *ManagedTunnel) BypassApplied() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.bypassApplied
+}
+
 func (t *ManagedTunnel) IsAlive() bool {
 	t.mu.Lock()
 	if !t.alive {
@@ -483,7 +510,7 @@ func cleanEnv(env []string) []string {
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
 		switch strings.ToUpper(strings.TrimSpace(k)) {
-		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SOCKS_PROXY", "SSL_CERT_FILE":
+		case "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "SOCKS_PROXY", "SSL_CERT_FILE", "XRAY_LOCATION_ASSET":
 			continue
 		default:
 			out = append(out, kv)
