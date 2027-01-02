@@ -32,9 +32,37 @@ func FindAntigravityApp() string {
 }
 
 func findAntigravityAppContext(ctx context.Context) string {
+	apps := findAntigravityAppsContext(ctx)
+	if len(apps) > 0 {
+		return apps[0]
+	}
+	return ""
+}
+
+func findAntigravityAppsContext(ctx context.Context) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return
+		}
+		key := p
+		if abs, err := filepath.Abs(p); err == nil {
+			key = abs
+		}
+		if resolved, err := filepath.EvalSymlinks(key); err == nil {
+			key = resolved
+		}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		out = append(out, p)
+	}
 	if env := strings.TrimSpace(os.Getenv("AGY_APP_PATH")); env != "" {
 		if _, err := os.Stat(env); err == nil {
-			return env
+			add(env)
 		}
 	}
 	home, _ := os.UserHomeDir()
@@ -44,17 +72,19 @@ func findAntigravityAppContext(ctx context.Context) string {
 	}
 	for _, c := range candidates {
 		if _, err := os.Stat(c); err == nil {
-			return c
+			add(c)
 		}
 	}
-	if out, err := exec.CommandContext(ctx, darwinCmdPath("mdfind", "/usr/bin/mdfind"), "kMDItemCFBundleIdentifier == 'com.google.antigravity'").Output(); err == nil {
-		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	if raw, err := exec.CommandContext(ctx, darwinCmdPath("mdfind", "/usr/bin/mdfind"), "kMDItemCFBundleIdentifier == 'com.google.antigravity'").Output(); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
 			if p := strings.TrimSpace(line); p != "" {
-				return p
+				if _, err := os.Stat(p); err == nil {
+					add(p)
+				}
 			}
 		}
 	}
-	return ""
+	return out
 }
 
 type darwinBundle struct {
@@ -178,12 +208,19 @@ func ListAntigravityPIDs() []int {
 }
 
 // IsRunning guards writes to account stores. Helpers may outlive the main
-// process. If enumeration fails, require Quit to confirm a clean shutdown.
+// process. Check all discovered installations, and if enumeration fails,
+// require Quit to confirm a clean shutdown.
 func (a *AppControllerAdapter) IsRunning() bool {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	pids, err := identifyBundleContext(ctx, findAntigravityAppContext(ctx)).processes(ctx)
-	return err != nil || len(pids.all) > 0
+	apps := findAntigravityAppsContext(ctx)
+	for _, app := range apps {
+		pids, err := identifyBundleContext(ctx, app).processes(ctx)
+		if err != nil || len(pids.all) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // PIDAlive reports whether pid is alive on macOS.

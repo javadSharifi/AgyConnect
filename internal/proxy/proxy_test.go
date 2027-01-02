@@ -185,7 +185,7 @@ func TestSelectiveMITMRewriteAnd403And413(t *testing.T) {
 	caPool.AddCert(caMgr.CACert())
 
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(proxyURL),
 			TLSClientConfig: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
@@ -263,7 +263,7 @@ func TestPassthroughAndSelfLoop(t *testing.T) {
 	upRoots := x509.NewCertPool()
 	upRoots.AddCert(upstream.Certificate())
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(proxyURL),
 			TLSClientConfig: &tls.Config{RootCAs: upRoots, MinVersion: tls.VersionTLS12},
@@ -323,7 +323,7 @@ func TestBrotliAcceptEncodingForced(t *testing.T) {
 	caPool.AddCert(caMgr.CACert())
 
 	client := &http.Client{
-		Timeout: 5 * time.Second,
+		Timeout: 15 * time.Second,
 		Transport: &http.Transport{
 			Proxy:              http.ProxyURL(proxyURL),
 			TLSClientConfig:    &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},

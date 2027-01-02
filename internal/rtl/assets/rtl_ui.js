@@ -85,9 +85,9 @@
         return false;
     }
 
-    function persistConfig() {
+    function persistConfig(partial) {
         try {
-            const payload = {
+            const payload = partial && typeof partial === 'object' ? partial : {
                 isRTL: state.isRTL,
                 forceRTL: state.forceRTL,
                 faFont: state.faFont,
@@ -459,30 +459,30 @@
         panel.querySelector('#agy-rtl-toggle-btn').addEventListener('click', () => {
             state.isRTL = !state.isRTL;
             applyState();
-            persistConfig();
+            persistConfig({ isRTL: state.isRTL });
         });
         panel.querySelector('#agy-rtl-force').addEventListener('change', (e) => {
             state.forceRTL = Boolean(e.target.checked);
             applyState();
-            persistConfig();
+            persistConfig({ forceRTL: state.forceRTL });
         });
         panel.querySelectorAll('[data-preset-fs]').forEach((btn) => {
             btn.addEventListener('click', () => {
                 state.fs = core.sanitizeConfig({ ...state, fs: btn.getAttribute('data-preset-fs') }).fs;
                 applyState();
-                persistConfig();
+                persistConfig({ fs: state.fs });
             });
         });
         panel.querySelector('#agy-rtl-fs').addEventListener('input', (e) => {
             state.fs = core.sanitizeConfig({ ...state, fs: e.target.value }).fs;
             applyState();
         });
-        panel.querySelector('#agy-rtl-fs').addEventListener('change', persistConfig);
+        panel.querySelector('#agy-rtl-fs').addEventListener('change', () => persistConfig({ fs: state.fs }));
         panel.querySelector('#agy-rtl-lh').addEventListener('input', (e) => {
             state.lh = core.sanitizeConfig({ ...state, lh: e.target.value }).lh;
             applyState();
         });
-        panel.querySelector('#agy-rtl-lh').addEventListener('change', persistConfig);
+        panel.querySelector('#agy-rtl-lh').addEventListener('change', () => persistConfig({ lh: state.lh }));
 
         const bindFont = (sel, key) => {
             const el = panel.querySelector(sel);
@@ -491,7 +491,7 @@
                 state[key] = next[key];
                 el.value = next[key];
                 applyState();
-                persistConfig();
+                persistConfig({ [key]: state[key] });
             });
         };
         bindFont('#agy-rtl-fa', 'faFont');
@@ -587,7 +587,7 @@
         core.bindShortcut(() => {
             state.isRTL = !state.isRTL;
             applyState();
-            persistConfig();
+            persistConfig({ isRTL: state.isRTL });
         });
         core.observe(
             () => state.isRTL && state.forceRTL,

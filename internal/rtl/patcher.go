@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -536,7 +537,7 @@ func patchApp(asarPath, configPath string) TargetResult {
 	}
 
 	alreadyPatched := strings.Contains(utilsCode, appPatchStart)
-	if alreadyPatched && extractPatchRevision(utilsCode) == currentPayloadRevision() {
+	if alreadyPatched && extractPatchRevision(utilsCode) == currentPayloadRevision() && strings.Contains(utilsCode, strconv.Quote(configPath)) {
 		res.OK = true
 		res.Changed = false
 		res.Message = "Antigravity Desktop app.asar is already up to date"
@@ -1043,6 +1044,9 @@ func restoreIDE(appDir string) TargetResult {
 			return res
 		}
 		mainRestored = true
+	} else if liveMain, lErr := os.ReadFile(p.mainJS); lErr == nil && (strings.Contains(string(liveMain), ideHookImport) || strings.Contains(string(liveMain), legacyIDEHookImport)) {
+		res.Message = "out/main.js backup is missing while IDE hook is still imported; refusing to delete hook module"
+		return res
 	}
 
 	htmlPairs := [][2]string{{p.workbenchBak, p.workbench}, {p.jetskiBak, p.jetski}}

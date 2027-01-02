@@ -240,7 +240,7 @@ window.__agyRtlCore = window.__agyRtlCore || (() => {
         const el = node.nodeType === 1 ? node : node.parentElement;
         if (!el) return null;
         if (el.closest) {
-            const enclosing = el.closest(`${PROSE_SELECTOR}, table, ${INPUT_SELECTOR}`);
+            const enclosing = el.closest(`${PROSE_SELECTOR}, table, blockquote, ul, ol, ${INPUT_SELECTOR}`);
             if (enclosing && !isOwnedNode(enclosing)) return enclosing;
         }
         return el;

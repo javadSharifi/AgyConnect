@@ -634,12 +634,19 @@ func (m *Manager) ReadStateRevision() uint64 {
 	return m.observeRevision(v)
 }
 
-func (m *Manager) bumpStateRevisionLocked() uint64 {
+func (m *Manager) nextStateRevisionLocked() uint64 {
 	if m == nil || m.Paths == nil {
 		return 0
 	}
 	// Use JS-safe microseconds as a floor if a previous revision was lost.
-	next := m.observeRevision(max(m.ReadStateRevision()+1, uint64(time.Now().UnixMicro())))
+	return max(m.ReadStateRevision()+1, uint64(time.Now().UnixMicro()))
+}
+
+func (m *Manager) publishStateRevisionLocked(rev uint64) uint64 {
+	if m == nil || m.Paths == nil {
+		return 0
+	}
+	next := m.observeRevision(rev)
 	p := filepath.Join(m.Paths.AccountsDir(), stateRevisionFileName)
 	if err := config.EnsureDir(m.Paths.AccountsDir(), 0o700); err != nil {
 		config.DefaultLogger().Log("WARN", "accounts", "create state revision directory: %v", err)
@@ -649,6 +656,13 @@ func (m *Manager) bumpStateRevisionLocked() uint64 {
 		config.DefaultLogger().Log("WARN", "accounts", "persist state revision: %v", err)
 	}
 	return next
+}
+
+func (m *Manager) bumpStateRevisionLocked() uint64 {
+	if m == nil || m.Paths == nil {
+		return 0
+	}
+	return m.publishStateRevisionLocked(m.nextStateRevisionLocked())
 }
 
 func (m *Manager) readPreferredActiveProfile() string {

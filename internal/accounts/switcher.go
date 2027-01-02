@@ -1184,8 +1184,13 @@ func (m *Manager) mergeAndSaveQuotaStateLocked(ctx context.Context, before *Prof
 		latest.State = *updatedState
 		latest.Fingerprint = stateFingerprint(latest.State)
 	}
-	latest.StateRevision = m.bumpStateRevisionLocked()
-	return m.saveProfile(latest)
+	nextRev := m.nextStateRevisionLocked()
+	latest.StateRevision = nextRev
+	if err := m.saveProfile(latest); err != nil {
+		return err
+	}
+	m.publishStateRevisionLocked(nextRev)
+	return nil
 }
 
 // captureQuotaSession ties the active profile to the same snapshot used for quota requests.

@@ -38,6 +38,7 @@ type ManagedTunnel struct {
 	StartupTimeout time.Duration
 	TrackPID       bool
 	bypassSnapshot *bypass.Snapshot
+	bypassApplied  bool
 
 	mu        sync.Mutex
 	cmd       *exec.Cmd
@@ -131,6 +132,7 @@ func (t *ManagedTunnel) Start(ctx context.Context) error {
 		t.proxyURL = directProxy
 		t.port = cfg.Port
 		t.alive = true
+		t.bypassApplied = false
 		t.mu.Unlock()
 		return nil
 	}
@@ -255,6 +257,9 @@ func (t *ManagedTunnel) startXrayAttempt(startCtx, tunCtx context.Context, xrayB
 		_ = os.Remove(cfgPath)
 		return err
 	}
+	t.mu.Lock()
+	t.bypassApplied = assetDir != "" || len(bypassDomains) > 0 || len(bypassIPs) > 0
+	t.mu.Unlock()
 
 	waitDone := make(chan struct{})
 	go func() {
@@ -376,6 +381,13 @@ func (t *ManagedTunnel) stopXrayAttempt() string {
 }
 
 // IsAlive reports whether the tunnel is currently running.
+// BypassApplied reports whether bypass routing rules were loaded into this tunnel.
+func (t *ManagedTunnel) BypassApplied() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.bypassApplied
+}
+
 func (t *ManagedTunnel) IsAlive() bool {
 	t.mu.Lock()
 	if !t.alive {

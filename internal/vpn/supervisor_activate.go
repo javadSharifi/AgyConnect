@@ -97,7 +97,12 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		s.activeLink = entry.Link
 		s.activeAntiDPI = st.AntiDPI
 		s.activeBaseText = st.BaseText
-		s.activeBypass = bypassSnap.Signature
+		if mt, ok := tun.(*ManagedTunnel); ok && bypassSnap.Signature != "" && !mt.BypassApplied() {
+			s.activeBypass = ""
+			config.DefaultLogger().Log("WARN", "route", "bypass rules not applied for direct proxy server=%q", entry.Name)
+		} else {
+			s.activeBypass = bypassSnap.Signature
+		}
 		s.runtime = VPNRuntime{
 			Running:     true,
 			Status:      "connected",

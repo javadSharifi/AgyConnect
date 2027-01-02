@@ -117,7 +117,8 @@ if (!win.__agyConnectRtlHooked) {
         }
         if (typeof msg !== 'string' || msg.length > __agyRtlMaxMsgLen || !msg.startsWith('SAVE_AGY_RTL_CONFIG|')) return;
         try {
-            __agyRtlPendingSave = __agyRtlSanitize(JSON.parse(msg.slice(20)), false);
+            const nextPartial = __agyRtlSanitize(JSON.parse(msg.slice(20)), false);
+            __agyRtlPendingSave = Object.assign(__agyRtlPendingSave || {}, nextPartial);
             const elapsed = Date.now() - __agyRtlLastSave;
             if (elapsed >= __agyRtlSaveCooldownMs) {
                 __agyRtlFlushSave();
