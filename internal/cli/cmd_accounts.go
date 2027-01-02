@@ -250,7 +250,7 @@ func formatCompactQuota(q *accounts.QuotaSnapshot) string {
 	if q.ReauthReq {
 		return "re-login required"
 	}
-	if q.Error != "" && len(q.Groups) == 0 && !q.IdentityConflict && !q.RefreshDeferred {
+	if q.Error != "" && len(q.Groups) == 0 && len(q.UnavailablePools) == 0 && !q.IdentityConflict && !q.RefreshDeferred {
 		return "error"
 	}
 	var parts []string

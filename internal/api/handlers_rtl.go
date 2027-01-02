@@ -130,7 +130,7 @@ func (s *Server) handleRTLEnable(w http.ResponseWriter, r *http.Request) {
 		"results":       res.Results,
 		"status":        res.Status,
 		"app_running":   appRunning,
-		"needs_restart": opErr == nil && wasRunning && !req.Relaunch,
+		"needs_restart": hasChangedRTLResult(res.Results) && wasRunning && !req.Relaunch,
 	}
 	if configErr != "" {
 		payload["config_error"] = configErr
@@ -239,7 +239,7 @@ func (s *Server) handleRTLDisable(w http.ResponseWriter, r *http.Request) {
 		"results":       res.Results,
 		"status":        res.Status,
 		"app_running":   appRunning,
-		"needs_restart": opErr == nil && wasRunning && !req.Relaunch,
+		"needs_restart": hasChangedRTLResult(res.Results) && wasRunning && !req.Relaunch,
 	}
 	if configErr != "" {
 		payload["config_error"] = configErr
@@ -333,4 +333,13 @@ func (s *Server) handleRTLConfig(w http.ResponseWriter, r *http.Request) {
 		"ok":     true,
 		"config": saved,
 	})
+}
+
+func hasChangedRTLResult(results []rtl.TargetResult) bool {
+	for _, r := range results {
+		if r.OK && r.Changed {
+			return true
+		}
+	}
+	return false
 }

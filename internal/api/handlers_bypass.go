@@ -3,7 +3,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/bypass"
@@ -51,6 +53,13 @@ func (s *Server) setBypassCancel(cancel context.CancelFunc) {
 	s.bypassMu.Unlock()
 }
 
+func (s *Server) finishBypassDownload(st bypassDownloadState) {
+	s.bypassMu.Lock()
+	s.bypassCancel = nil
+	s.bypassDL = st
+	s.bypassMu.Unlock()
+}
+
 func (s *Server) tryBeginBypassDownload(region string) bool {
 	s.bypassMu.Lock()
 	defer s.bypassMu.Unlock()
@@ -75,11 +84,14 @@ func (s *Server) tryBeginBypassClear() bool {
 	return true
 }
 
-func (s *Server) finishBypassClear(resetState bool) {
+func (s *Server) finishBypassClear(resetState bool, reloadErr string) {
 	s.bypassMu.Lock()
 	s.bypassClearing = false
 	if resetState {
-		s.bypassDL = bypassDownloadState{Stage: "idle"}
+		s.bypassDL = bypassDownloadState{
+			Stage:       "idle",
+			ReloadError: reloadErr,
+		}
 	}
 	s.bypassMu.Unlock()
 }
@@ -163,24 +175,23 @@ func (s *Server) handleBypassSet(w http.ResponseWriter, r *http.Request) {
 		}
 		err = bypass.Clear(s.opts.Paths)
 		if err != nil {
-			s.finishBypassClear(false)
+			s.finishBypassClear(false, "")
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		s.finishBypassClear(true)
 		baseCtx := s.bgCtx
 		if baseCtx == nil {
 			baseCtx = context.Background()
 		}
 		reloadErr := s.reloadProxyBypass(baseCtx)
+		reloadErrStr := ""
+		if reloadErr != nil {
+			reloadErrStr = reloadErr.Error()
+		}
+		s.finishBypassClear(true, reloadErrStr)
 		payload := s.bypassStatusPayload()
 		if reloadErr != nil {
-			payload["reload_error"] = reloadErr.Error()
-			s.setBypassDownloadState(bypassDownloadState{
-				Stage:       "idle",
-				ReloadError: reloadErr.Error(),
-			})
-			payload["download"] = s.getBypassDownloadState()
+			payload["reload_error"] = reloadErrStr
 		}
 		writeJSON(w, http.StatusOK, payload)
 		return
@@ -253,7 +264,7 @@ func (s *Server) handleBypassSet(w http.ResponseWriter, r *http.Request) {
 			},
 		})
 		if dlErr != nil {
-			s.setBypassDownloadState(bypassDownloadState{
+			s.finishBypassDownload(bypassDownloadState{
 				Active: false,
 				Region: region,
 				Stage:  "error",
@@ -261,6 +272,8 @@ func (s *Server) handleBypassSet(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
+		// Enter non-cancellable reload phase before invoking proxy reload.
+		s.setBypassCancel(nil)
 		reloadErr := s.reloadProxyBypass(baseCtx)
 		st := bypassDownloadState{
 			Active:  false,
@@ -271,7 +284,7 @@ func (s *Server) handleBypassSet(w http.ResponseWriter, r *http.Request) {
 		if reloadErr != nil {
 			st.ReloadError = reloadErr.Error()
 		}
-		s.setBypassDownloadState(st)
+		s.finishBypassDownload(st)
 	}()
 
 	writeJSON(w, http.StatusAccepted, s.bypassStatusPayload())
@@ -284,6 +297,12 @@ func (s *Server) reloadProxyBypass(ctx context.Context) error {
 	}
 	rCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	_, err := vpn.SendProxyControl(rCtx, port, "/_agy_vpn_reload", s.opts.Paths, 15*time.Second)
-	return err
+	resp, err := vpn.SendProxyControl(rCtx, port, "/_agy_vpn_reload", s.opts.Paths, 15*time.Second)
+	if err != nil {
+		return err
+	}
+	if lastErr, _ := resp["last_error"].(string); strings.TrimSpace(lastErr) != "" {
+		return fmt.Errorf("%s", strings.TrimSpace(lastErr))
+	}
+	return nil
 }

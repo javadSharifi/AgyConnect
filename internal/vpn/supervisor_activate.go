@@ -22,6 +22,10 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 	st := s.state
 	oldTun := s.tunnel
 	oldAlive := oldTun != nil && oldTun.IsAlive()
+	oldLink := s.activeLink
+	oldAntiDPI := s.activeAntiDPI
+	oldBaseText := s.activeBaseText
+	oldBypass := s.activeBypass
 	if !oldAlive {
 		s.tunnel = nil
 		s.activeLink = ""
@@ -123,7 +127,13 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		return
 	}
 
-	if bypassSnap.Signature != "" && oldTun != nil && oldAlive && oldTun.IsAlive() {
+	targetLink := st.Servers[startIdx].Link
+	bypassOnlyChange := bypassSnap.Signature != "" &&
+		oldBypass != bypassSnap.Signature &&
+		oldLink == targetLink &&
+		oldAntiDPI == st.AntiDPI &&
+		oldBaseText == st.BaseText
+	if bypassOnlyChange && oldTun != nil && oldAlive && oldTun.IsAlive() {
 		msg := fmt.Sprintf("bypass activation failed (%s); keeping previous healthy tunnel active", lastErr)
 		config.DefaultLogger().Log("WARN", "route", "%s", msg)
 		s.mu.Lock()

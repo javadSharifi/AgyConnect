@@ -79,7 +79,7 @@ func TestBypassStatusAndValidation(t *testing.T) {
 	if conflictDlRec.Code != http.StatusConflict {
 		t.Fatalf("POST download while clearing = %d, want 409", conflictDlRec.Code)
 	}
-	srv.finishBypassClear(true)
+	srv.finishBypassClear(true, "")
 
 	// Clear is rejected with 409 when restart is reserved.
 	if err := srv.opCoord.TryReserveRestart("upd-bypass-2", srv.busyOperationReason); err != nil {

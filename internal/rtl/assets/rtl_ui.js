@@ -520,11 +520,18 @@
                 let item = document.getElementById('agy-rtl-status-item');
                 let created = false;
                 if (!item) {
-                    item = el('a', { id: 'agy-rtl-status-item', title: labels.tip });
+                    item = el('a', { id: 'agy-rtl-status-item', role: 'button', tabindex: '0', title: labels.tip });
                     item.addEventListener('click', (e) => {
                         e.preventDefault();
                         e.stopPropagation();
                         togglePanel();
+                    });
+                    item.addEventListener('keydown', (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            togglePanel();
+                        }
                     });
                     created = true;
                 }

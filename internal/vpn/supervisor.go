@@ -3,6 +3,7 @@ package vpn
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -478,6 +479,9 @@ func (s *Supervisor) syncFromDisk(ctx context.Context) {
 	if unchangedAlive {
 		s.runtime.ActiveIndex = targetIdx
 		s.runtime.ServerName = st.Servers[targetIdx].Name
+		if strings.HasPrefix(s.runtime.LastError, "bypass activation failed") {
+			s.runtime.LastError = ""
+		}
 		s.mu.Unlock()
 		return
 	}

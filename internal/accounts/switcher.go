@@ -755,10 +755,6 @@ func (m *Manager) validatedSwitchTarget(target *Profile, owners map[string]strin
 	return candidate, nil
 }
 
-func (m *Manager) switchAccountLocked(name string, restart bool, attachProxy bool) (*SwitchResult, error) {
-	return m.switchAccountLockedWithContext(context.Background(), nil, name, restart, attachProxy)
-}
-
 func (m *Manager) switchAccountLockedWithContext(ctx context.Context, releaseLock func(), name string, restart bool, attachProxy bool) (*SwitchResult, error) {
 	if m.HasPendingAdd() {
 		return nil, fmt.Errorf("finish or cancel adding the new account before switching")

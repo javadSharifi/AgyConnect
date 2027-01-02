@@ -584,12 +584,22 @@ func patchApp(asarPath, configPath string) TargetResult {
 	}
 
 	createdAsarBak := false
+	upgradeBakPath := ""
 	if !alreadyPatched {
 		if err := copyFileAtomic(asarPath, bakPath); err != nil {
 			res.Message = fmt.Sprintf("failed to create backup: %v", err)
 			return res
 		}
 		createdAsarBak = true
+		if isMacBundle && !plistHasIntegrity && fileExists(plistBak) {
+			_ = os.Remove(plistBak)
+		}
+	} else {
+		upgradeBakPath = asarPath + ".agy-upgrade.tmp"
+		if err := copyFileAtomic(asarPath, upgradeBakPath); err != nil {
+			res.Message = fmt.Sprintf("failed to snapshot app.asar before upgrade: %v", err)
+			return res
+		}
 	}
 
 	patchedUtils := strings.Replace(cleanUtils, anchor, hook, 1)
@@ -600,6 +610,9 @@ func patchApp(asarPath, configPath string) TargetResult {
 		if createdAsarBak {
 			_ = os.Remove(bakPath)
 		}
+		if upgradeBakPath != "" {
+			_ = os.Remove(upgradeBakPath)
+		}
 		res.Message = fmt.Sprintf("failed to repack app.asar: %v", err)
 		return res
 	}
@@ -608,6 +621,9 @@ func patchApp(asarPath, configPath string) TargetResult {
 		if createdAsarBak {
 			_ = copyFileAtomic(bakPath, asarPath)
 			_ = os.Remove(bakPath)
+		} else if upgradeBakPath != "" {
+			_ = copyFileAtomic(upgradeBakPath, asarPath)
+			_ = os.Remove(upgradeBakPath)
 		}
 	}
 
@@ -661,6 +677,9 @@ func patchApp(asarPath, configPath string) TargetResult {
 		}
 	}
 
+	if upgradeBakPath != "" {
+		_ = os.Remove(upgradeBakPath)
+	}
 	res.OK = true
 	res.Changed = true
 	res.Message = "patched Antigravity Desktop app.asar"
@@ -677,6 +696,19 @@ func restoreApp(asarPath string) TargetResult {
 	if !fileExists(bakPath) {
 		res.Message = "no AgyConnect RTL backup found for app.asar"
 		return res
+	}
+	if liveUtils, lErr := ReadASARFile(asarPath, "dist/utils.js"); lErr == nil {
+		liveCode := string(liveUtils)
+		if !strings.Contains(liveCode, appPatchStart) && !strings.Contains(liveCode, legacyAppPatchStart) {
+			_ = os.Remove(bakPath)
+			if _, plistPath, isMacBundle := findMacOSAppBundle(asarPath); isMacBundle {
+				_ = os.Remove(plistPath + backupSuffix)
+			}
+			res.OK = true
+			res.Changed = false
+			res.Message = "app.asar is already unpatched (likely updated); removed stale backup without downgrading"
+			return res
+		}
 	}
 	rawBak, err := ReadASARFile(bakPath, "dist/utils.js")
 	if err != nil {
@@ -877,6 +909,8 @@ func patchIDE(appDir, configPath string) TargetResult {
 				return res
 			}
 			createdHTMLBaks = append(createdHTMLBaks, pair)
+		} else if !alreadyHooked && fileExists(pair[1]) {
+			_ = os.Remove(pair[1])
 		}
 	}
 
@@ -977,6 +1011,18 @@ func restoreIDE(appDir string) TargetResult {
 	}
 
 	if fileExists(p.mainBak) {
+		if liveMain, lErr := os.ReadFile(p.mainJS); lErr == nil {
+			liveCode := string(liveMain)
+			if !strings.Contains(liveCode, ideHookImport) && !strings.Contains(liveCode, legacyIDEHookImport) {
+				_ = os.Remove(p.mainBak)
+				_ = os.Remove(p.workbenchBak)
+				_ = os.Remove(p.jetskiBak)
+				res.OK = true
+				res.Changed = false
+				res.Message = "Antigravity IDE is already unpatched (likely updated); removed stale backups without downgrading"
+				return res
+			}
+		}
 		bakRaw, err := os.ReadFile(p.mainBak)
 		if err != nil {
 			res.Message = fmt.Sprintf("backup verification failed: %v", err)

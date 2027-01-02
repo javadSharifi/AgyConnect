@@ -220,7 +220,7 @@ func replaceFile(tmpName, destPath string) error {
 		time.Sleep(wait)
 	}
 
-	if info, statErr := os.Stat(destPath); statErr == nil {
+	if info, statErr := os.Stat(destPath); statErr == nil && !info.IsDir() {
 		origMode := info.Mode().Perm()
 		// Only grant owner write (0600) so sensitive files (proxy.token, ca.key)
 		// are never temporarily widened to world-readable/writable (0666).

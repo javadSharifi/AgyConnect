@@ -110,15 +110,27 @@ window.__agyRtlCore = window.__agyRtlCore || (() => {
         return Boolean(el.id && el.id.startsWith(OWNED_ID_PREFIX)) || Boolean(el.closest && el.closest(`[id^="${OWNED_ID_PREFIX}"]`));
     }
 
+    const ATTR_PREV_DIR = 'data-agy-prev-dir';
+
     function setManagedDir(el, dir) {
         if (!dir) {
             if (el.getAttribute(ATTR_DIR) === '1') {
-                el.removeAttribute('dir');
+                if (el.hasAttribute(ATTR_PREV_DIR)) {
+                    const prev = el.getAttribute(ATTR_PREV_DIR);
+                    if (prev) el.setAttribute('dir', prev);
+                    else el.removeAttribute('dir');
+                    el.removeAttribute(ATTR_PREV_DIR);
+                } else {
+                    el.removeAttribute('dir');
+                }
                 el.removeAttribute(ATTR_DIR);
             }
             return;
         }
         if (el.getAttribute('dir') !== dir) {
+            if (el.getAttribute(ATTR_DIR) !== '1') {
+                el.setAttribute(ATTR_PREV_DIR, el.hasAttribute('dir') ? (el.getAttribute('dir') || '') : '');
+            }
             el.setAttribute('dir', dir);
             el.setAttribute(ATTR_DIR, '1');
         }
@@ -127,7 +139,14 @@ window.__agyRtlCore = window.__agyRtlCore || (() => {
     function clearManagedDirs(root) {
         const scope = root && root.querySelectorAll ? root : document;
         scope.querySelectorAll(`[${ATTR_DIR}="1"]`).forEach((el) => {
-            el.removeAttribute('dir');
+            if (el.hasAttribute(ATTR_PREV_DIR)) {
+                const prev = el.getAttribute(ATTR_PREV_DIR);
+                if (prev) el.setAttribute('dir', prev);
+                else el.removeAttribute('dir');
+                el.removeAttribute(ATTR_PREV_DIR);
+            } else {
+                el.removeAttribute('dir');
+            }
             el.removeAttribute(ATTR_DIR);
         });
     }
@@ -311,12 +330,17 @@ window.__agyRtlCore = window.__agyRtlCore || (() => {
                 if (isOwnedNode(m.target)) continue;
                 if (m.type === 'characterData') {
                     schedule(m.target);
-                } else if (m.addedNodes && m.addedNodes.length > 0) {
-                    for (let j = 0; j < m.addedNodes.length; j++) {
-                        const n = m.addedNodes[j];
-                        if (!isOwnedNode(n)) {
-                            schedule(n.nodeType === 1 ? n : m.target);
+                } else {
+                    if (m.addedNodes && m.addedNodes.length > 0) {
+                        for (let j = 0; j < m.addedNodes.length; j++) {
+                            const n = m.addedNodes[j];
+                            if (!isOwnedNode(n)) {
+                                schedule(n.nodeType === 1 ? n : m.target);
+                            }
                         }
+                    }
+                    if (m.removedNodes && m.removedNodes.length > 0) {
+                        schedule(m.target);
                     }
                 }
             }

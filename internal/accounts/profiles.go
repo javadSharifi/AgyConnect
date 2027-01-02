@@ -190,6 +190,9 @@ func (m *Manager) loadAllProfiles() ([]*Profile, error) {
 	entries, err := os.ReadDir(m.Paths.AccountsDir())
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
+			if info, statErr := os.Stat(m.Paths.AccountsDir()); statErr == nil && !info.IsDir() {
+				return nil, err
+			}
 			return nil, nil
 		}
 		return nil, err

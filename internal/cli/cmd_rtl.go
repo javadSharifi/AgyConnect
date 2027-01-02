@@ -140,14 +140,18 @@ func newRTLEnableCmd(opts *rootOpts, jsonOut *bool, appPath, idePath *string) *c
 				}
 				return opErr
 			}
+			anyChanged := false
 			for _, r := range res.Results {
+				if r.OK && r.Changed {
+					anyChanged = true
+				}
 				mark := "OK"
 				if !r.OK {
 					mark = "ERR"
 				}
 				fmt.Printf("[%s] %s: %s\n", mark, r.Kind, r.Message)
 			}
-			if wasRunning && !relaunch && opErr == nil {
+			if wasRunning && !relaunch && anyChanged {
 				fmt.Println("Restart Antigravity to load the Smart RTL patch.")
 			}
 			return opErr
@@ -192,7 +196,7 @@ func newRTLDisableCmd(opts *rootOpts, jsonOut *bool, appPath, idePath *string) *
 				}
 			}
 			res, opErr := rtl.Disable(paths, normTarget, rtl.DetectOptions{AppAsarPath: *appPath, IDEAppDir: *idePath})
-			if opErr == nil && (normTarget == rtl.TargetAuto || (res.Status.App.PatchKind != rtl.PatchAgyConnect && res.Status.IDE.PatchKind != rtl.PatchAgyConnect)) {
+			if opErr == nil {
 				cfg := rtl.LoadConfig(paths)
 				if cfg.AutoRepatch {
 					cfg.AutoRepatch = false
@@ -339,6 +343,15 @@ func (m *menuRunner) rtlMenu() {
 				res, err := rtl.Disable(m.paths, rtl.TargetAuto, rtl.DetectOptions{})
 				for _, r := range res.Results {
 					fmt.Fprintf(m.out, "  %s: %s\n", r.Kind, r.Message)
+				}
+				if err == nil {
+					cfg := rtl.LoadConfig(m.paths)
+					if cfg.AutoRepatch {
+						cfg.AutoRepatch = false
+						if _, sErr := rtl.SaveConfig(m.paths, cfg); sErr != nil {
+							return sErr
+						}
+					}
 				}
 				return err
 			})

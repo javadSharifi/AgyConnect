@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -424,10 +425,6 @@ func TestCARenewalClearsLeafFailuresAndWritesBackup(t *testing.T) {
 	if err := m.EnsureCA(); err != nil {
 		t.Fatal(err)
 	}
-	origCertPEM, err := os.ReadFile(m.CAPEMPath())
-	if err != nil {
-		t.Fatal(err)
-	}
 	m.leafMu.Lock()
 	m.leafFailures["daily-cloudcode-pa.googleapis.com"] = true
 	m.leafMu.Unlock()
@@ -446,7 +443,6 @@ func TestCARenewalClearsLeafFailuresAndWritesBackup(t *testing.T) {
 	if err := config.AtomicWriteFile(m.CAPEMPath(), expiredPEM, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	origCertPEM = expiredPEM
 	m.caCert.NotAfter = expired.NotAfter
 	if _, err := m.LeafTLSConfig("daily-cloudcode-pa.googleapis.com"); err != nil {
 		t.Fatal(err)
@@ -455,7 +451,7 @@ func TestCARenewalClearsLeafFailuresAndWritesBackup(t *testing.T) {
 		t.Fatalf("expected CA_RENEWED after root renewal clearing leafFailures, got %s", st)
 	}
 	prevCertPEM, err := os.ReadFile(m.CAPEMPath() + ".prev")
-	if err != nil || string(prevCertPEM) != string(origCertPEM) {
+	if err != nil || string(prevCertPEM) != string(expiredPEM) {
 		t.Fatalf("expected ca.pem.prev backup of previous CA, err=%v", err)
 	}
 	if _, err := os.Stat(paths.CAKey() + ".prev"); err != nil {
@@ -499,6 +495,9 @@ func TestWriteCABundleFailureLeavesKeyAndCertIntact(t *testing.T) {
 }
 
 func TestTransientCAReadErrorDoesNotOverwriteRoot(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("os.Chmod(0o000) does not deny reads on Windows")
+	}
 	if os.Geteuid() == 0 {
 		t.Skip("root bypasses chmod 0000 read checks")
 	}
