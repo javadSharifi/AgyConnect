@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
@@ -23,12 +24,14 @@ const (
 
 // Manager orchestrates account snapshots, switching, rollback, and store sync.
 type Manager struct {
-	Paths          *config.Paths
-	Locator        *StoreLocator
-	Keyring        KeyringStore
-	App            AppController
-	quotaRefreshMu sync.Mutex
-	fileMu         sync.RWMutex
+	Paths                 *config.Paths
+	Locator               *StoreLocator
+	Keyring               KeyringStore
+	App                   AppController
+	PostLaunchVerifyDelay time.Duration
+	revision              atomic.Uint64
+	quotaRefreshMu        sync.Mutex
+	fileMu                sync.RWMutex
 }
 
 // NewManager creates an account Manager.
@@ -43,10 +46,11 @@ func NewManager(paths *config.Paths, locator *StoreLocator, kr KeyringStore, app
 		kr = NewOSKeyring()
 	}
 	mgr := &Manager{
-		Paths:   paths,
-		Locator: locator,
-		Keyring: kr,
-		App:     app,
+		Paths:                 paths,
+		Locator:               locator,
+		Keyring:               kr,
+		App:                   app,
+		PostLaunchVerifyDelay: 150 * time.Millisecond,
 	}
 	// Status readers have no way to confirm that the app has closed.
 	if app != nil {
@@ -57,6 +61,13 @@ func NewManager(paths *config.Paths, locator *StoreLocator, kr KeyringStore, app
 
 func (m *Manager) isAppRunning() bool {
 	return m != nil && m.App != nil && m.App.IsRunning()
+}
+
+func (m *Manager) mainAppRunning() bool {
+	if app, ok := m.App.(interface{ MainRunning() bool }); ok {
+		return app.MainRunning()
+	}
+	return m.isAppRunning()
 }
 
 func stateWithoutCachedModelStatus(in LiveState) LiveState {
@@ -291,13 +302,24 @@ func (m *Manager) verifyLiveStateAgainst(expectedState *LiveState, expectedEmail
 	}
 	identities, _, _, _ := inspectLiveState(st)
 
-	var allowedFPs map[string]bool
+	var allowedFPs, desktopFPs map[string]bool
 	if expectedState != nil {
+		// The CLI can survive a desktop sign-out or a failed startup.
+		if losesDesktopLogin(m.installableState(*expectedState), st) {
+			return errIncompleteDesktopLogin
+		}
+		if switchLoginExpired(st, time.Now()) {
+			return errors.New("desktop sign-in expired during account switch")
+		}
 		expIDs, _, _, _ := inspectLiveState(*expectedState)
 		allowedFPs = make(map[string]bool, len(expIDs))
+		desktopFPs = make(map[string]bool)
 		for _, eid := range expIDs {
 			if eid.HasToken && eid.Fingerprint != "" {
 				allowedFPs[eid.Fingerprint] = true
+				if isDesktopStore(eid.Store) {
+					desktopFPs[eid.Fingerprint] = true
+				}
 			}
 		}
 	}
@@ -307,8 +329,20 @@ func (m *Manager) verifyLiveStateAgainst(expectedState *LiveState, expectedEmail
 	if err := checkSessionEmails(identities, normExpected); err != nil {
 		return err
 	}
+	unifiedActive := hasAuthoritativeUnifiedSession(identities)
 	for _, id := range identities {
+		if unifiedActive && id.Store == "keyring" {
+			continue
+		}
 		if id.HasToken {
+			if expectedState != nil && id.Email == "" {
+				if isDesktopStore(id.Store) && !desktopFPs[id.Fingerprint] {
+					return fmt.Errorf("cannot verify the account for the new desktop credential in %s", id.Store)
+				}
+				if !isDesktopStore(id.Store) && !allowedFPs[id.Fingerprint] {
+					return fmt.Errorf("cannot verify the account for the new credential in %s", id.Store)
+				}
+			}
 			hasAnyToken = true
 			matchedSavedToken = matchedSavedToken || allowedFPs[id.Fingerprint]
 			if expectedFP != "" && id.Fingerprint != "" {
@@ -339,16 +373,31 @@ func (m *Manager) verifyLiveStateAgainst(expectedState *LiveState, expectedEmail
 
 // GetActiveStatus returns the currently signed-in account and matches it to saved profiles.
 func (m *Manager) GetActiveStatus() (ActiveStatus, error) {
-	_, email, fp, source := inspectLiveState(m.CaptureLiveState())
-	if fp == "" {
-		return ActiveStatus{}, nil
-	}
-	profiles, _ := m.loadAllProfiles()
-	status, _ := matchActiveProfile(email, fp, source, profiles)
-	return status, nil
+	active, _, err := m.accountSnapshot()
+	return active, err
 }
 
-func matchActiveProfile(email, fp, source string, profiles []*Profile) (ActiveStatus, *Profile) {
+// Read the revision first so an old list never receives a newer revision.
+func (m *Manager) accountSnapshot() (ActiveStatus, []*Profile, error) {
+	rev := m.ReadStateRevision()
+	profiles, err := m.loadAllProfiles()
+	if err != nil {
+		return ActiveStatus{}, nil, err
+	}
+	live := m.CaptureLiveState()
+	_, email, fp, source, conflict := resolveSessionIdentity(live, profiles)
+	if fp == "" || conflict != nil || switchLoginExpired(live, time.Now()) {
+		return ActiveStatus{StateRevision: rev}, profiles, nil
+	}
+	status, matched := matchActiveProfilePreferred(email, fp, source, profiles, m.readPreferredActiveProfile())
+	if matched != nil && losesDesktopLogin(m.installableState(matched.State), live) {
+		return ActiveStatus{StateRevision: rev}, profiles, nil
+	}
+	status.StateRevision = rev
+	return status, profiles, nil
+}
+
+func matchActiveProfilePreferred(email, fp, source string, profiles []*Profile, preferredName string) (ActiveStatus, *Profile) {
 	if fp == "" {
 		return ActiveStatus{}, nil
 	}
@@ -360,35 +409,42 @@ func matchActiveProfile(email, fp, source string, profiles []*Profile) (ActiveSt
 		Source:      source,
 	}
 
+	// The preferred name breaks ties only within the best match class.
+	// An exact token always outranks a preferred profile sharing just an email.
+	var matched *Profile
+	best := 0
 	for _, p := range profiles {
-		if fp != "" && p.Fingerprint == fp {
-			status.ProfileName = p.Name
-			status.Quota = p.Quota
-			if status.Email == "" {
-				status.Email = p.Email
-			}
-			return status, p
+		owner := NormalizeEmail(p.Email)
+		if email != "" && owner != "" && owner != NormalizeEmail(email) {
+			continue
+		}
+		score := 0
+		if email != "" && owner == NormalizeEmail(email) {
+			score = 1
+		}
+		if p.Fingerprint == fp {
+			score = 2
+		}
+		if score > 0 && (score > best || score == best && p.Name == preferredName) {
+			best, matched = score, p
 		}
 	}
-	for _, p := range profiles {
-		if email != "" && NormalizeEmail(p.Email) == NormalizeEmail(email) {
-			status.ProfileName = p.Name
-			status.Quota = p.Quota
-			return status, p
+	if matched != nil {
+		status.ProfileName = matched.Name
+		status.Quota = matched.Quota
+		if status.Email == "" {
+			status.Email = matched.Email
 		}
+		return status, matched
 	}
 	return status, nil
 }
 
 // ListAccounts returns the active status and all saved account summaries.
 func (m *Manager) ListAccounts() (ActiveStatus, []AccountSummary, error) {
-	active, err := m.GetActiveStatus()
+	active, profiles, err := m.accountSnapshot()
 	if err != nil {
 		return ActiveStatus{}, nil, err
-	}
-	profiles, err := m.loadAllProfiles()
-	if err != nil {
-		return active, nil, err
 	}
 
 	summaries := make([]AccountSummary, 0, len(profiles))
@@ -399,6 +455,7 @@ func (m *Manager) ListAccounts() (ActiveStatus, []AccountSummary, error) {
 			Fingerprint:    p.Fingerprint,
 			SavedAt:        p.SavedAt,
 			LastSwitchedAt: p.LastSwitchedAt,
+			StateRevision:  p.StateRevision,
 			Active:         active.SignedIn && active.ProfileName == p.Name,
 			Quota:          p.Quota,
 		})
@@ -430,29 +487,42 @@ func (m *Manager) saveCurrentLocked(name string) (*Profile, error) {
 
 func (m *Manager) saveStateAsProfileLocked(st LiveState, name string, updateExisting bool) (*Profile, error) {
 	st = sanitizeUnifiedSnapshot(st)
-	_, email, fp, _ := inspectLiveState(st)
+	profiles, err := m.loadAllProfiles()
+	if err != nil {
+		return nil, err
+	}
+	_, email, fp, _, conflictErr := resolveSessionIdentity(st, profiles)
 	if fp == "" {
 		return nil, fmt.Errorf("no active signed-in session found")
 	}
+	if conflictErr != nil {
+		return nil, fmt.Errorf("cannot save mixed-account credentials: %w", conflictErr)
+	}
 
+	knownOwners := knownTokenOwnerMap(profiles)
 	if updateExisting && name == "" {
-		profiles, _ := m.loadAllProfiles()
-		for _, p := range profiles {
-			if p.Fingerprint == fp || (email != "" && NormalizeEmail(p.Email) == NormalizeEmail(email)) {
-				if losesDesktopLogin(p.State, st) {
-					return nil, errIncompleteDesktopLogin
-				}
-				if email != "" {
-					p.Email = email
-				}
-				p.Fingerprint = fp
-				p.SavedAt = time.Now().UTC().Format(time.RFC3339)
-				p.State = st
-				if err := m.saveProfile(p); err != nil {
-					return nil, err
-				}
-				return p, nil
+		_, matched := matchActiveProfilePreferred(email, fp, "", profiles, m.readPreferredActiveProfile())
+		if matched != nil {
+			if losesDesktopLogin(matched.State, st) {
+				return nil, errIncompleteDesktopLogin
 			}
+			var stale bool
+			st, stale = reconcileCredentialsMode(matched, st, knownOwners, false)
+			if stale {
+				return nil, errors.New("the sign-in is older than the saved session; sign in again or cancel to restore the previous session")
+			}
+			if email != "" {
+				matched.Email = email
+			}
+			matched.Fingerprint = stateFingerprint(st)
+			matched.SavedAt = time.Now().UTC().Format(time.RFC3339)
+			matched.State = st
+			matched.StateRevision = m.bumpStateRevisionLocked()
+			if err := m.saveProfile(matched); err != nil {
+				return nil, err
+			}
+			_ = m.writePreferredActiveProfile(matched.Name)
+			return matched, nil
 		}
 	}
 
@@ -471,17 +541,24 @@ func (m *Manager) saveStateAsProfileLocked(st LiveState, name string, updateExis
 	}
 	var preservedQuota *QuotaSnapshot
 	var preservedSwitchedAt string
-	profiles, _ := m.loadAllProfiles()
+	var preservedSuperseded []string
 	for _, existing := range profiles {
 		if strings.EqualFold(existing.Name, name) {
-			if !updateExisting || (existing.Email != "" && email != "" && NormalizeEmail(existing.Email) != NormalizeEmail(email)) {
+			if !updateExisting || (existing.Fingerprint != fp && (email == "" || existing.Email == "")) || (existing.Email != "" && email != "" && NormalizeEmail(existing.Email) != NormalizeEmail(email)) {
 				return nil, fmt.Errorf("profile %q already exists (conflicts with %q)", name, existing.Name)
 			}
 			if losesDesktopLogin(existing.State, st) {
 				return nil, errIncompleteDesktopLogin
 			}
+			var stale bool
+			st, stale = reconcileCredentialsMode(existing, st, knownOwners, false)
+			if stale {
+				return nil, errors.New("the sign-in is older than the saved session; sign in again or cancel to restore the previous session")
+			}
+			fp = stateFingerprint(st)
 			preservedQuota = existing.Quota
 			preservedSwitchedAt = existing.LastSwitchedAt
+			preservedSuperseded = existing.SupersededRefreshFPs
 		} else if existing.Fingerprint == fp || (email != "" && NormalizeEmail(existing.Email) == NormalizeEmail(email)) {
 			if preservedQuota == nil {
 				preservedQuota = existing.Quota
@@ -492,51 +569,61 @@ func (m *Manager) saveStateAsProfileLocked(st LiveState, name string, updateExis
 		}
 	}
 
+	rev := m.bumpStateRevisionLocked()
 	prof := &Profile{
-		SchemaVersion:  SchemaVersion,
-		Name:           name,
-		Email:          email,
-		Fingerprint:    fp,
-		SavedAt:        time.Now().UTC().Format(time.RFC3339),
-		LastSwitchedAt: preservedSwitchedAt,
-		Quota:          preservedQuota,
-		State:          st,
+		SchemaVersion:        SchemaVersion,
+		Name:                 name,
+		Email:                email,
+		Fingerprint:          fp,
+		SavedAt:              time.Now().UTC().Format(time.RFC3339),
+		LastSwitchedAt:       preservedSwitchedAt,
+		StateRevision:        rev,
+		SupersededRefreshFPs: preservedSuperseded,
+		Quota:                preservedQuota,
+		State:                st,
 	}
 	if err := m.saveProfile(prof); err != nil {
 		return nil, err
 	}
+	_ = m.writePreferredActiveProfile(prof.Name)
 	return prof, nil
 }
 
 func (m *Manager) syncStateToProfileLocked(st LiveState) (string, string, error) {
 	st = sanitizeUnifiedSnapshot(st)
-	identities, email, fp, _ := inspectLiveState(st)
+	profiles, err := m.loadAllProfiles()
+	if err != nil {
+		return "", "", err
+	}
+	_, email, fp, _, conflictErr := resolveSessionIdentity(st, profiles)
 	if fp == "" {
 		return "none", "", nil
 	}
-	if err := checkSessionEmails(identities, email); err != nil {
-		return "", "", err
+	if conflictErr != nil {
+		return "", "", conflictErr
 	}
 
-	profiles, _ := m.loadAllProfiles()
-	if err := checkKnownTokenOwners(identities, email, profiles); err != nil {
-		return "", "", err
-	}
-	for _, p := range profiles {
-		if p.Fingerprint == fp || (email != "" && NormalizeEmail(p.Email) == NormalizeEmail(email)) {
-			if losesDesktopLogin(p.State, st) {
-				return "skipped", p.Name, nil
-			}
-			if email != "" {
-				p.Email = email
-			}
-			p.Fingerprint = fp
-			p.State = st
-			if err := m.saveProfile(p); err != nil {
-				return "", "", err
-			}
-			return "updated", p.Name, nil
+	_, matched := matchActiveProfilePreferred(email, fp, "", profiles, m.readPreferredActiveProfile())
+	if matched != nil {
+		if losesDesktopLogin(matched.State, st) {
+			return "skipped", matched.Name, nil
 		}
+		var stale bool
+		st, stale = reconcileCredentialsMode(matched, st, knownTokenOwnerMap(profiles), false)
+		if stale {
+			config.DefaultLogger().Log("INFO", "accounts", "skipped auto-save for %s: live snapshot is older than rotated credentials", matched.Name)
+			return "skipped_stale", matched.Name, nil
+		}
+		if email != "" {
+			matched.Email = email
+		}
+		matched.Fingerprint = stateFingerprint(st)
+		matched.State = st
+		matched.StateRevision = m.bumpStateRevisionLocked()
+		if err := m.saveProfile(matched); err != nil {
+			return "", "", err
+		}
+		return "updated", matched.Name, nil
 	}
 
 	prof, err := m.saveStateAsProfileLocked(st, "", false)
@@ -567,6 +654,58 @@ func (m *Manager) AutoSaveActiveAccount(ctx context.Context) (string, string, er
 	return m.syncStateToProfileLocked(st)
 }
 
+func (m *Manager) savedPrimaryExists(st LiveState) bool {
+	ids := inspectStateTokens(st)
+	primary := primaryToken(ids)
+	profiles, err := m.loadAllProfiles()
+	if err != nil || primary.Fingerprint == "" {
+		return false
+	}
+	unifiedActive := hasAuthoritativeUnifiedSession(ids)
+	owners := knownTokenOwnerMap(profiles)
+
+	restorableDesktop := make(map[string]bool)
+	restorablePrimaryNonDesktop := make(map[string]bool)
+	for _, p := range profiles {
+		candidate, err := m.validatedSwitchTarget(p, owners)
+		if err != nil {
+			continue
+		}
+		candIDs := inspectStateTokens(candidate)
+		candUnified := hasAuthoritativeUnifiedSession(candIDs)
+		candPrimary := primaryToken(candIDs)
+		if !isDesktopStore(candPrimary.Store) && candPrimary.Fingerprint != "" {
+			restorablePrimaryNonDesktop[candPrimary.Fingerprint] = true
+		}
+		for _, sid := range candIDs {
+			if candUnified && sid.Store == "keyring" {
+				continue
+			}
+			if sid.HasToken && sid.Fingerprint != "" && isDesktopStore(sid.Store) {
+				restorableDesktop[sid.Fingerprint] = true
+			}
+		}
+	}
+
+	if isDesktopStore(primary.Store) {
+		foundDesktop := false
+		for _, id := range ids {
+			if unifiedActive && id.Store == "keyring" {
+				continue
+			}
+			if !id.HasToken || !isDesktopStore(id.Store) {
+				continue
+			}
+			foundDesktop = true
+			if id.Fingerprint == "" || !restorableDesktop[id.Fingerprint] {
+				return false
+			}
+		}
+		return foundDesktop
+	}
+	return restorablePrimaryNonDesktop[primary.Fingerprint]
+}
+
 // SwitchAccount atomically switches the active session to the named profile with rollback on failure.
 func (m *Manager) SwitchAccount(ctx context.Context, name string, restart bool, attachProxy bool) (*SwitchResult, error) {
 	if err := ValidateProfileName(name); err != nil {
@@ -576,11 +715,51 @@ func (m *Manager) SwitchAccount(ctx context.Context, name string, restart bool, 
 	if err != nil {
 		return nil, err
 	}
-	defer unlock()
-	return m.switchAccountLocked(name, restart, attachProxy)
+	released := false
+	releaseLock := func() {
+		if !released {
+			released = true
+			unlock()
+		}
+	}
+	defer releaseLock()
+	return m.switchAccountLockedWithContext(ctx, releaseLock, name, restart, attachProxy)
+}
+
+// prepareSwitchTarget runs before quitting and again after the outgoing
+// session is saved. Never fall back to the original unfiltered snapshot.
+func (m *Manager) prepareSwitchTarget(target *Profile) (LiveState, error) {
+	profiles, err := m.loadAllProfiles()
+	if err != nil {
+		return LiveState{}, err
+	}
+	return m.validatedSwitchTarget(target, knownTokenOwnerMap(profiles))
+}
+
+func (m *Manager) validatedSwitchTarget(target *Profile, owners map[string]string) (LiveState, error) {
+	clean, changed := filterAccountState(target.State, target.Email, target.Fingerprint, owners, true)
+	if losesDesktopLogin(target.State, clean) {
+		return LiveState{}, errIncompleteDesktopLogin
+	}
+	candidate := m.installableState(stateWithoutCachedModelStatus(clean))
+	if stateFingerprint(candidate) == "" {
+		return LiveState{}, fmt.Errorf("profile %q has no saved sign-in credentials", target.Name)
+	}
+	if switchLoginExpired(candidate, time.Now()) {
+		return LiveState{}, fmt.Errorf("profile %q has expired sign-in credentials; sign in again before switching", target.Name)
+	}
+	if changed {
+		target.State = clean
+		target.Fingerprint = stateFingerprint(clean)
+	}
+	return candidate, nil
 }
 
 func (m *Manager) switchAccountLocked(name string, restart bool, attachProxy bool) (*SwitchResult, error) {
+	return m.switchAccountLockedWithContext(context.Background(), nil, name, restart, attachProxy)
+}
+
+func (m *Manager) switchAccountLockedWithContext(ctx context.Context, releaseLock func(), name string, restart bool, attachProxy bool) (*SwitchResult, error) {
 	if m.HasPendingAdd() {
 		return nil, fmt.Errorf("finish or cancel adding the new account before switching")
 	}
@@ -589,9 +768,9 @@ func (m *Manager) switchAccountLocked(name string, restart bool, attachProxy boo
 	if err != nil {
 		return nil, fmt.Errorf("load profile %q: %w", name, err)
 	}
-	candidate := m.installableState(stateWithoutCachedModelStatus(target.State))
-	if stateFingerprint(candidate) == "" {
-		return nil, fmt.Errorf("profile %q has no saved sign-in credentials", name)
+	candidate, err := m.prepareSwitchTarget(target)
+	if err != nil {
+		return nil, err
 	}
 	if !HasUsableToken(candidate.Keyring) && !HasUsableToken(candidate.UnifiedKeyring) && !m.hasPendingSwitchRollback() {
 		live, err := m.CaptureLiveStateWithErrors()
@@ -626,14 +805,29 @@ func (m *Manager) switchAccountLocked(name string, restart bool, attachProxy boo
 
 	// Preserve refreshed tokens or an unsaved logged-in session before overwriting live stores.
 	var syncWarn string
+	// Re-load target in case target itself was just updated from live stores.
 	if _, _, syncErr := m.syncStateToProfileLocked(previous); syncErr == nil {
-		// Re-load target in case target itself was just updated from live stores.
-		if reloaded, err := m.loadProfile(name); err == nil {
-			target = reloaded
+		target, err = m.loadProfile(name)
+		if err == nil {
+			_, err = m.prepareSwitchTarget(target)
+		}
+		if err != nil {
+			if wasRunning {
+				err = errors.Join(err, m.App.Relaunch(attachProxy))
+			}
+			return nil, err
 		}
 	} else {
-		config.DefaultLogger().Log("WARN", "accounts", "failed to save previous session before switch: %v", syncErr)
-		syncWarn = fmt.Sprintf("previous session could not be auto-saved: %v", syncErr)
+		// Never discard an unsaved desktop login. A known primary can still
+		// be restored when only its secondary stores conflict.
+		var conflict *sessionConflictError
+		if !errors.As(syncErr, &conflict) || !m.savedPrimaryExists(previous) {
+			if wasRunning {
+				syncErr = errors.Join(syncErr, m.App.Relaunch(attachProxy))
+			}
+			return nil, fmt.Errorf("switch stopped to preserve the current session: %w", syncErr)
+		}
+		syncWarn = fmt.Sprintf("previous credentials conflict with another store; kept the saved profile unchanged: %v", syncErr)
 	}
 
 	// The app can flush a newer session on quit, and recovery may have
@@ -654,7 +848,17 @@ func (m *Manager) switchAccountLocked(name string, restart bool, attachProxy boo
 
 	log := config.DefaultLogger()
 	log.Log("INFO", "accounts", "account switch started app_was_running=%t", wasRunning)
+	prevLastSwitchedAt := target.LastSwitchedAt
+	prevRev := target.StateRevision
+	savedTarget := false
 	rollback := func(cause error) (*SwitchResult, error) {
+		if savedTarget {
+			target.LastSwitchedAt = prevLastSwitchedAt
+			target.StateRevision = prevRev
+			if restoreErr := m.saveProfile(target); restoreErr != nil {
+				log.Log("WARN", "accounts", "failed to restore profile metadata on rollback for %s: %v", target.Name, restoreErr)
+			}
+		}
 		rbErr := m.ApplyLiveState(previous, true)
 		if rbErr == nil {
 			rbErr = os.Remove(rbPath)
@@ -664,7 +868,7 @@ func (m *Manager) switchAccountLocked(name string, restart bool, attachProxy boo
 				_ = m.App.Relaunch(attachProxy)
 			}
 			log.Log("WARN", "accounts", "account switch failed and previous credentials were restored")
-			return &SwitchResult{RolledBack: true}, fmt.Errorf("switch failed and rolled back: %w", cause)
+			return &SwitchResult{Status: SwitchStatusRolledBack, RolledBack: true}, fmt.Errorf("switch failed and rolled back: %w", cause)
 		}
 		log.Log("ERROR", "accounts", "account switch failed with incomplete credential rollback")
 		return &SwitchResult{RolledBack: false}, fmt.Errorf("switch failed (%v) and rollback failed (%w); Antigravity kept stopped for recovery", cause, rbErr)
@@ -680,35 +884,85 @@ func (m *Manager) switchAccountLocked(name string, restart bool, attachProxy boo
 		return rollback(err)
 	}
 
+	rev := m.bumpStateRevisionLocked()
 	target.LastSwitchedAt = time.Now().UTC().Format(time.RFC3339)
+	target.StateRevision = rev
 	if err := m.saveProfile(target); err != nil {
 		return rollback(err)
 	}
+	savedTarget = true
 	if err := os.Remove(rbPath); err != nil {
 		return rollback(fmt.Errorf("complete account switch: %w", err))
 	}
 
+	if err := m.writePreferredActiveProfile(target.Name); err != nil {
+		log.Log("WARN", "accounts", "failed to persist active profile preference: %v", err)
+	}
 	restarted := false
+	launchRequested := false
+	appStarted := false
+	postLaunchVerified := false
+	status := SwitchStatusCredentialsInstalled
 	warn := syncWarn
-	if restart && wasRunning && m.App != nil {
-		if err := m.App.Relaunch(attachProxy); err != nil {
-			if warn != "" {
-				warn += "; " + err.Error()
-			} else {
-				warn = err.Error()
-			}
+	appendWarn := func(msg string) {
+		if msg == "" {
+			return
+		}
+		if warn != "" {
+			warn += "; " + msg
 		} else {
-			restarted = true
+			warn = msg
 		}
 	}
 
-	log.Log("INFO", "accounts", "account switch stored credentials app_relaunched=%t", restarted)
+	if restart && m.App != nil {
+		launchRequested = true
+		if err := m.App.Relaunch(attachProxy); err != nil {
+			status = SwitchStatusLaunchFailed
+			appendWarn(fmt.Sprintf("failed to launch Antigravity: %v", err))
+		} else {
+			restarted = true
+			if releaseLock != nil {
+				releaseLock()
+			}
+			if m.PostLaunchVerifyDelay > 0 {
+				timer := time.NewTimer(m.PostLaunchVerifyDelay)
+				select {
+				case <-timer.C:
+				case <-ctx.Done():
+					timer.Stop()
+				}
+			}
+			if !m.mainAppRunning() {
+				status = SwitchStatusAppExited
+				restarted = false
+				appendWarn("Antigravity exited shortly after launch")
+			} else {
+				appStarted = true
+				if vErr := m.verifyLiveStateAgainst(&appliedTarget, target.Email, target.Fingerprint); vErr != nil {
+					status = SwitchStatusPostLaunchMismatch
+					appendWarn(fmt.Sprintf("post-launch account verification failed: %v", vErr))
+				} else {
+					postLaunchVerified = true
+					status = SwitchStatusVerified
+				}
+			}
+		}
+	}
+
+	log.Log("INFO", "accounts", "account switch complete status=%s app_was_running=%t app_relaunched=%t app_started=%t post_verified=%t", status, wasRunning, restarted, appStarted, postLaunchVerified)
 	return &SwitchResult{
-		SwitchedTo: target.Name,
-		Email:      target.Email,
-		Restarted:  restarted,
-		RolledBack: false,
-		Warning:    warn,
+		SwitchedTo:          target.Name,
+		Email:               target.Email,
+		Status:              status,
+		CredentialsVerified: true,
+		LaunchRequested:     launchRequested,
+		AppStarted:          appStarted,
+		PostLaunchVerified:  postLaunchVerified,
+		Restarted:           restarted,
+		RolledBack:          false,
+		StateRevision:       rev,
+		Warning:             warn,
 	}, nil
 }
 
@@ -741,6 +995,10 @@ func (m *Manager) DeleteAccount(name string) error {
 	if removeErr != nil {
 		return fmt.Errorf("delete profile %q: %w", name, removeErr)
 	}
+	if m.readPreferredActiveProfile() == name {
+		_ = m.clearPreferredActiveProfile()
+	}
+	m.bumpStateRevisionLocked()
 	return nil
 }
 
@@ -834,7 +1092,23 @@ func sameQuotaAccount(before, latest *Profile) bool {
 		reflect.DeepEqual(before.State, latest.State)
 }
 
+func quotaAttempt(q *QuotaSnapshot) time.Time {
+	if q == nil {
+		return time.Time{}
+	}
+	stamp := q.AttemptedAt
+	if stamp == "" {
+		stamp = q.ObservedAt
+	}
+	parsed, _ := time.Parse(time.RFC3339Nano, stamp)
+	return parsed
+}
+
 func (m *Manager) mergeAndSaveQuotaLocked(ctx context.Context, before *Profile, snap *QuotaSnapshot, updatedState, expectedLive *LiveState) error {
+	return m.mergeAndSaveQuotaStateLocked(ctx, before, snap, updatedState, expectedLive, updatedState != nil && expectedLive != nil)
+}
+
+func (m *Manager) mergeAndSaveQuotaStateLocked(ctx context.Context, before *Profile, snap *QuotaSnapshot, updatedState, expectedLive *LiveState, didRotate bool) error {
 	reqCtxErr := error(nil)
 	if ctx != nil {
 		reqCtxErr = ctx.Err()
@@ -850,25 +1124,71 @@ func (m *Manager) mergeAndSaveQuotaLocked(ctx context.Context, before *Profile, 
 	if err != nil {
 		return err // Profile was deleted concurrently; do not resurrect it.
 	}
-	if updatedState != nil && expectedLive != nil {
-		m.applyRefreshedLiveLocked(*expectedLive, *updatedState)
-	}
 	if !sameQuotaAccount(before, latest) {
 		return nil
 	}
-	transientErr := reqCtxErr != nil || (snap != nil && snap.Error != "" && !snap.ReauthReq)
-	hasValidCached := latest.Quota != nil && len(latest.Quota.Groups) > 0
-	if !transientErr || !hasValidCached {
-		latest.Quota = snap
-	} else if snap != nil && snap.Error != "" {
-		cached := *latest.Quota
-		cached.RefreshError = snap.Error
-		latest.Quota = &cached
+	// Managers in different processes can complete out of order. Compare
+	// attempts under the OS lock, including transient errors on a cached result.
+	// The pre-request snapshot also permits a fresh probe after clock correction.
+	staleQuota := latest.Quota != nil && !reflect.DeepEqual(before.Quota, latest.Quota) &&
+		!quotaAttempt(snap).After(quotaAttempt(latest.Quota))
+	if staleQuota {
+		if snap != nil {
+			*snap = *latest.Quota
+		}
+		if !didRotate {
+			return nil
+		}
 	}
-	if updatedState != nil && reflect.DeepEqual(before.State, latest.State) && !losesDesktopLogin(latest.State, *updatedState) {
+	profiles, err := m.loadAllProfiles()
+	if err != nil {
+		return err
+	}
+	knownOwners := knownTokenOwnerMap(profiles)
+	if updatedState != nil {
+		sanitized, _ := sanitizeStateForAccount(*updatedState, latest.Email, latest.Fingerprint, knownOwners)
+		merged, stale := reconcileCredentialsMode(latest, sanitized, knownOwners, didRotate)
+		if stale || !reflect.DeepEqual(before.State, latest.State) || losesDesktopLogin(latest.State, merged) {
+			updatedState = nil
+		} else {
+			updatedState = &merged
+		}
+	}
+	if updatedState != nil && expectedLive != nil {
+		m.applyRefreshedLiveLocked(*expectedLive, *updatedState)
+	}
+
+	if !staleQuota {
+		transientErr := reqCtxErr != nil || (snap != nil && snap.Error != "" && !snap.ReauthReq)
+		hasValidCached := latest.Quota != nil && len(latest.Quota.Groups) > 0
+		if !transientErr || !hasValidCached {
+			latest.Quota = snap
+		} else if snap != nil && snap.Error != "" {
+			cached := *latest.Quota
+			cached.RefreshError = snap.Error
+			cached.AttemptedAt = snap.AttemptedAt
+			if cached.AttemptedAt == "" {
+				cached.AttemptedAt = snap.ObservedAt
+			}
+			cached.Cached = true
+			cached.RefreshDeferred = snap.RefreshDeferred
+			cached.IdentityConflict = snap.IdentityConflict
+			latest.Quota = &cached
+			*snap = cached
+		}
+	} else if updatedState == nil {
+		return nil
+	}
+	if updatedState != nil {
+		if didRotate {
+			if superseded := collectSupersededFPs(latest.State, *updatedState); len(superseded) > 0 {
+				latest.SupersededRefreshFPs = mergeSupersededFPs(latest.SupersededRefreshFPs, superseded)
+			}
+		}
 		latest.State = *updatedState
 		latest.Fingerprint = stateFingerprint(latest.State)
 	}
+	latest.StateRevision = m.bumpStateRevisionLocked()
 	return m.saveProfile(latest)
 }
 
@@ -890,18 +1210,15 @@ func (m *Manager) captureSessionLocked() (LiveState, ActiveStatus, *Profile, err
 	if err != nil {
 		return LiveState{}, ActiveStatus{}, nil, fmt.Errorf("capture live session: %w", err)
 	}
-	identities, email, fp, source := inspectLiveState(st)
-	if err := checkSessionEmails(identities, email); err != nil {
-		return LiveState{}, ActiveStatus{}, nil, err
-	}
 	profiles, err := m.loadAllProfiles()
 	if err != nil {
 		return LiveState{}, ActiveStatus{}, nil, err
 	}
-	if err := checkKnownTokenOwners(identities, email, profiles); err != nil {
-		return LiveState{}, ActiveStatus{}, nil, err
+	_, email, fp, source, conflictErr := resolveSessionIdentity(st, profiles)
+	if conflictErr != nil {
+		return LiveState{}, ActiveStatus{}, nil, conflictErr
 	}
-	status, prof := matchActiveProfile(email, fp, source, profiles)
+	status, prof := matchActiveProfilePreferred(email, fp, source, profiles, m.readPreferredActiveProfile())
 	return st, status, prof, nil
 }
 
@@ -911,44 +1228,121 @@ func (m *Manager) canRefreshQuotaOAuth() bool {
 	return m.App != nil && !m.isAppRunning() && !m.HasPendingAdd() && !m.hasPendingSwitchRollback()
 }
 
+func (m *Manager) makeLiveRereadCallback(email, fp string, knownOwners map[string]string) func() (LiveState, bool) {
+	return func() (LiveState, bool) {
+		st, err := m.CaptureLiveStateWithErrors()
+		if err != nil {
+			return LiveState{}, false
+		}
+		sanitized, _ := sanitizeStateForAccount(st, email, fp, knownOwners)
+		return sanitized, true
+	}
+}
+
 // fetchSavedQuota keeps ordinary Cloud requests outside the switch lock.
 // An inactive profile can become active while those requests are in flight.
-func (m *Manager) fetchSavedQuota(ctx context.Context, client *QuotaClient, p *Profile, state *LiveState, inactive bool) (*QuotaSnapshot, bool) {
-	if !inactive {
-		return client.fetchQuotaForState(ctx, state, m.canRefreshQuotaOAuth)
+func (m *Manager) fetchSavedQuota(ctx context.Context, client *QuotaClient, p *Profile, state *LiveState, inactive bool, knownOwners map[string]string) (*QuotaSnapshot, bool, *Profile) {
+	filter := quotaAccountFilter{
+		Email:       p.Email,
+		Fingerprint: p.Fingerprint,
+		KnownOwners: knownOwners,
 	}
-	return client.fetchQuotaWithRefresh(ctx, state, true, func() (string, string, bool, error) {
+	if !inactive {
+		filter.Saved = p
+		filter.RereadLive = m.makeLiveRereadCallback(p.Email, p.Fingerprint, knownOwners)
+		snap, updated := client.fetchQuotaWithRefreshAccount(ctx, state, m.canRefreshQuotaOAuth(), filter, func() (string, string, bool, error) {
+			return client.ensureAccessTokenForAccount(ctx, state, true, m.canRefreshQuotaOAuth, p.Email, p.Fingerprint, knownOwners)
+		})
+		return snap, updated, nil
+	}
+	var rotated *Profile
+	snap, updated := client.fetchQuotaWithRefreshAccount(ctx, state, true, filter, func() (string, string, bool, error) {
 		unlock, err := AcquireSwitchLock(ctx, m.Paths.AccountsDir())
 		if err != nil {
 			return "", "", false, err
 		}
 		defer unlock()
-		live, status, active, err := m.captureSessionLocked()
-		if err != nil || (active != nil && (active.Name == p.Name || sameQuotaAccount(p, active))) {
-			return "", "", false, errQuotaRefreshDeferred
+		live, status, active, capErr := m.captureSessionLocked()
+		if capErr != nil {
+			var conflict *sessionConflictError
+			if isSessionConflictForAccount(capErr, p) || (errors.As(capErr, &conflict) && conflict.UnresolvedDesktop && m.isAppRunning()) {
+				return "", "", false, errQuotaRefreshDeferred
+			}
+			// Unrelated live-session identity conflict must not block this inactive profile.
+		} else {
+			if active != nil && (active.Name == p.Name || sameQuotaAccount(p, active)) {
+				return "", "", false, errQuotaRefreshDeferred
+			}
+			// A temporary gap in desktop credentials is not evidence that the
+			// running app has released the saved profile's OAuth grant.
+			if m.App == nil || (m.isAppRunning() && (!hasDesktopLogin(live) || (active == nil && status.Email == ""))) {
+				return "", "", false, errQuotaRefreshDeferred
+			}
 		}
-		// A temporary gap in desktop credentials is not evidence that the
-		// running app has released the saved profile's OAuth grant.
-		if m.App == nil || (m.isAppRunning() && (!hasDesktopLogin(live) || (active == nil && status.Email == ""))) {
+		if m.HasPendingAdd() || m.hasPendingSwitchRollback() || m.App == nil {
 			return "", "", false, errQuotaRefreshDeferred
 		}
 		latest, err := m.loadProfile(p.Name)
 		if err != nil || !sameQuotaAccount(p, latest) || !reflect.DeepEqual(p.State, latest.State) {
 			return "", "", false, errQuotaRefreshDeferred
 		}
-		access, method, updated, err := client.ensureAccessToken(ctx, state, true, nil)
+		allProfiles, err := m.loadAllProfiles()
+		if err != nil {
+			return "", "", false, errQuotaRefreshDeferred
+		}
+		curOwners := knownTokenOwnerMap(allProfiles)
+		// CLI email alone cannot establish who owns a rotated desktop grant.
+		if capErr == nil && hasUnresolvedDesktop(live, curOwners) && m.isAppRunning() {
+			return "", "", false, errQuotaRefreshDeferred
+		}
+		beforeState := *state
+		access, method, updated, err := client.ensureAccessTokenForAccount(ctx, state, true, nil, latest.Email, latest.Fingerprint, curOwners)
 		if err != nil || !updated {
 			return access, method, false, err
 		}
 		// Persist rotated credentials before a switch can read the target.
-		latest.State = *state
-		latest.Fingerprint = stateFingerprint(*state)
-		if err := m.saveProfile(latest); err != nil {
-			return "", "", false, err
+		sanitized, _ := sanitizeStateForAccount(*state, latest.Email, latest.Fingerprint, curOwners)
+		if sanitized, stale := reconcileCredentialsMode(latest, sanitized, curOwners, true); !stale {
+			if superseded := collectSupersededFPs(beforeState, sanitized); len(superseded) > 0 {
+				latest.SupersededRefreshFPs = mergeSupersededFPs(latest.SupersededRefreshFPs, superseded)
+			}
+			latest.State = sanitized
+			latest.Fingerprint = stateFingerprint(sanitized)
+			latest.StateRevision = m.bumpStateRevisionLocked()
+			if err := m.saveProfile(latest); err != nil {
+				return "", "", false, err
+			}
+			savedCopy := *latest
+			rotated = &savedCopy
+		} else {
+			return "", "", false, errors.New("cannot save renewed credentials over a newer login")
 		}
 		// Only quota remains to be merged by the caller.
 		return access, method, false, nil
 	})
+	return snap, updated, rotated
+}
+
+func (m *Manager) saveQuotaConflict(ctx context.Context, p *Profile, conflict error, clean LiveState, changed bool) (*QuotaSnapshot, error) {
+	snap := identityConflictQuotaSnapshot(conflict)
+	var persist *LiveState
+	if changed && stateFingerprint(clean) != "" && !losesDesktopLogin(p.State, clean) {
+		persist = &clean
+	}
+	if err := m.mergeAndSaveQuotaLocked(ctx, p, snap, persist, nil); err != nil && !os.IsNotExist(err) {
+		return snap, fmt.Errorf("save conflict status for %q: %w", p.Name, err)
+	}
+	return snap, nil
+}
+
+func identityConflictQuotaSnapshot(err error) *QuotaSnapshot {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	return &QuotaSnapshot{
+		ObservedAt:       now,
+		AttemptedAt:      now,
+		Error:            fmt.Sprintf("identity conflict across credential stores: %s", err.Error()),
+		IdentityConflict: true,
+	}
 }
 
 // RefreshAccountQuota fetches live remaining quota for a saved profile (or the active session if name is empty).
@@ -959,22 +1353,50 @@ func (m *Manager) RefreshAccountQuota(ctx context.Context, client *QuotaClient, 
 	if client == nil {
 		client = NewQuotaClient(nil)
 	}
+	profiles, err := m.loadAllProfiles()
+	if err != nil {
+		return nil, err
+	}
+	knownOwners := knownTokenOwnerMap(profiles)
+
 	if name == "" {
-		st, _, prof, err := m.captureQuotaSession(ctx)
+		st, status, prof, err := m.captureQuotaSession(ctx)
 		if err != nil {
 			return nil, err
 		}
 		original := st
-		snap, updated := client.fetchQuotaForState(ctx, &st, m.canRefreshQuotaOAuth)
+		targetEmail := status.Email
+		targetFP := status.Fingerprint
+		if prof != nil {
+			if targetEmail == "" {
+				targetEmail = prof.Email
+			}
+			if targetFP == "" {
+				targetFP = prof.Fingerprint
+			}
+		}
+		sanitized, _ := sanitizeStateForAccount(st, targetEmail, targetFP, knownOwners)
+		filter := quotaAccountFilter{
+			Saved:       prof,
+			Email:       targetEmail,
+			Fingerprint: targetFP,
+			KnownOwners: knownOwners,
+			RereadLive:  m.makeLiveRereadCallback(targetEmail, targetFP, knownOwners),
+		}
+		snap, updated := client.fetchQuotaWithRefreshAccount(ctx, &sanitized, m.canRefreshQuotaOAuth(), filter, func() (string, string, bool, error) {
+			return client.ensureAccessTokenForAccount(ctx, &sanitized, true, m.canRefreshQuotaOAuth, targetEmail, targetFP, knownOwners)
+		})
 		var updatedState, expectedLive *LiveState
 		if updated {
-			updatedState = &st
+			updatedState = &sanitized
 			expectedLive = &original
 		}
 		if prof != nil {
-			_ = m.mergeAndSaveQuotaLocked(ctx, prof, snap, updatedState, expectedLive)
+			if saveErr := m.mergeAndSaveQuotaLocked(ctx, prof, snap, updatedState, expectedLive); saveErr != nil && !os.IsNotExist(saveErr) {
+				return snap, fmt.Errorf("save refreshed quota for %q: %w", prof.Name, saveErr)
+			}
 		} else if updated {
-			m.applyRefreshedLiveIfUnchanged(original, st)
+			m.applyRefreshedLiveIfUnchanged(original, sanitized)
 		}
 		return snap, nil
 	}
@@ -985,28 +1407,48 @@ func (m *Manager) RefreshAccountQuota(ctx context.Context, client *QuotaClient, 
 	if err != nil {
 		return nil, fmt.Errorf("load profile %q: %w", name, err)
 	}
-	stCopy := prof.State
+	stCopy, stateSanitized := sanitizeStateForAccount(prof.State, prof.Email, prof.Fingerprint, knownOwners)
 	var liveCaptured *LiveState
 	inactive := false
-	if live, _, activeProfile, aErr := m.captureQuotaSession(ctx); aErr == nil {
+	live, _, activeProfile, aErr := m.captureQuotaSession(ctx)
+	if aErr == nil {
 		if activeProfile != nil && (activeProfile.Name == name || sameQuotaAccount(prof, activeProfile)) {
 			if activeProfile.Name == name && sameQuotaAccount(prof, activeProfile) {
-				stCopy = live
+				sanitizedLive, _ := sanitizeStateForAccount(live, prof.Email, prof.Fingerprint, knownOwners)
+				stCopy = sanitizedLive
 				liveCaptured = &live
 			}
 		} else {
 			inactive = true
 		}
+	} else {
+		var ce *sessionConflictError
+		if errors.As(aErr, &ce) {
+			if isSessionConflictForAccount(aErr, prof) {
+				return m.saveQuotaConflict(ctx, prof, aErr, stCopy, stateSanitized)
+			}
+			inactive = true
+		} else {
+			return nil, aErr
+		}
 	}
-	snap, updated := m.fetchSavedQuota(ctx, client, prof, &stCopy, inactive)
+	snap, updated, rotated := m.fetchSavedQuota(ctx, client, prof, &stCopy, inactive, knownOwners)
+	before := prof
 	var updatedState, expectedLive *LiveState
-	if updated {
+	if rotated != nil {
+		nextBefore := *rotated
+		nextBefore.Quota = prof.Quota
+		before = &nextBefore
+	} else if updated {
 		updatedState = &stCopy
 		expectedLive = liveCaptured
-	} else if liveCaptured != nil && snap != nil && snap.Error == "" {
-		updatedState = liveCaptured
+	} else if (stateSanitized || (liveCaptured != nil && snap != nil && snap.Error == "")) &&
+		stateFingerprint(stCopy) != "" && !losesDesktopLogin(prof.State, stCopy) {
+		// Persist the sanitized snapshot so demonstrably foreign tokens cannot
+		// remain in saved profiles and break subsequent account switches.
+		updatedState = &stCopy
 	}
-	if err := m.mergeAndSaveQuotaLocked(ctx, prof, snap, updatedState, expectedLive); err != nil {
+	if err := m.mergeAndSaveQuotaStateLocked(ctx, before, snap, updatedState, expectedLive, updated); err != nil {
 		if os.IsNotExist(err) {
 			return snap, nil
 		}
@@ -1033,11 +1475,22 @@ func (m *Manager) RefreshStaleQuotas(ctx context.Context, client *QuotaClient, m
 	if err != nil {
 		return ActiveStatus{}, nil, err
 	}
+	knownOwners := knownTokenOwnerMap(profiles)
 
 	livePre, _, activeProfile, liveErr := m.captureQuotaSession(ctx)
+	var liveConflictErr *sessionConflictError
+	if liveErr != nil && !errors.As(liveErr, &liveConflictErr) {
+		active, summaries, listErr := m.ListAccounts()
+		if listErr != nil {
+			return active, summaries, errors.Join(liveErr, listErr)
+		}
+		return active, summaries, liveErr
+	}
 
 	sem := make(chan struct{}, 3)
 	var wg sync.WaitGroup
+	var saveErrMu sync.Mutex
+	var saveErrs []error
 
 	for _, prof := range profiles {
 		if maxAge > 0 && !isQuotaStale(prof.Quota, maxAge) {
@@ -1052,23 +1505,42 @@ func (m *Manager) RefreshStaleQuotas(ctx context.Context, client *QuotaClient, m
 			case <-ctx.Done():
 				return
 			}
-			stCopy := p.State
-			isActiveSession := liveErr != nil || (activeProfile != nil && (activeProfile.Name == p.Name || sameQuotaAccount(p, activeProfile)))
+			stCopy, stateSanitized := sanitizeStateForAccount(p.State, p.Email, p.Fingerprint, knownOwners)
+			if liveConflictErr != nil && isSessionConflictForAccount(liveConflictErr, p) {
+				if _, saveErr := m.saveQuotaConflict(ctx, p, liveConflictErr, stCopy, stateSanitized); saveErr != nil {
+					saveErrMu.Lock()
+					saveErrs = append(saveErrs, saveErr)
+					saveErrMu.Unlock()
+				}
+				return
+			}
+			isActiveSession := (liveErr != nil && liveConflictErr == nil) || (activeProfile != nil && (activeProfile.Name == p.Name || sameQuotaAccount(p, activeProfile)))
 			usedLive := liveErr == nil && activeProfile != nil && activeProfile.Name == p.Name && sameQuotaAccount(p, activeProfile)
 			if usedLive {
-				stCopy = livePre
+				stCopy, _ = sanitizeStateForAccount(livePre, p.Email, p.Fingerprint, knownOwners)
 			}
-			snap, updated := m.fetchSavedQuota(ctx, client, p, &stCopy, !isActiveSession)
+			snap, updated, rotated := m.fetchSavedQuota(ctx, client, p, &stCopy, !isActiveSession, knownOwners)
+			before := p
 			var updatedState, expectedLive *LiveState
-			if updated {
+			if rotated != nil {
+				nextBefore := *rotated
+				nextBefore.Quota = p.Quota
+				before = &nextBefore
+			} else if updated {
 				updatedState = &stCopy
 				if usedLive {
 					expectedLive = &livePre
 				}
-			} else if usedLive && snap != nil && snap.Error == "" {
+			} else if (stateSanitized || (usedLive && snap != nil && snap.Error == "")) &&
+				stateFingerprint(stCopy) != "" && !losesDesktopLogin(p.State, stCopy) {
 				updatedState = &stCopy
 			}
-			_ = m.mergeAndSaveQuotaLocked(ctx, p, snap, updatedState, expectedLive)
+			if saveErr := m.mergeAndSaveQuotaStateLocked(ctx, before, snap, updatedState, expectedLive, updated); saveErr != nil && !os.IsNotExist(saveErr) {
+				config.DefaultLogger().Log("ERROR", "accounts", "failed to save refreshed quota for %s: %v", p.Name, saveErr)
+				saveErrMu.Lock()
+				saveErrs = append(saveErrs, fmt.Errorf("save refreshed quota for %q: %w", p.Name, saveErr))
+				saveErrMu.Unlock()
+			}
 		}(prof)
 	}
 	wg.Wait()
@@ -1080,12 +1552,24 @@ func (m *Manager) RefreshStaleQuotas(ctx context.Context, client *QuotaClient, m
 	if active.SignedIn && active.ProfileName == "" {
 		if st, quotaActive, _, cErr := m.captureQuotaSession(ctx); cErr == nil && quotaActive.Fingerprint == active.Fingerprint {
 			original := st
-			snap, updated := client.fetchQuotaForState(ctx, &st, m.canRefreshQuotaOAuth)
+			sanitized, _ := sanitizeStateForAccount(st, quotaActive.Email, quotaActive.Fingerprint, knownOwners)
+			filter := quotaAccountFilter{
+				Email:       quotaActive.Email,
+				Fingerprint: quotaActive.Fingerprint,
+				KnownOwners: knownOwners,
+				RereadLive:  m.makeLiveRereadCallback(quotaActive.Email, quotaActive.Fingerprint, knownOwners),
+			}
+			snap, updated := client.fetchQuotaWithRefreshAccount(ctx, &sanitized, m.canRefreshQuotaOAuth(), filter, func() (string, string, bool, error) {
+				return client.ensureAccessTokenForAccount(ctx, &sanitized, true, m.canRefreshQuotaOAuth, quotaActive.Email, quotaActive.Fingerprint, knownOwners)
+			})
 			if updated {
-				m.applyRefreshedLiveIfUnchanged(original, st)
+				m.applyRefreshedLiveIfUnchanged(original, sanitized)
 			}
 			active.Quota = snap
 		}
+	}
+	if len(saveErrs) > 0 {
+		return active, summaries, errors.Join(saveErrs...)
 	}
 	return active, summaries, nil
 }

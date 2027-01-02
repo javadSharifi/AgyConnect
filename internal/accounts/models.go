@@ -81,25 +81,32 @@ type QuotaTier struct {
 // QuotaSnapshot holds the observed remaining credits/quota for an account.
 type QuotaSnapshot struct {
 	ObservedAt          string       `json:"observed_at"`
+	AttemptedAt         string       `json:"attempted_at,omitempty"`
 	Tier                *QuotaTier   `json:"tier,omitempty"`
 	Project             string       `json:"project,omitempty"`
 	Groups              []QuotaGroup `json:"groups,omitempty"`
+	UnavailablePools    []string     `json:"unavailable_pools,omitempty"`
 	Error               string       `json:"error,omitempty"`
 	RefreshError        string       `json:"refresh_error,omitempty"`
+	Cached              bool         `json:"cached,omitempty"`
+	RefreshDeferred     bool         `json:"refresh_deferred,omitempty"`
+	IdentityConflict    bool         `json:"identity_conflict,omitempty"`
 	ReauthReq           bool         `json:"reauth_required,omitempty"`
 	VerificationWarning bool         `json:"verification_warning,omitempty"`
 }
 
 // Profile is a persisted account snapshot stored under accounts/<name>.json.
 type Profile struct {
-	SchemaVersion  int            `json:"schema_version"`
-	Name           string         `json:"name"`
-	Email          string         `json:"email"`
-	Fingerprint    string         `json:"fingerprint"`
-	SavedAt        string         `json:"saved_at"`
-	LastSwitchedAt string         `json:"last_switched_at,omitempty"`
-	State          LiveState      `json:"state"`
-	Quota          *QuotaSnapshot `json:"quota,omitempty"`
+	SchemaVersion        int            `json:"schema_version"`
+	Name                 string         `json:"name"`
+	Email                string         `json:"email"`
+	Fingerprint          string         `json:"fingerprint"`
+	SavedAt              string         `json:"saved_at"`
+	LastSwitchedAt       string         `json:"last_switched_at,omitempty"`
+	StateRevision        uint64         `json:"state_revision,omitempty"`
+	SupersededRefreshFPs []string       `json:"superseded_refresh_fps,omitempty"`
+	State                LiveState      `json:"state"`
+	Quota                *QuotaSnapshot `json:"quota,omitempty"`
 }
 
 // AccountSummary is the public metadata returned when listing saved accounts.
@@ -109,27 +116,45 @@ type AccountSummary struct {
 	Fingerprint    string         `json:"fingerprint"`
 	SavedAt        string         `json:"saved_at"`
 	LastSwitchedAt string         `json:"last_switched_at,omitempty"`
+	StateRevision  uint64         `json:"state_revision,omitempty"`
 	Active         bool           `json:"active"`
 	Quota          *QuotaSnapshot `json:"quota,omitempty"`
 }
 
 // ActiveStatus describes the currently signed-in account.
 type ActiveStatus struct {
-	SignedIn    bool           `json:"signed_in"`
-	ProfileName string         `json:"profile_name,omitempty"`
-	Email       string         `json:"email,omitempty"`
-	Fingerprint string         `json:"fingerprint,omitempty"`
-	Source      string         `json:"source,omitempty"`
-	Quota       *QuotaSnapshot `json:"quota,omitempty"`
+	SignedIn      bool           `json:"signed_in"`
+	ProfileName   string         `json:"profile_name,omitempty"`
+	Email         string         `json:"email,omitempty"`
+	Fingerprint   string         `json:"fingerprint,omitempty"`
+	Source        string         `json:"source,omitempty"`
+	StateRevision uint64         `json:"state_revision,omitempty"`
+	Quota         *QuotaSnapshot `json:"quota,omitempty"`
 }
+
+// Switch status constants reported in SwitchResult.Status.
+const (
+	SwitchStatusVerified             = "verified"
+	SwitchStatusCredentialsInstalled = "credentials_installed"
+	SwitchStatusLaunchFailed         = "launch_failed"
+	SwitchStatusAppExited            = "app_exited"
+	SwitchStatusPostLaunchMismatch   = "post_launch_mismatch"
+	SwitchStatusRolledBack           = "rolled_back"
+)
 
 // SwitchResult reports the outcome of SwitchAccount.
 type SwitchResult struct {
-	SwitchedTo string `json:"switched_to"`
-	Email      string `json:"email"`
-	Restarted  bool   `json:"restarted"`
-	RolledBack bool   `json:"rolled_back"`
-	Warning    string `json:"warning,omitempty"`
+	SwitchedTo          string `json:"switched_to"`
+	Email               string `json:"email"`
+	Status              string `json:"status,omitempty"`
+	CredentialsVerified bool   `json:"credentials_verified,omitempty"`
+	LaunchRequested     bool   `json:"launch_requested,omitempty"`
+	AppStarted          bool   `json:"app_started,omitempty"`
+	PostLaunchVerified  bool   `json:"post_launch_verified,omitempty"`
+	Restarted           bool   `json:"restarted"`
+	RolledBack          bool   `json:"rolled_back"`
+	StateRevision       uint64 `json:"state_revision,omitempty"`
+	Warning             string `json:"warning,omitempty"`
 }
 
 // StoreIdentity describes the identity found in a single local store.

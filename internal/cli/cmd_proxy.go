@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/javadSharifi/AgyConnect/v2/internal/accounts"
 	"github.com/javadSharifi/AgyConnect/v2/internal/ca"
 	"github.com/javadSharifi/AgyConnect/v2/internal/checker"
+	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/launcher"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 	"github.com/javadSharifi/AgyConnect/v2/internal/proxy"
+	"github.com/javadSharifi/AgyConnect/v2/internal/rtl"
 	"github.com/javadSharifi/AgyConnect/v2/internal/updater"
 	"github.com/javadSharifi/AgyConnect/v2/internal/vpn"
 	"github.com/spf13/cobra"
@@ -102,6 +105,9 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 			exe, _ := os.Executable()
 			appCtrl := &launcher.AppControllerAdapter{Paths: paths, PreferredPort: opts.port, ExePath: exe}
 			acctMgr, _ := accounts.NewManager(paths, nil, nil, appCtrl)
+			var rtlErrMu sync.Mutex
+			var lastRTLErrLog time.Time
+			var lastRTLErrMsg string
 			return launcher.RunWatch(cmd.Context(), launcher.WatchOptions{
 				Paths:         paths,
 				PreferredPort: opts.port,
@@ -117,6 +123,31 @@ func newWatchCmd(opts *rootOpts) *cobra.Command {
 						return fmt.Errorf("accounts manager unavailable")
 					}
 					return acctMgr.ReapplyActiveAccount(c, true)
+				},
+				OnRTLCheck: func(c context.Context) {
+					if c.Err() != nil || launcher.IsProxyPaused(paths) {
+						return
+					}
+					lockCtx, lockCancel := context.WithTimeout(c, 50*time.Millisecond)
+					unlock, lErr := accounts.AcquireSwitchLock(lockCtx, paths.AccountsDir())
+					lockCancel()
+					if lErr != nil {
+						return
+					}
+					defer unlock()
+					if _, rErr := rtl.ReconcileAutoRepatch(paths, appCtrl.IsRunning(), rtl.DetectOptions{}); rErr != nil {
+						msg := rErr.Error()
+						rtlErrMu.Lock()
+						shouldLog := msg != lastRTLErrMsg || time.Since(lastRTLErrLog) >= 10*time.Minute
+						if shouldLog {
+							lastRTLErrMsg = msg
+							lastRTLErrLog = time.Now()
+						}
+						rtlErrMu.Unlock()
+						if shouldLog {
+							config.DefaultLogger().Log("WARN", "rtl", "auto-repatch skipped or failed: %s", msg)
+						}
+					}
 				},
 			})
 		},
@@ -210,6 +241,9 @@ func newStatusCmd(opts *rootOpts) *cobra.Command {
 				email = st.Email
 			}
 			fmt.Printf("Proxy   : running=%v port=%d\n", port > 0, port)
+			if cert := launcher.CertificateDiagnostic(paths, port); port > 0 || cert.Code != "CA_MISSING" {
+				fmt.Printf("TLS     : %s\n", cert.Summary)
+			}
 			fmt.Printf("VPN     : %s (%s)\n", rt.Status, rt.ServerName)
 			fmt.Printf("Service : %s installed=%v enabled=%v\n", svc.Kind, svc.Installed, svc.Enabled)
 			fmt.Printf("CLI Shim: installed=%v in_path=%v\n", shimSt.Installed, shimSt.InPath)

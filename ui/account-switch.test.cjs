@@ -6,7 +6,7 @@ const vm = require("node:vm");
 
 const app = fs.readFileSync(path.join(__dirname, "dist/app.js"), "utf8");
 const switchUI = app.slice(
-  app.indexOf("  let accountsRenderVersion = 0;"),
+  app.indexOf("  let quotaRefreshInFlight = false;"),
   app.indexOf("  function formatSavedAt(iso)")
 );
 
@@ -135,4 +135,23 @@ test("failed account switch clears loading state and restores switch buttons", a
   assert.equal(h.dashWork.innerHTML, "btn.switch");
   assert.equal(h.tableWork.innerHTML, "btn.switch");
   assert.deepEqual(h.toasts, [{ msg: "switch failed", isErr: true }]);
+});
+
+test("launch failure and post-launch mismatch report error instead of success toast", async () => {
+  for (const tc of [
+    { status: "launch_failed", warning: "open failed", expectPrefix: "acct.switchLaunchFailed:work" },
+    { status: "app_exited", expectPrefix: "acct.switchAppExited:work" },
+    { status: "post_launch_mismatch", warning: "wrong email", expectPrefix: "acct.switchPostMismatch:work" },
+    { status: "rolled_back", warning: "keychain busy", expectPrefix: "acct.switchRolledBack:work" },
+  ]) {
+    const h = createSwitchHarness(async () => ({
+      switched_to: "work",
+      status: tc.status,
+      warning: tc.warning || "",
+    }));
+    await h.ctx.switchAccountProfile("work");
+    assert.equal(h.toasts.length, 1);
+    assert.equal(h.toasts[0].isErr, true);
+    assert.match(h.toasts[0].msg, new RegExp(tc.expectPrefix));
+  }
 });

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/javadSharifi/AgyConnect/v2/internal/bypass"
 	"github.com/javadSharifi/AgyConnect/v2/internal/config"
 	"github.com/javadSharifi/AgyConnect/v2/internal/netutil"
 )
@@ -44,6 +45,7 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 	}
 
 	order := s.buildCandidateOrder(st.Servers, startIdx, time.Now())
+	bypassSnap := bypass.ActiveSnapshot(s.paths)
 	var lastErr string
 	for _, idx := range order {
 		if ctx.Err() != nil {
@@ -59,6 +61,10 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		s.mu.Unlock()
 
 		tun := s.factory(entry.Link, st.BaseText, st.AntiDPI)
+		if mt, ok := tun.(*ManagedTunnel); ok {
+			snapCopy := bypassSnap
+			mt.bypassSnapshot = &snapCopy
+		}
 		if err := tun.Start(ctx); err != nil {
 			lastErr = err.Error()
 			config.DefaultLogger().Log("WARN", "route", "vpn tunnel start failed idx=%d err=%q", idx, lastErr)
@@ -87,6 +93,7 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		s.activeLink = entry.Link
 		s.activeAntiDPI = st.AntiDPI
 		s.activeBaseText = st.BaseText
+		s.activeBypass = bypassSnap.Signature
 		s.runtime = VPNRuntime{
 			Running:     true,
 			Status:      "connected",
@@ -116,6 +123,22 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 		return
 	}
 
+	if bypassSnap.Signature != "" && oldTun != nil && oldAlive && oldTun.IsAlive() {
+		msg := fmt.Sprintf("bypass activation failed (%s); keeping previous healthy tunnel active", lastErr)
+		config.DefaultLogger().Log("WARN", "route", "%s", msg)
+		s.mu.Lock()
+		if s.gen != myGen || s.stopped {
+			s.mu.Unlock()
+			return
+		}
+		s.runtime.LastError = msg
+		rt := s.runtime
+		s.mu.Unlock()
+		if s.paths != nil {
+			_ = SaveVPNRuntime(s.paths, rt)
+		}
+		return
+	}
 	if oldTun != nil {
 		_ = oldTun.Stop()
 	}
@@ -129,6 +152,7 @@ func (s *Supervisor) activateBest(ctx context.Context, startIdx int) {
 	}
 	s.tunnel = nil
 	s.activeLink = ""
+	s.activeBypass = ""
 	s.runtime = VPNRuntime{
 		Running:     false,
 		Status:      "degraded",

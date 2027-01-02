@@ -104,6 +104,7 @@ func Execute() int {
 		newShimCmd(opts),
 		newMenuCmd(opts),
 		newTrafficCmd(opts),
+		newRTLCmd(opts),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

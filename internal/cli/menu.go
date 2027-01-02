@@ -210,10 +210,11 @@ func (m *menuRunner) mainLoop() error {
 		fmt.Fprintln(m.out, "  4. Proxy & IP (Start / Stop / Check IP / Doctor)")
 		fmt.Fprintln(m.out, "  5. Run Command via Proxy (exec -- agy)")
 		fmt.Fprintln(m.out, "  6. Web UI (--no-browser)")
+		fmt.Fprintln(m.out, "  7. Smart RTL (Persian / Arabic / Hebrew)")
 		fmt.Fprintln(m.out, "  r. Refresh   0. Exit")
 		fmt.Fprintln(m.out)
 
-		choice, ok := m.readLine("Select [0-6, r]: ")
+		choice, ok := m.readLine("Select [0-7, r]: ")
 		if !ok {
 			return nil
 		}
@@ -253,6 +254,8 @@ func (m *menuRunner) mainLoop() error {
 				cmd.SetArgs([]string{"--no-browser"})
 				return cmd.ExecuteContext(webCtx)
 			})
+		case "7":
+			m.rtlMenu()
 		default:
 			fmt.Fprintf(m.out, "%sInvalid choice: %s%s\n", ansiAmber, choice, ansiReset)
 			m.pause()
@@ -543,6 +546,9 @@ func extractQuotaSummary(snap *accounts.QuotaSnapshot) quotaWindowSummary {
 	}
 	for _, g := range snap.Groups {
 		for _, b := range g.Buckets {
+			if b.Synthetic {
+				continue
+			}
 			switch strings.ToLower(strings.TrimSpace(b.Window)) {
 			case "5h":
 				if !out.Has5h || b.RemainingPercent < out.Pct5h {
@@ -581,7 +587,7 @@ func formatAccountQuotaBadge(snap *accounts.QuotaSnapshot) string {
 }
 
 func accountCreditScore(snap *accounts.QuotaSnapshot) (ok bool, primary int, secondary int) {
-	if snap == nil || snap.ReauthReq || snap.VerificationWarning {
+	if snap == nil || snap.ReauthReq || snap.IdentityConflict || snap.VerificationWarning {
 		return false, -1, -1
 	}
 	q := extractQuotaSummary(snap)

@@ -200,7 +200,7 @@ func TestStress_FailedRollbackDoesNotRelaunchApp(t *testing.T) {
 
 func TestAudit_SignedOutWithStaleAppStorageEmail(t *testing.T) {
 	kr := &memKeyring{available: true}
-	mgr, dbPath, appPath := setupTestEnv(t, kr)
+	mgr, _, appPath := setupTestEnv(t, kr)
 	ctx := context.Background()
 
 	// Seed only stale email in app_storage.json with no usable tokens anywhere.
@@ -211,7 +211,6 @@ func TestAudit_SignedOutWithStaleAppStorageEmail(t *testing.T) {
 	}, true); err != nil {
 		t.Fatal(err)
 	}
-	_ = dbPath
 
 	active, err := mgr.GetActiveStatus()
 	if err != nil {

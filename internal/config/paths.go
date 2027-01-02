@@ -96,6 +96,12 @@ func (p *Paths) VPNRuntimeFile() string { return filepath.Join(p.BaseDir, "vpn_r
 // XrayBinDir returns the directory storing downloaded xray binaries.
 func (p *Paths) XrayBinDir() string { return filepath.Join(p.BaseDir, "bin") }
 
+// GeoDir returns the directory storing on-demand downloaded Xray geoip/geosite .dat files.
+func (p *Paths) GeoDir() string { return filepath.Join(p.BaseDir, "geo") }
+
+// BypassConfigFile returns the path to the persisted regional bypass configuration.
+func (p *Paths) BypassConfigFile() string { return filepath.Join(p.BaseDir, "bypass.json") }
+
 // ShimsDir returns the directory storing transparent CLI wrapper shims (e.g. agy).
 func (p *Paths) ShimsDir() string { return filepath.Join(p.BaseDir, "shims") }
 
@@ -114,6 +120,9 @@ func (p *Paths) ShimDisabledFile() string { return filepath.Join(p.BaseDir, ".sh
 // ConfigsFile returns the path to the saved proxy/VPN configs file.
 func (p *Paths) ConfigsFile() string { return filepath.Join(p.BaseDir, "configs.txt") }
 
+// RTLConfigFile returns the path to the optional Smart RTL settings file.
+func (p *Paths) RTLConfigFile() string { return filepath.Join(p.BaseDir, "rtl.json") }
+
 // EnsureDir creates path and any missing parents with perm.
 func EnsureDir(path string, perm os.FileMode) error {
 	if err := os.MkdirAll(path, perm); err != nil {
@@ -122,19 +131,28 @@ func EnsureDir(path string, perm os.FileMode) error {
 	return nil
 }
 
+func hasTraversalSegment(path string) bool {
+	for _, seg := range strings.Split(filepath.ToSlash(path), "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
 // AtomicWriteFile writes data to a temporary file in the same directory, sets perm, and renames it into place.
 func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 	if strings.TrimSpace(path) == "" {
 		return fmt.Errorf("atomic write: empty path")
 	}
-	if strings.Contains(path, "..") {
+	if hasTraversalSegment(path) {
 		return fmt.Errorf("atomic write: path traversal not allowed in %q", path)
 	}
 	absPath, err := filepath.Abs(path)
 	if err != nil {
 		return fmt.Errorf("resolve path %q: %w", path, err)
 	}
-	if strings.Contains(absPath, "..") {
+	if hasTraversalSegment(absPath) {
 		return fmt.Errorf("atomic write: path traversal not allowed in %q", absPath)
 	}
 	dir := filepath.Dir(absPath)
@@ -162,6 +180,10 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 		_ = tmp.Close()
 		return fmt.Errorf("chmod temp file %q: %w", tmpName, err)
 	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("sync temp file %q: %w", tmpName, err)
+	}
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp file %q: %w", tmpName, err)
 	}
@@ -173,7 +195,7 @@ func AtomicWriteFile(path string, data []byte, perm os.FileMode) error {
 }
 
 func replaceFile(tmpName, destPath string) error {
-	if strings.Contains(destPath, "..") {
+	if hasTraversalSegment(destPath) {
 		return fmt.Errorf("invalid destination path %q", destPath)
 	}
 	if runtime.GOOS != "windows" {

@@ -32,3 +32,7 @@ AgyConnect is released under the [MIT License](LICENSE). It uses or optionally d
 ## Documentation Website Analytics
 
 - **GoatCounter** (`https://www.goatcounter.com/`) — EUPL-1.2 / open-source cookieless analytics loaded on the `docs/` GitHub Pages site only (never in the AgyConnect desktop/CLI app).
+
+## Smart RTL Embedded Font (Optional, Opt-In)
+
+- **Vazirmatn Variable Font** (`internal/rtl/assets/Vazirmatn-Variable.woff2`) — SIL Open Font License 1.1 (OFL-1.1), Copyright 2015 The Vazirmatn Project Authors. Upstream: https://github.com/rastikerdar/vazirmatn. Full license text: [`internal/rtl/assets/Vazirmatn-OFL.txt`](internal/rtl/assets/Vazirmatn-OFL.txt). Bundled for offline Persian, Arabic, Hebrew, and mixed-script rendering when a user opts in to AgyConnect's Smart RTL patch.

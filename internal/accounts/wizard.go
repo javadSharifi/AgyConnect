@@ -68,7 +68,7 @@ func (m *Manager) BeginAddAccount(ctx context.Context, attachProxy bool) error {
 		return fmt.Errorf("save pending-add rollback: %w", err)
 	}
 
-	restoreAfterFailure := func(cause error, relaunch bool) error {
+	restoreAfterFailure := func(cause error) error {
 		if m.isAppRunning() && !m.App.Quit(10*time.Second) {
 			return errors.Join(cause, errors.New("could not quit Antigravity for rollback"))
 		}
@@ -78,21 +78,25 @@ func (m *Manager) BeginAddAccount(ctx context.Context, attachProxy bool) error {
 		if err := os.Remove(rbPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return errors.Join(cause, fmt.Errorf("clear pending-add rollback: %w", err))
 		}
-		if relaunch {
-			relaunchIfNeeded()
+		// An unsuccessful sign-in launch must not leave the restored session closed.
+		if wasRunning {
+			if err := m.App.Relaunch(attachProxy); err != nil {
+				return errors.Join(cause, fmt.Errorf("reopen previous account: %w", err))
+			}
 		}
 		return cause
 	}
 
 	config.DefaultLogger().Log("INFO", "accounts", "clearing live credentials for add-account sign-in")
 	if err := m.ClearActiveSession(); err != nil {
-		return restoreAfterFailure(fmt.Errorf("clear session for add account: %w", err), true)
+		return restoreAfterFailure(fmt.Errorf("clear session for add account: %w", err))
 	}
 	if m.App != nil {
 		if err := m.App.Relaunch(attachProxy); err != nil {
-			return restoreAfterFailure(fmt.Errorf("relaunch Antigravity for sign-in: %w", err), false)
+			return restoreAfterFailure(fmt.Errorf("relaunch Antigravity for sign-in: %w", err))
 		}
 	}
+	m.bumpStateRevisionLocked()
 	return nil
 }
 
@@ -116,6 +120,9 @@ func (m *Manager) FinishAddAccount(ctx context.Context, name string) (*Profile, 
 	st, err := m.CaptureLiveStateWithErrors()
 	if err != nil {
 		return nil, fmt.Errorf("capture live state: %w", err)
+	}
+	if switchLoginExpired(st, time.Now()) {
+		return nil, errors.New("the new sign-in has expired. Sign in again or cancel to restore the previous session")
 	}
 	prof, err := m.saveStateAsProfileLocked(st, name, true)
 	if err != nil {
@@ -155,6 +162,7 @@ func (m *Manager) CancelAddAccount(ctx context.Context, attachProxy bool, restar
 	if err := os.Remove(rbPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("clear pending-add rollback: %w", err)
 	}
+	m.bumpStateRevisionLocked()
 	if restart && m.App != nil {
 		return m.App.Relaunch(attachProxy)
 	}

@@ -11,33 +11,15 @@ func (m *Manager) DoctorAccounts() (*DoctorReport, error) {
 	if err != nil {
 		return nil, fmt.Errorf("capture live state for doctor: %w", err)
 	}
-	identities, _, _, _ := inspectLiveState(st)
-
-	unifiedActive := hasAuthoritativeUnifiedSession(identities)
-	emails := make(map[string]bool)
-	fps := make(map[string]bool)
-	for _, id := range identities {
-		if unifiedActive && id.Store == "keyring" {
-			continue
-		}
-		if id.Email != "" {
-			emails[id.Email] = true
-		}
-		// Only compare fingerprints across stores that actually hold a usable token.
-		if id.HasToken && id.Fingerprint != "" && id.Store != "app_storage" {
-			fps[id.Fingerprint] = true
-		}
-	}
+	profiles, err := m.loadAllProfiles()
+	identities, _, _, _, conflictErr := resolveSessionIdentity(st, profiles)
 
 	var conflicts []string
-	if len(emails) > 1 {
-		list := sortedKeys(emails)
-		conflicts = append(conflicts, fmt.Sprintf("multiple emails across stores: %v", list))
+	if err != nil {
+		conflicts = append(conflicts, fmt.Sprintf("failed to read saved profiles: %v", err))
 	}
-	// Distinct OAuth clients (CLI vs Desktop) may hold different refresh tokens for the same email;
-	// treat differing fingerprints as a conflict only when emails are missing or disagree.
-	if len(fps) > 1 && len(emails) != 1 {
-		conflicts = append(conflicts, fmt.Sprintf("multiple token fingerprints across stores (%d distinct)", len(fps)))
+	if conflictErr != nil {
+		conflicts = append(conflicts, conflictErr.Conflicts...)
 	}
 
 	return &DoctorReport{
@@ -58,18 +40,6 @@ func inspectLiveState(st LiveState) (identities []StoreIdentity, primaryEmail, p
 			Fingerprint: fp,
 			HasToken:    has,
 		})
-		if has {
-			if primaryEmail == "" && email != "" {
-				primaryEmail = email
-				source = "keyring:unified"
-			}
-			if primaryFP == "" && fp != "" {
-				primaryFP = fp
-				if source == "" {
-					source = "keyring:unified"
-				}
-			}
-		}
 	}
 
 	if st.Keyring != "" {
@@ -82,18 +52,6 @@ func inspectLiveState(st LiveState) (identities []StoreIdentity, primaryEmail, p
 			Fingerprint: fp,
 			HasToken:    has,
 		})
-		if has {
-			if primaryEmail == "" && email != "" {
-				primaryEmail = email
-				source = "keyring"
-			}
-			if primaryFP == "" && fp != "" {
-				primaryFP = fp
-				if source == "" {
-					source = "keyring"
-				}
-			}
-		}
 	}
 
 	fileKeys := make([]string, 0, len(st.Files))
@@ -112,20 +70,6 @@ func inspectLiveState(st LiveState) (identities []StoreIdentity, primaryEmail, p
 			Fingerprint: fp,
 			HasToken:    has,
 		})
-		if has {
-			if primaryEmail == "" && email != "" {
-				primaryEmail = email
-				if source == "" {
-					source = "file:" + name
-				}
-			}
-			if primaryFP == "" && fp != "" {
-				primaryFP = fp
-				if source == "" {
-					source = "file:" + name
-				}
-			}
-		}
 	}
 
 	dbPaths := make([]string, 0, len(st.DBs))
@@ -150,20 +94,6 @@ func inspectLiveState(st LiveState) (identities []StoreIdentity, primaryEmail, p
 				Fingerprint: fp,
 				HasToken:    has,
 			})
-			if has {
-				if primaryEmail == "" && email != "" {
-					primaryEmail = email
-					if source == "" {
-						source = "sqlite:" + k
-					}
-				}
-				if primaryFP == "" && fp != "" {
-					primaryFP = fp
-					if source == "" {
-						source = "sqlite:" + k
-					}
-				}
-			}
 		}
 	}
 
@@ -181,13 +111,13 @@ func inspectLiveState(st LiveState) (identities []StoreIdentity, primaryEmail, p
 				Path:  appPath,
 				Email: email,
 			})
-			if primaryEmail == "" {
-				primaryEmail = email
-			}
 		}
 	}
 
-	return identities, primaryEmail, primaryFP, source
+	// Email and fingerprint must come from the same credential. A CLI file
+	// sorting first and lastLoginUsername alone cannot identify the desktop.
+	primary := primaryToken(identities)
+	return identities, primary.Email, primary.Fingerprint, primary.Store
 }
 
 func checkSessionEmails(identities []StoreIdentity, email string) error {
@@ -199,31 +129,6 @@ func checkSessionEmails(identities []StoreIdentity, email string) error {
 		if email != "" && id.Email != "" && id.Email != email {
 			return fmt.Errorf("store %s has conflicting email %q (want %q)", id.Store, id.Email, email)
 		}
-	}
-	return nil
-}
-
-func checkKnownTokenOwners(identities []StoreIdentity, email string, profiles []*Profile) error {
-	unifiedActive := hasAuthoritativeUnifiedSession(identities)
-	opaqueTokens := make(map[string]string)
-	for _, id := range identities {
-		if unifiedActive && id.Store == "keyring" {
-			continue
-		}
-		if id.HasToken && id.Email == "" {
-			opaqueTokens[id.Fingerprint] = id.Store
-		}
-	}
-	for _, p := range profiles {
-		store, known := opaqueTokens[p.Fingerprint]
-		owner := NormalizeEmail(p.Email)
-		if !known || owner == "" {
-			continue
-		}
-		if email != "" && owner != email {
-			return fmt.Errorf("store %s has a sign-in token from another saved account", store)
-		}
-		email = owner
 	}
 	return nil
 }

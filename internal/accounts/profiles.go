@@ -16,20 +16,22 @@ import (
 )
 
 type profileWire struct {
-	SchemaVersion  int                          `json:"schema_version"`
-	Name           string                       `json:"name"`
-	Email          string                       `json:"email"`
-	Fingerprint    string                       `json:"fingerprint"`
-	SavedAt        json.RawMessage              `json:"saved_at,omitempty"`
-	LastSwitchedAt json.RawMessage              `json:"last_switched_at,omitempty"`
-	Keyring        string                       `json:"keyring,omitempty"`
-	UnifiedKeyring string                       `json:"unified_keyring,omitempty"`
-	Files          map[string]string            `json:"files,omitempty"`
-	DBs            map[string]map[string]string `json:"dbs,omitempty"`
-	AppStorage     map[string]map[string]any    `json:"app_storage,omitempty"`
-	UserScopes     map[string]string            `json:"user_scopes,omitempty"`
-	State          *LiveState                   `json:"state,omitempty"`
-	Quota          *QuotaSnapshot               `json:"quota,omitempty"`
+	SchemaVersion        int                          `json:"schema_version"`
+	Name                 string                       `json:"name"`
+	Email                string                       `json:"email"`
+	Fingerprint          string                       `json:"fingerprint"`
+	SavedAt              json.RawMessage              `json:"saved_at,omitempty"`
+	LastSwitchedAt       json.RawMessage              `json:"last_switched_at,omitempty"`
+	StateRevision        uint64                       `json:"state_revision,omitempty"`
+	SupersededRefreshFPs []string                     `json:"superseded_refresh_fps,omitempty"`
+	Keyring              string                       `json:"keyring,omitempty"`
+	UnifiedKeyring       string                       `json:"unified_keyring,omitempty"`
+	Files                map[string]string            `json:"files,omitempty"`
+	DBs                  map[string]map[string]string `json:"dbs,omitempty"`
+	AppStorage           map[string]map[string]any    `json:"app_storage,omitempty"`
+	UserScopes           map[string]string            `json:"user_scopes,omitempty"`
+	State                *LiveState                   `json:"state,omitempty"`
+	Quota                *QuotaSnapshot               `json:"quota,omitempty"`
 }
 
 // MarshalJSON serializes Profile with v1-compatible top-level credential keys.
@@ -40,19 +42,21 @@ func (p Profile) MarshalJSON() ([]byte, error) {
 		lastRaw, _ = json.Marshal(p.LastSwitchedAt)
 	}
 	w := profileWire{
-		SchemaVersion:  p.SchemaVersion,
-		Name:           p.Name,
-		Email:          p.Email,
-		Fingerprint:    p.Fingerprint,
-		SavedAt:        savedRaw,
-		LastSwitchedAt: lastRaw,
-		Keyring:        p.State.Keyring,
-		UnifiedKeyring: p.State.UnifiedKeyring,
-		Files:          p.State.Files,
-		DBs:            p.State.DBs,
-		AppStorage:     p.State.AppStorage,
-		UserScopes:     p.State.UserScopes,
-		Quota:          p.Quota,
+		SchemaVersion:        p.SchemaVersion,
+		Name:                 p.Name,
+		Email:                p.Email,
+		Fingerprint:          p.Fingerprint,
+		SavedAt:              savedRaw,
+		LastSwitchedAt:       lastRaw,
+		StateRevision:        p.StateRevision,
+		SupersededRefreshFPs: p.SupersededRefreshFPs,
+		Keyring:              p.State.Keyring,
+		UnifiedKeyring:       p.State.UnifiedKeyring,
+		Files:                p.State.Files,
+		DBs:                  p.State.DBs,
+		AppStorage:           p.State.AppStorage,
+		UserScopes:           p.State.UserScopes,
+		Quota:                p.Quota,
 	}
 	return json.Marshal(w)
 }
@@ -69,6 +73,8 @@ func (p *Profile) UnmarshalJSON(data []byte) error {
 	p.Fingerprint = w.Fingerprint
 	p.SavedAt = parseFlexTimeStr(w.SavedAt)
 	p.LastSwitchedAt = parseFlexTimeStr(w.LastSwitchedAt)
+	p.StateRevision = w.StateRevision
+	p.SupersededRefreshFPs = w.SupersededRefreshFPs
 	p.Quota = w.Quota
 	if w.State != nil {
 		p.State = *w.State

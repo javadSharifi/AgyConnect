@@ -46,7 +46,12 @@
         toast(t("auth.sessionExpired") || "Session expired — press O in terminal to reopen AgyConnect.", true);
       }
     }
-    if (!res.ok) throw new Error(data.error || text || `HTTP ${res.status}`);
+    if (!res.ok) {
+      const err = new Error(data.error || text || `HTTP ${res.status}`);
+      err.status = res.status;
+      err.data = data;
+      throw err;
+    }
     return data;
   }
 
@@ -118,18 +123,27 @@
 
   let quotaRefreshInFlight = false;
   let quotaRefreshPromise = null;
+  let accountsFetchController = null;
+  let quotaFetchController = null;
+  let manualQuotaController = null;
+  const refreshingAccountNames = new Map();
   let lastAutoQuotaAt = (() => {
     try { return Number(sessionStorage.getItem("agy_last_quota_at") || "0") || 0; } catch { return 0; }
   })();
 
   let accountsRenderVersion = 0;
+  let accountMutationVersion = 0;
+  let lastAppliedStateRevision = 0;
   let accountOpInFlight = false;
   let switchingAccountName = null;
 
   function setAccountButtonsDisabled(disabled) {
-    const saveBtn = document.getElementById("btn-account-save");
-    if (saveBtn) saveBtn.disabled = disabled;
-    document.querySelectorAll("[data-acct-switch], [data-acct-del], [data-dash-acct-switch]").forEach((el) => {
+    for (const id of ["btn-account-save", "btn-dash-save-account", "btn-account-add",
+      "btn-dash-add-account", "btn-add-finish", "btn-add-cancel", "btn-refresh-quota"]) {
+      const button = document.getElementById(id);
+      if (button) button.disabled = disabled;
+    }
+    document.querySelectorAll("[data-acct-switch], [data-acct-del], [data-acct-refresh], [data-dash-acct-switch], [data-dash-acct-refresh]").forEach((el) => {
       el.disabled = disabled;
     });
   }
@@ -152,32 +166,130 @@
     });
   }
 
-  async function switchAccountProfile(name) {
-    if (!name || accountOpInFlight) return;
+  function syncQuotaButtons(name) {
+    const busy = refreshingAccountNames.has(name);
+    document.querySelectorAll("[data-acct-refresh], [data-dash-acct-refresh]").forEach((btn) => {
+      if ((btn.dataset.acctRefresh ?? btn.dataset.dashAcctRefresh) !== name) return;
+      btn.disabled = busy || accountOpInFlight;
+      btn.classList.toggle("is-loading", busy);
+      btn.setAttribute("aria-busy", String(busy));
+      if (busy) btn.innerHTML = '<span class="acct-btn-spinner" aria-hidden="true"></span>';
+      else btn.textContent = btn.dataset.acctRefresh != null ? t("acct.refreshOne") : "↻";
+    });
+  }
+
+  // Give the running desktop time to publish a renewed token. After two
+  // targeted attempts the regular background refresh handles later renewals.
+  let deferredRetry = null;
+  let retryProfile = "";
+  let retryAttempts = 0;
+
+  function resetDeferredRetry() {
+    if (deferredRetry !== null) clearTimeout(deferredRetry);
+    deferredRetry = null;
+    retryProfile = "";
+    retryAttempts = 0;
+  }
+
+  function scheduleDeferredRetry(snapshot) {
+    const active = snapshot.active;
+    const name = active?.profile_name;
+    const quota = active?.quota || snapshot.accounts?.find(a => a.name === name)?.quota;
+    const waiting = active?.signed_in && name && !snapshot.pending_add &&
+      quota?.refresh_deferred && !quota.identity_conflict && !quota.reauth_required;
+    if (!waiting || retryProfile !== name) resetDeferredRetry();
+    if (!waiting || accountOpInFlight || deferredRetry !== null || retryAttempts >= 2) return;
+    retryProfile = name;
+    const version = accountsRenderVersion;
+    deferredRetry = setTimeout(() => {
+      deferredRetry = null;
+      const tab = document.querySelector(".tab.active")?.dataset?.tab;
+      if (document.hidden || !["accounts", "dashboard"].includes(tab) ||
+          version !== accountsRenderVersion || accountOpInFlight ||
+          window.__lastAccounts?.active?.profile_name !== name ||
+          quotaRefreshInFlight || manualQuotaController || refreshingAccountNames.has(name)) return;
+      retryAttempts++;
+      return autoRefreshQuota(true, { targetName: name });
+    }, retryAttempts === 0 ? 5000 : 15000);
+  }
+
+  function abortPendingAccountFetches() {
+    resetDeferredRetry();
+    accountsFetchController?.abort();
+    accountsFetchController = null;
+    quotaFetchController?.abort?.();
+    quotaFetchController = null;
+    quotaRefreshInFlight = false;
+    quotaRefreshPromise = null;
+    manualQuotaController?.abort?.();
+    manualQuotaController = null;
+    const bulkBtn = document.getElementById("btn-refresh-quota");
+    if (bulkBtn) bulkBtn.textContent = t("acct.refreshQuota");
+    for (const [name, controller] of refreshingAccountNames) {
+      controller.abort?.();
+      refreshingAccountNames.delete(name);
+      syncQuotaButtons(name);
+    }
+  }
+
+  async function mutateAccount(path, body, onSuccess, switchName = null) {
+    if (accountOpInFlight) return;
     accountOpInFlight = true;
-    switchingAccountName = name;
+    switchingAccountName = switchName;
     accountsRenderVersion++;
+    accountMutationVersion++;
+    abortPendingAccountFetches();
     setAccountButtonsDisabled(true);
-    syncAccountSwitchButtons();
+    if (switchName) syncAccountSwitchButtons();
     try {
-      const res = await api("/api/accounts/switch", {
-        method: "POST",
-        body: JSON.stringify({ name, restart: true }),
-      });
-      if (res?.warning) {
-        toast(res.warning, true);
-      } else {
-        toast(t("acct.switched", { name }));
+      const res = await api(path, { method: "POST", body: JSON.stringify(body) });
+      if (typeof res?.state_revision === "number" && res.state_revision > lastAppliedStateRevision) {
+        lastAppliedStateRevision = res.state_revision;
       }
+      onSuccess(res);
       switchingAccountName = null;
-      await refreshAll();
-    } catch (e) {
-      toast(e.message, true);
+      await refreshAll({ skipQuota: true, afterMutation: true });
+      return res;
     } finally {
       switchingAccountName = null;
       accountOpInFlight = false;
       setAccountButtonsDisabled(false);
-      syncAccountSwitchButtons();
+      if (switchName) syncAccountSwitchButtons();
+    }
+  }
+
+  function notifySwitchResult(name, res) {
+    const status = res?.status || "";
+    if (status === "launch_failed") {
+      const base = t("acct.switchLaunchFailed", { name });
+      toast(res?.warning ? `${base}: ${res.warning}` : base, true);
+    } else if (status === "app_exited") {
+      toast(t("acct.switchAppExited", { name }), true);
+    } else if (status === "post_launch_mismatch") {
+      const base = t("acct.switchPostMismatch", { name });
+      toast(res?.warning ? `${base}: ${res.warning}` : base, true);
+    } else if (status === "rolled_back") {
+      const base = t("acct.switchRolledBack", { name });
+      toast(res?.warning ? `${base}: ${res.warning}` : base, true);
+    } else if (res?.warning) {
+      toast(res.warning, true);
+    } else if (status === "credentials_installed") {
+      toast(t("acct.switchInstalledOnly", { name }));
+    } else {
+      toast(t("acct.switched", { name }));
+    }
+  }
+
+  async function switchAccountProfile(name) {
+    if (!name || accountOpInFlight) return;
+    try {
+      const res = await mutateAccount("/api/accounts/switch", { name, restart: true },
+        (result) => notifySwitchResult(name, result), name);
+      if (["verified", "credentials_installed"].includes(res?.status) && typeof autoRefreshQuota === "function") {
+        void autoRefreshQuota(true, { targetName: name });
+      }
+    } catch (e) {
+      toast(e.message, true);
     }
   }
 
@@ -212,47 +324,109 @@
     return merged;
   }
 
-  function applyAccountsSnapshot(res) {
+  function applyAccountsSnapshot(res, { manualRefresh = false } = {}) {
     if (!res || (!res.active && !res.accounts)) return null;
+    if (
+      typeof res.state_revision === "number" &&
+      lastAppliedStateRevision > 0 &&
+      res.state_revision < lastAppliedStateRevision
+    ) {
+      return null;
+    }
+    if (typeof res.state_revision === "number" && res.state_revision > lastAppliedStateRevision) {
+      lastAppliedStateRevision = res.state_revision;
+    }
+    if (manualRefresh) {
+      // Unsaved desktop sessions can change without advancing the profile revision.
+      accountsRenderVersion++;
+      resetDeferredRetry();
+    }
     const merged = mergeAccountsResponse(window.__lastAccounts, res);
     window.__lastAccounts = merged;
     writeSessionJSON("agy_cache_accounts", merged);
     renderAccounts(merged);
+    scheduleDeferredRetry(merged);
     return merged;
   }
 
-  async function autoRefreshQuota(force = false) {
+  async function autoRefreshQuota(force = false, opts = {}) {
     if (accountOpInFlight) return null;
+    const targetName = opts && typeof opts.targetName === "string" ? opts.targetName.trim() : "";
     if (quotaRefreshInFlight) {
       if (!force || !quotaRefreshPromise) return null;
+      const version = accountsRenderVersion;
       await quotaRefreshPromise.catch(() => {});
-      if (accountOpInFlight || quotaRefreshInFlight) return null;
+      if (version !== accountsRenderVersion || accountOpInFlight || quotaRefreshInFlight) return null;
     }
     const now = Date.now();
     if (!force && now - lastAutoQuotaAt < 45000) return null;
     const reqVer = accountsRenderVersion;
+    const controller = typeof AbortController === "function" ? new AbortController() : {};
+    quotaFetchController = controller;
     quotaRefreshInFlight = true;
-    lastAutoQuotaAt = now;
-    try { sessionStorage.setItem("agy_last_quota_at", String(now)); } catch {}
+    if (!targetName) {
+      lastAutoQuotaAt = now;
+      try { sessionStorage.setItem("agy_last_quota_at", String(now)); } catch {}
+    }
     const run = (async () => {
       try {
-        const res = await api("/api/accounts/quota", {
-          method: "POST",
-          body: JSON.stringify({ if_stale: !force }),
-        });
+        const body = targetName ? { name: targetName } : { if_stale: !force };
+        const reqOpts = { method: "POST", body: JSON.stringify(body) };
+        if (controller.signal) reqOpts.signal = controller.signal;
+        const res = await api("/api/accounts/quota", reqOpts);
         if (reqVer !== accountsRenderVersion || accountOpInFlight) return null;
+        if (
+          targetName &&
+          res?.active?.profile_name &&
+          res.active.profile_name !== targetName
+        ) {
+          return null;
+        }
         applyAccountsSnapshot(res);
         return res;
       } catch {
         // Silent background refresh; user can still click Refresh Credits explicitly.
         return null;
       } finally {
-        quotaRefreshInFlight = false;
-        quotaRefreshPromise = null;
+        if (quotaFetchController === controller) {
+          quotaFetchController = null;
+          quotaRefreshInFlight = false;
+          quotaRefreshPromise = null;
+        }
       }
     })();
     quotaRefreshPromise = run;
     return run;
+  }
+
+  async function refreshSingleAccountQuota(name) {
+    if (!name || accountOpInFlight || refreshingAccountNames.has(name)) return;
+    const reqVer = accountMutationVersion;
+    const renderVer = accountsRenderVersion;
+    const controller = typeof AbortController === "function" ? new AbortController() : {};
+    refreshingAccountNames.set(name, controller);
+    syncQuotaButtons(name);
+    try {
+      const res = await api("/api/accounts/quota", {
+        method: "POST",
+        body: JSON.stringify({ name }),
+        signal: controller.signal,
+      });
+      if (reqVer !== accountMutationVersion || accountOpInFlight) return;
+      // A manual refresh can change an unsaved session without a revision bump.
+      if (renderVer !== accountsRenderVersion && !(res?.state_revision > lastAppliedStateRevision)) return;
+      if ((res?.active || res?.accounts) && !applyAccountsSnapshot(res)) return;
+      if (typeof notifySingleQuotaOutcome === "function") {
+        notifySingleQuotaOutcome(name, res?.quota);
+      }
+    } catch (e) {
+      if (reqVer === accountMutationVersion && !accountOpInFlight) toast(e.message, true);
+    } finally {
+      if (refreshingAccountNames.get(name) === controller) {
+        refreshingAccountNames.delete(name);
+        syncQuotaButtons(name);
+      }
+    }
   }
 
   function syncHeaderBreadcrumb(tabName) {
@@ -340,17 +514,30 @@
   async function refreshAll(opts = {}) {
     const forceQuota = Boolean(opts && opts.forceQuota === true);
     const skipQuota = Boolean(opts && opts.skipQuota === true);
-    const skipAccounts = Boolean(opts && opts.skipAccounts === true);
+    const skipAccounts = opts?.skipAccounts === true || (accountOpInFlight && !opts?.afterMutation);
+    const reqVer = accountsRenderVersion;
     const refreshBtn = document.getElementById("btn-refresh");
     if (refreshBtn) {
       refreshBtn.classList.add("is-spinning");
       refreshBtn.disabled = true;
     }
+    let acctsController = null;
+    if (!skipAccounts && typeof AbortController === "function") {
+      try { accountsFetchController?.abort(); } catch {}
+      acctsController = new AbortController();
+      accountsFetchController = acctsController;
+    }
     try {
+      const acctsReq = skipAccounts
+        ? Promise.resolve(null)
+        : api("/api/accounts", acctsController ? { signal: acctsController.signal } : {}).catch((err) => {
+            if (err?.name === "AbortError" || reqVer !== accountsRenderVersion) return null;
+            throw err;
+          });
       const reqs = [
         api("/api/status"),
         api("/api/vpn/pool"),
-        skipAccounts ? Promise.resolve(null) : api("/api/accounts"),
+        acctsReq,
         api("/api/vpn/scan/status").catch(() => null),
       ];
       const [st, pool, accts, scanSt] = await Promise.all(reqs);
@@ -364,13 +551,12 @@
       writeSessionJSON("agy_cache_pool", pool);
       renderStatus(st);
       renderPool(pool);
-      if (accts) {
-        applyAccountsSnapshot(accts);
-        if (accts.pending_add) {
+      if (accts && reqVer === accountsRenderVersion && (!accountOpInFlight || opts?.afterMutation)) {
+        if (applyAccountsSnapshot(accts) && accts.pending_add) {
           document.getElementById("add-account-modal")?.classList.remove("hidden");
         }
       }
-      if (!skipQuota) {
+      if (!skipQuota && reqVer === accountsRenderVersion) {
         const activeTab = document.querySelector(".tab.active")?.dataset?.tab || "";
         if (forceQuota && (activeTab === "accounts" || activeTab === "dashboard")) {
           await autoRefreshQuota(true);
@@ -379,8 +565,11 @@
         }
       }
     } catch (e) {
-      toast(t("toast.refreshFailed", { err: e.message }), true);
+      if (e?.name !== "AbortError") {
+        toast(t("toast.refreshFailed", { err: e.message }), true);
+      }
     } finally {
+      if (accountsFetchController === acctsController) accountsFetchController = null;
       if (refreshBtn) {
         refreshBtn.classList.remove("is-spinning");
         refreshBtn.disabled = false;
@@ -413,7 +602,7 @@
       return { ready: false, state: "blocked", reason: t("dash.ready.proxyStopped") };
     }
     if (status.ca_ready === false) {
-      return { ready: false, state: "blocked", reason: t("dash.ready.caMissing") };
+      return { ready: false, state: "blocked", reason: certificateNotice(status)?.body || t("dash.ready.caMissing") };
     }
     if (unlockerDiag) {
       return { ready: false, state: "blocked", reason: t("dash.ready.unlockerConflict") };
@@ -733,7 +922,7 @@
     if (diagBody) {
       diagBody.innerHTML = diags.map((d) => {
         const label = diagLabels[d.name] || d.name;
-        const summaryText = d.summary || (d.ok ? t("diag.items.ok") : (d.code || t("diag.items.fail")));
+        const summaryText = (d.name === "ca" && certificateNotice(st)?.body) || d.summary || (d.ok ? t("diag.items.ok") : (d.code || t("diag.items.fail")));
         const fixBtn = (d.name === "unlockers" && !d.ok)
           ? `<button type="button" class="dash-btn-sm dash-btn-primary js-fix-unlockers">${esc(t("dash.alert.cleanUnlockers"))}</button>`
           : "";
@@ -817,6 +1006,9 @@
     }
     if (spText) {
       spText.textContent = sp.active ? t("dash.proxy.toggleOn") : t("dash.proxy.toggleOff");
+    }
+    if (window.__lastBypassStatus && typeof renderBypassStatus === "function") {
+      renderBypassStatus(window.__lastBypassStatus);
     }
     if (typeof renderNotificationsPopover === "function") {
       renderNotificationsPopover();
@@ -1183,13 +1375,9 @@
       }
     }
     if (quotaStripEl) {
-      if (isSignedIn && activeQuota && activeQuota.groups && activeQuota.groups.length > 0) {
-        quotaStripEl.innerHTML = renderQuotaBadges(activeQuota);
-        quotaStripEl.classList.remove("hidden");
-      } else {
-        quotaStripEl.innerHTML = "";
-        quotaStripEl.classList.add("hidden");
-      }
+      const html = (isSignedIn && activeQuota) ? renderQuotaBadges(activeQuota) : "";
+      quotaStripEl.innerHTML = html;
+      quotaStripEl.classList.toggle("hidden", !html);
     }
     if (footerDot) {
       footerDot.classList.toggle("is-active", isSignedIn);
@@ -1234,6 +1422,7 @@
           const quotaBars = renderDashQuotaBars(a.quota);
           const warnBox = renderDashAccountWarningBox(a.quota);
           const isSwitching = switchingAccountName !== null && a.name === switchingAccountName;
+          const isRefreshing = refreshingAccountNames.has(a.name);
           return `<div class="dash-acct-card ${a.active ? "is-active" : ""}">
           <div class="dash-acct-head">
             <div class="dash-acct-left">
@@ -1247,13 +1436,21 @@
                 <span class="dash-acct-email">${esc(a.email || "-")}</span>
               </div>
             </div>
-            <button type="button" class="dash-acct-btn ${a.active ? "is-active" : ""} ${isSwitching ? "is-switching" : ""}" aria-busy="${isSwitching ? "true" : "false"}" data-dash-acct-switch="${esc(a.name)}">${renderSwitchButtonMarkup(a.active, isSwitching)}</button>
+            <div class="dash-acct-actions">
+              <button type="button" class="dash-acct-refresh-btn" title="${esc(t("acct.refreshOne"))}" aria-label="${esc(t("acct.refreshOne"))}" ${isRefreshing || accountOpInFlight ? "disabled" : ""} data-dash-acct-refresh="${esc(a.name)}">${isRefreshing ? `<span class="acct-btn-spinner" aria-hidden="true"></span>` : "↻"}</button>
+              <button type="button" class="dash-acct-btn ${a.active ? "is-active" : ""} ${isSwitching ? "is-switching" : ""}" aria-busy="${isSwitching ? "true" : "false"}" data-dash-acct-switch="${esc(a.name)}">${renderSwitchButtonMarkup(a.active, isSwitching)}</button>
+            </div>
           </div>
           ${quotaBars}
           ${warnBox}
         </div>`;
         }).join("");
 
+        dashAcctList.querySelectorAll("[data-dash-acct-refresh]").forEach((b) => {
+          b.addEventListener("click", async () => {
+            await refreshSingleAccountQuota(b.dataset.dashAcctRefresh);
+          });
+        });
         dashAcctList.querySelectorAll("[data-dash-acct-switch]").forEach((b) => {
           b.addEventListener("click", async () => {
             if (b.classList.contains("is-active") || accountOpInFlight) return;
@@ -1290,6 +1487,7 @@
         ? `<span class="acct-tier-mini ${a.quota.tier.paid ? "is-paid" : ""}">${esc(a.quota.tier.name)}</span>`
         : "";
       const isSwitching = switchingAccountName !== null && a.name === switchingAccountName;
+      const isRefreshing = refreshingAccountNames.has(a.name);
       return `<tr class="${a.active ? "is-active-row" : ""}">
       <td>
         <div class="acct-name-cell">
@@ -1308,6 +1506,7 @@
       </td>
       <td class="acct-td-right">
         <div class="acct-row-actions">
+          <button type="button" class="acct-btn-refresh ${isRefreshing ? "is-loading" : ""}" aria-busy="${isRefreshing ? "true" : "false"}" ${isRefreshing || accountOpInFlight ? "disabled" : ""} data-acct-refresh="${esc(a.name)}">${isRefreshing ? `<span class="acct-btn-spinner" aria-hidden="true"></span>` : esc(t("acct.refreshOne"))}</button>
           <button type="button" class="acct-btn-switch ${a.active ? "is-active" : ""} ${isSwitching ? "is-switching" : ""}" aria-busy="${isSwitching ? "true" : "false"}" data-acct-switch="${esc(a.name)}">${renderSwitchButtonMarkup(a.active, isSwitching)}</button>
           <button type="button" class="acct-btn-delete" data-acct-del="${esc(a.name)}">${esc(t("btn.delete"))}</button>
         </div>
@@ -1315,6 +1514,11 @@
     </tr>`;
     }).join("");
 
+    tbody.querySelectorAll("[data-acct-refresh]").forEach((b) => {
+      b.addEventListener("click", async () => {
+        await refreshSingleAccountQuota(b.dataset.acctRefresh);
+      });
+    });
     tbody.querySelectorAll("[data-acct-switch]").forEach((b) => {
       b.addEventListener("click", async () => {
         if (b.classList.contains("is-active") || accountOpInFlight) return;
@@ -1326,18 +1530,9 @@
         if (accountOpInFlight) return;
         const name = b.dataset.acctDel;
         if (!window.confirm(`Delete saved account "${name}"?`)) return;
-        accountOpInFlight = true;
-        accountsRenderVersion++;
-        setAccountButtonsDisabled(true);
         try {
-          await api("/api/accounts/delete", { method: "POST", body: JSON.stringify({ name }) });
-          toast(t("acct.deleted", { name }));
-          await refreshAll();
+          await mutateAccount("/api/accounts/delete", { name }, () => toast(t("acct.deleted", { name })));
         } catch (e) { toast(e.message, true); }
-        finally {
-          accountOpInFlight = false;
-          setAccountButtonsDisabled(false);
-        }
       });
     });
     if (accountOpInFlight) {
@@ -1726,19 +1921,6 @@
     });
   }
 
-  const dashAddAcctBtn = document.getElementById("btn-dash-add-account");
-  if (dashAddAcctBtn) {
-    dashAddAcctBtn.addEventListener("click", async () => {
-      if (dashAddAcctBtn.disabled) return;
-      dashAddAcctBtn.disabled = true;
-      try {
-        await api("/api/accounts/add/begin", { method: "POST" });
-        document.getElementById("add-account-modal").classList.remove("hidden");
-      } catch (e) { toast(e.message, true); }
-      finally { dashAddAcctBtn.disabled = false; }
-    });
-  }
-
   const dashScanBtn = document.getElementById("btn-dash-scan");
   if (dashScanBtn) {
     dashScanBtn.addEventListener("click", () => {
@@ -1968,83 +2150,46 @@
     try { await api("/api/vpn/clear", { method: "POST" }); toast(t("vpn.pool.cleared")); refreshAll(); } catch (e) { toast(e.message, true); }
   });
 
-  document.getElementById("btn-account-save").addEventListener("click", async () => {
-    if (accountOpInFlight) return;
-    accountOpInFlight = true;
-    accountsRenderVersion++;
-    setAccountButtonsDisabled(true);
-    try {
-      const name = document.getElementById("save-account-name").value;
-      await api("/api/accounts/save", { method: "POST", body: JSON.stringify({ name }) });
-      toast(t("acct.savedToast"));
-      await refreshAll();
-    } catch (e) { toast(e.message, true); }
-    finally {
-      accountOpInFlight = false;
-      setAccountButtonsDisabled(false);
-    }
-  });
-  const dashSaveAcctBtn = document.getElementById("btn-dash-save-account");
-  if (dashSaveAcctBtn) {
-    dashSaveAcctBtn.addEventListener("click", async () => {
-      if (accountOpInFlight) return;
-      accountOpInFlight = true;
-      accountsRenderVersion++;
-      setAccountButtonsDisabled(true);
-      dashSaveAcctBtn.disabled = true;
+  for (const id of ["btn-account-save", "btn-dash-save-account"]) {
+    document.getElementById(id)?.addEventListener("click", async () => {
+      const name = id === "btn-account-save" ? document.getElementById("save-account-name").value : "";
       try {
-        await api("/api/accounts/save", { method: "POST", body: JSON.stringify({ name: "" }) });
-        toast(t("acct.savedToast"));
-        await refreshAll();
+        await mutateAccount("/api/accounts/save", { name }, () => toast(t("acct.savedToast")));
       } catch (e) { toast(e.message, true); }
-      finally {
-        accountOpInFlight = false;
-        setAccountButtonsDisabled(false);
-        dashSaveAcctBtn.disabled = false;
-      }
     });
   }
-  const addAcctBtn = document.getElementById("btn-account-add");
-  addAcctBtn.addEventListener("click", async () => {
-    if (addAcctBtn.disabled) return;
-    addAcctBtn.disabled = true;
-    try {
-      await api("/api/accounts/add/begin", { method: "POST" });
-      document.getElementById("add-account-modal").classList.remove("hidden");
-    } catch (e) { toast(e.message, true); }
-    finally { addAcctBtn.disabled = false; }
-  });
-  const addFinishBtn = document.getElementById("btn-add-finish");
-  addFinishBtn.addEventListener("click", async () => {
-    if (addFinishBtn.disabled) return;
-    addFinishBtn.disabled = true;
+
+  for (const id of ["btn-account-add", "btn-dash-add-account"]) {
+    document.getElementById(id)?.addEventListener("click", async () => {
+      try {
+        await mutateAccount("/api/accounts/add/begin", undefined, () => {
+          document.getElementById("add-account-modal").classList.remove("hidden");
+        });
+      } catch (e) { toast(e.message, true); }
+    });
+  }
+  document.getElementById("btn-add-finish").addEventListener("click", async () => {
     try {
       const nameEl = document.getElementById("add-account-name");
-      const name = nameEl ? nameEl.value : "";
-      await api("/api/accounts/add/finish", { method: "POST", body: JSON.stringify({ name }) });
-      if (nameEl) nameEl.value = "";
-      document.getElementById("add-account-modal").classList.add("hidden");
-      toast(t("acct.addedToast"));
-      refreshAll();
+      await mutateAccount("/api/accounts/add/finish", { name: nameEl?.value || "" }, () => {
+        if (nameEl) nameEl.value = "";
+        document.getElementById("add-account-modal").classList.add("hidden");
+        toast(t("acct.addedToast"));
+      });
     } catch (e) { toast(e.message, true); }
-    finally { addFinishBtn.disabled = false; }
   });
-  const addCancelBtn = document.getElementById("btn-add-cancel");
-  addCancelBtn.addEventListener("click", async () => {
-    if (addCancelBtn.disabled) return;
-    addCancelBtn.disabled = true;
+  document.getElementById("btn-add-cancel").addEventListener("click", async () => {
     try {
-      await api("/api/accounts/add/cancel", { method: "POST" });
-      document.getElementById("add-account-modal").classList.add("hidden");
-      toast(t("acct.restoredToast"));
-      refreshAll();
+      await mutateAccount("/api/accounts/add/cancel", undefined, () => {
+        document.getElementById("add-account-modal").classList.add("hidden");
+        toast(t("acct.restoredToast"));
+      });
     } catch (e) {
       toast(e.message, true);
-      if (String(e.message || "").toLowerCase().includes("no pending") || String(e.message || "").toLowerCase().includes("not found")) {
+      if (/no pending|not found/i.test(e.message)) {
         document.getElementById("add-account-modal").classList.add("hidden");
       }
     }
-    finally { addCancelBtn.disabled = false; }
   });
   const addCloseBtn = document.getElementById("btn-add-close");
   if (addCloseBtn) {
@@ -2052,24 +2197,43 @@
       document.getElementById("add-account-modal").classList.add("hidden");
     });
   }
-  document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") {
-      const modal = document.getElementById("add-account-modal");
-      if (modal && !modal.classList.contains("hidden")) {
-        modal.classList.add("hidden");
-      }
-    }
-  });
   function quotaRefreshIssue(quota) {
     if (!quota) return null;
+    if (quota.identity_conflict) {
+      const raw = (quota.refresh_error || quota.error || "").trim();
+      return {
+        raw: raw || t("acct.quotaConflict"),
+        deferred: false,
+        conflict: true,
+        display: t("acct.quotaConflict"),
+      };
+    }
     const raw = (quota.refresh_error || quota.error || "").trim();
-    if (!raw) return null;
-    const deferred = /OAuth refresh deferred while Antigravity is running/i.test(raw);
+    const deferred = Boolean(quota.refresh_deferred) || /OAuth refresh deferred while Antigravity is running/i.test(raw);
+    if (!raw && !deferred) return null;
     return {
-      raw,
+      raw: raw || t("acct.refreshDeferred"),
       deferred,
+      conflict: false,
       display: deferred ? t("acct.refreshDeferred") : raw,
     };
+  }
+
+  function notifySingleQuotaOutcome(name, quota) {
+    if (!quota) {
+      toast(t("acct.quotaEmpty"), true);
+      return;
+    }
+    const issue = quotaRefreshIssue(quota);
+    if (quota.reauth_required) {
+      toast(`${name}: ${t("acct.reauthRequired")}`, true);
+    } else if (issue) {
+      toast(`${name}: ${issue.display}`, true);
+    } else if ((!quota.groups || quota.groups.length === 0) && Array.isArray(quota.unavailable_pools) && quota.unavailable_pools.length > 0) {
+      toast(`${name}: ${t("acct.quotaUnavailable")}`, true);
+    } else {
+      toast(t("acct.quotaRefreshed"));
+    }
   }
 
   function notifyQuotaRefreshOutcome(res) {
@@ -2081,20 +2245,26 @@
       snapshots.push(res.active.quota);
     }
     if (snapshots.length === 0) {
-      toast(t("acct.quotaRefreshed"));
+      toast(t("acct.quotaEmpty"), true);
       return;
     }
     let failedCount = 0;
     let deferredCount = 0;
+    let conflictCount = 0;
     for (const q of snapshots) {
       const issue = quotaRefreshIssue(q);
       if (issue || q.reauth_required) {
         failedCount++;
         if (issue?.deferred) deferredCount++;
+        if (issue?.conflict) conflictCount++;
       }
     }
     if (failedCount === 0) {
       toast(t("acct.quotaRefreshed"));
+    } else if (conflictCount === snapshots.length) {
+      toast(t("acct.quotaConflict"), true);
+    } else if (conflictCount > 0) {
+      toast(t("acct.quotaPartialConflict"), true);
     } else if (deferredCount === snapshots.length) {
       toast(t("acct.refreshDeferred"), true);
     } else if (deferredCount > 0) {
@@ -2109,22 +2279,26 @@
     refreshQuotaBtn.addEventListener("click", async () => {
       if (accountOpInFlight) return;
       const reqVer = accountsRenderVersion;
+      const controller = typeof AbortController === "function" ? new AbortController() : {};
+      manualQuotaController = controller;
       refreshQuotaBtn.disabled = true;
       refreshQuotaBtn.textContent = t("acct.refreshingQuota");
       try {
-        const res = await api("/api/accounts/quota", { method: "POST", body: JSON.stringify({}) });
+        const res = await api("/api/accounts/quota", { method: "POST", body: "{}", signal: controller.signal });
         if (reqVer !== accountsRenderVersion || accountOpInFlight) return;
+        if (!applyAccountsSnapshot(res, { manualRefresh: true })) return;
         lastAutoQuotaAt = Date.now();
         try { sessionStorage.setItem("agy_last_quota_at", String(lastAutoQuotaAt)); } catch {}
-        accountsRenderVersion++;
-        applyAccountsSnapshot(res);
         notifyQuotaRefreshOutcome(res);
         await refreshAll({ skipAccounts: true, skipQuota: true });
       } catch (e) {
         if (reqVer === accountsRenderVersion && !accountOpInFlight) toast(e.message, true);
       } finally {
-        refreshQuotaBtn.disabled = false;
-        refreshQuotaBtn.textContent = t("acct.refreshQuota");
+        if (manualQuotaController === controller) {
+          manualQuotaController = null;
+          refreshQuotaBtn.disabled = false;
+          refreshQuotaBtn.textContent = t("acct.refreshQuota");
+        }
       }
     });
   }
@@ -2162,19 +2336,43 @@
     if (quota.verification_warning) return true;
     for (const g of quota.groups) {
       for (const b of (g.buckets || [])) {
-        if ((b.window || "").toLowerCase() === "weekly") return false;
+        if (!b.synthetic && (b.window || "").toLowerCase() === "weekly") return false;
       }
     }
     return true;
   }
 
+  function shortPoolLabel(poolID) {
+    if (poolID === "gemini") return "Gemini";
+    if (poolID === "third_party") return "Claude/GPT";
+    if (poolID === "argon") return "Argon";
+    return poolID;
+  }
+
+  function normalizeRemainingPercent(bucket) {
+    const raw = bucket?.remaining_percent;
+    if (raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw))) {
+      return Math.max(0, Math.min(100, Number(raw)));
+    }
+    const frac = Number(bucket?.remaining_fraction);
+    const fallback = Number.isFinite(frac) ? Math.round(frac * 100) : 0;
+    return Math.max(0, Math.min(100, fallback));
+  }
+
   function renderQuotaBadges(quota) {
-    if (!quota || !quota.groups) return "";
+    if (!quota) return "";
     const chips = [];
-    for (const g of quota.groups) {
+    for (const g of (quota.groups || [])) {
       const label = shortGroupLabel(g);
       for (const b of (g.buckets || [])) {
-        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        if (b.synthetic) {
+          chips.push(`<div class="acct-quota-chip is-muted">
+            <span class="acct-quota-chip-label">${esc(label)} ${esc(b.window || "")}</span>
+            <span class="acct-quota-chip-pct">${esc(t("acct.quotaUnavailable"))}</span>
+          </div>`);
+          continue;
+        }
+        const pct = normalizeRemainingPercent(b);
         const cd = formatResetCountdown(b.reset_at);
         chips.push(`<div class="acct-quota-chip ${quotaLevelClass(pct)}">
           <span class="acct-quota-chip-label">${esc(label)} ${esc(b.window || "")}</span>
@@ -2183,6 +2381,12 @@
         </div>`);
       }
     }
+    for (const poolID of (quota.unavailable_pools || [])) {
+      chips.push(`<div class="acct-quota-chip is-muted">
+        <span class="acct-quota-chip-label">${esc(shortPoolLabel(poolID))}</span>
+        <span class="acct-quota-chip-pct">${esc(t("acct.quotaUnavailable"))}</span>
+      </div>`);
+    }
     if (needsVerificationWarning(quota)) {
       chips.push(`<div class="acct-quota-chip is-warn">
         <span class="acct-quota-chip-warn">⚠ ${esc(t("acct.verifyWarning"))}</span>
@@ -2190,7 +2394,7 @@
     }
     const issue = quotaRefreshIssue(quota);
     if (issue) {
-      const label = issue.deferred ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
+      const label = (issue.deferred || issue.conflict) ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
       chips.push(`<div class="acct-quota-chip is-warn" title="${esc(issue.raw)}">
         <span class="acct-quota-chip-warn">⚠ ${esc(label)}</span>
       </div>`);
@@ -2203,22 +2407,29 @@
     if (quota.reauth_required) {
       return `<div class="dash-quota-pills"><span class="dash-quota-pill is-low">${esc(t("acct.reauthRequired"))}</span></div>`;
     }
-    if (!quota.groups || quota.groups.length === 0) return "";
     const pills = [];
-    for (const g of quota.groups) {
+    for (const g of (quota.groups || [])) {
       const shortName = g.id === "gemini" ? "Gem" : (g.id === "third_party" ? "C/G" : (g.name || g.id));
       for (const b of (g.buckets || [])) {
-        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        if (b.synthetic) {
+          pills.push(`<span class="dash-quota-pill is-muted">${esc(shortName)} ${esc(t("acct.quotaUnavailable"))}</span>`);
+          continue;
+        }
+        const pct = normalizeRemainingPercent(b);
         const win = b.window ? ` ${esc(b.window)}` : "";
         pills.push(`<span class="dash-quota-pill ${quotaLevelClass(pct)}">${esc(shortName)}${win} ${pct}%</span>`);
       }
+    }
+    for (const poolID of (quota.unavailable_pools || [])) {
+      const shortName = poolID === "gemini" ? "Gem" : (poolID === "third_party" ? "C/G" : shortPoolLabel(poolID));
+      pills.push(`<span class="dash-quota-pill is-muted">${esc(shortName)} ${esc(t("acct.quotaUnavailable"))}</span>`);
     }
     if (needsVerificationWarning(quota)) {
       pills.push(`<span class="dash-quota-pill is-warn" title="${esc(t("acct.verifyWarning"))}">⚠ ${esc(t("acct.verifyWarningShort"))}</span>`);
     }
     const issue = quotaRefreshIssue(quota);
     if (issue) {
-      const msg = issue.deferred ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
+      const msg = (issue.deferred || issue.conflict) ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
       pills.push(`<span class="dash-quota-pill is-warn" title="${esc(issue.raw)}">⚠ ${esc(msg)}</span>`);
     }
     if (pills.length === 0) return "";
@@ -2240,17 +2451,35 @@
     for (const g of (quota.groups || [])) {
       const label = shortGroupLabel(g);
       for (const b of (g.buckets || [])) {
-        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        if (b.synthetic) {
+          rows.push(`<div class="acct-quota-row">
+            <div class="acct-quota-row-top">
+              <span class="acct-quota-label">${esc(label)} · ${esc(b.window || b.name || "")}</span>
+              <span class="acct-quota-unavailable">${esc(t("acct.quotaUnavailable"))}</span>
+            </div>
+          </div>`);
+          continue;
+        }
+        const pct = normalizeRemainingPercent(b);
         const cls = quotaLevelClass(pct);
         const cd = formatResetCountdown(b.reset_at);
+        const resetLabel = cd ? ` (${esc(cd)})` : ` (${esc(t("acct.unknownReset"))})`;
         rows.push(`<div class="acct-quota-row">
           <div class="acct-quota-row-top">
             <span class="acct-quota-label">${esc(label)} · ${esc(b.window || b.name || "")}</span>
-            <span class="acct-quota-pct ${cls}">${pct}%${cd ? ` <span class="acct-quota-reset">(${esc(cd)})</span>` : ""}</span>
+            <span class="acct-quota-pct ${cls}">${pct}%<span class="acct-quota-reset">${resetLabel}</span></span>
           </div>
           <div class="acct-quota-bar"><div class="acct-quota-fill ${cls}" style="width:${pct}%"></div></div>
         </div>`);
       }
+    }
+    for (const poolID of (quota.unavailable_pools || [])) {
+      rows.push(`<div class="acct-quota-row">
+        <div class="acct-quota-row-top">
+          <span class="acct-quota-label">${esc(shortPoolLabel(poolID))}</span>
+          <span class="acct-quota-unavailable">${esc(t("acct.quotaUnavailable"))}</span>
+        </div>
+      </div>`);
     }
     if (rows.length === 0) {
       return `<span class="acct-quota-muted">${esc(t("acct.noQuota"))}</span>`;
@@ -2260,10 +2489,15 @@
     }
     const issue = quotaRefreshIssue(quota);
     if (issue) {
-      const msg = issue.deferred ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
+      const msg = (issue.deferred || issue.conflict) ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
       rows.push(`<div class="acct-quota-warn" title="${esc(issue.raw)}">⚠ ${esc(msg)}</div>`);
     }
-    const updatedTip = quota.observed_at ? ` title="${esc(formatSavedAt(quota.observed_at))}"` : "";
+    if (quota.observed_at && typeof formatSavedAt === "function") {
+      const timeText = formatSavedAt(quota.observed_at);
+      const cachedTag = (quota.cached || quota.refresh_error) ? ` · ${esc(t("acct.cachedLabel"))}` : "";
+      rows.push(`<div class="acct-quota-updated">${esc(t("acct.updatedAt", { time: timeText }))}${cachedTag}</div>`);
+    }
+    const updatedTip = (quota.observed_at && typeof formatSavedAt === "function") ? ` title="${esc(formatSavedAt(quota.observed_at))}"` : "";
     return `<div class="acct-quota-list"${updatedTip}>${rows.join("")}</div>`;
   }
 
@@ -3043,8 +3277,8 @@
     }
   }
 
-  function sendAlertNotification(tag, title, body) {
-    toast(`${title}: ${body}`, true);
+  function sendAlertNotification(tag, title, body, isError = true) {
+    toast(`${title}: ${body}`, isError);
     if (!notifSupported() || Notification.permission !== "granted") return;
     try {
       const n = new Notification(title, { body, tag, renotify: true });
@@ -3237,6 +3471,51 @@
   function evaluateStatusAlerts(st) {
     if (!st) return;
     monitorState.apiReachable = true;
+    const cert = certificateNotice(st);
+    const banner = document.getElementById("certificate-alert");
+    const isDismissible = cert?.level === "info";
+    if (!cert || (monitorState.dismissedCertCode && monitorState.dismissedCertCode !== cert.code)) {
+      monitorState.dismissedCertCode = "";
+    }
+    const showBanner = Boolean(cert && !(isDismissible && monitorState.dismissedCertCode === cert.code));
+    if (banner) {
+      banner.hidden = !showBanner;
+      banner.className = "dash-alert-banner" + (cert?.level === "error" ? " is-error" : (cert?.level === "info" ? " is-info" : ""));
+      const message = cert ? cert.title + " — " + cert.body : "";
+      if (typeof banner.replaceChildren === "function" && typeof document.createElement === "function") {
+        const key = `${showBanner ? "1" : "0"}|${cert?.code || ""}|${message}`;
+        if (!banner.dataset || banner.dataset.certKey !== key) {
+          const nodes = [];
+          if (showBanner) {
+            const textEl = document.createElement("span");
+            textEl.className = "dash-alert-text";
+            textEl.textContent = message;
+            nodes.push(textEl);
+            if (isDismissible) {
+              const dismissBtn = document.createElement("button");
+              dismissBtn.type = "button";
+              dismissBtn.className = "icon-btn dash-alert-dismiss";
+              dismissBtn.setAttribute("aria-label", t("cert.dismissAria"));
+              dismissBtn.textContent = "×";
+              dismissBtn.addEventListener("click", () => {
+                monitorState.dismissedCertCode = cert.code;
+                banner.hidden = true;
+                if (banner.dataset) banner.dataset.certKey = `0|${cert.code}|${message}`;
+              });
+              nodes.push(dismissBtn);
+            }
+          }
+          banner.replaceChildren(...nodes);
+          if (banner.dataset) banner.dataset.certKey = key;
+        }
+      } else if (banner.textContent !== message) {
+        banner.textContent = message;
+      }
+    }
+    if (cert && monitorState.certificateCode !== cert.code) {
+      sendAlertNotification("agy-certificate", cert.title, cert.body, cert.level === "error");
+    }
+    monitorState.certificateCode = cert?.code;
 
     const proxyHealthy = !!st.proxy_healthy;
     if (monitorState.proxyHealthy === true && !proxyHealthy) {
@@ -3269,6 +3548,18 @@
       monitorState.userInitiatedVpnDisconnect = false;
     }
     monitorState.vpnRunning = vpnRunning;
+  }
+
+  function certificateNotice(st) {
+    const check = st?.diagnostics?.find(d => d.name === "ca");
+    if (!check?.code || (!st.proxy_healthy && check.code === "CA_MISSING")) return null;
+    const code = check.code;
+    if (!["CA_EXPIRED", "CA_NOT_YET_VALID", "CA_MISSING", "CA_LEGACY", "CA_RENEWED", "LEAF_FAILED", "LEAF_RENEWED"].includes(code)) return null;
+    return {
+      code, level: check.ok ? "info" : "error",
+      title: t("cert.title"), body: t("cert." + code),
+      action: t("nav.diagnostics"), run: () => activateTab("diagnostics"),
+    };
   }
 
   function evaluateIPAlerts(res) {
@@ -3396,6 +3687,8 @@
       clearInterval(ipTimerId);
       ipTimerId = null;
     }
+    if (typeof stopBypassPolling === "function") stopBypassPolling();
+    if (typeof resetDeferredRetry === "function") resetDeferredRetry();
   }
 
   function applyStarPromptLinks(st) {
@@ -3419,7 +3712,8 @@
     const cachedPool = readSessionJSON("agy_cache_pool");
     const cachedAccounts = readSessionJSON("agy_cache_accounts");
     const cachedIP = readSessionJSON("agy_cache_ip");
-    if (cachedStatus) {
+    // A cached TLS failure or recovery may already be obsolete.
+    if (cachedStatus && !certificateNotice(cachedStatus)) {
       window.__lastStatus = cachedStatus;
       renderStatus(cachedStatus);
       applyStarPromptLinks(cachedStatus);
@@ -3428,7 +3722,8 @@
       window.__lastPool = cachedPool;
       renderPool(cachedPool);
     }
-    if (cachedAccounts) {
+    if (cachedAccounts && !window.__lastAccounts && accountsRenderVersion === 0) {
+      // Cached revisions belong to a previous server session.
       window.__lastAccounts = cachedAccounts;
       renderAccounts(cachedAccounts);
     }
@@ -3484,6 +3779,7 @@
         applyStarPromptLinks(initialStatus);
       } else {
         if (stepEl) stepEl.textContent = t("boot.checkingServices");
+        const startupVersion = accountsRenderVersion;
         const [st, pool, accts] = await Promise.all([
           api("/api/status"),
           api("/api/vpn/pool"),
@@ -3501,13 +3797,13 @@
         } else {
           window.__lastStatus = st;
           window.__lastPool = pool;
-          window.__lastAccounts = accts;
           writeSessionJSON("agy_cache_status", st);
           writeSessionJSON("agy_cache_pool", pool);
-          writeSessionJSON("agy_cache_accounts", accts);
           renderStatus(st);
           renderPool(pool);
-          renderAccounts(accts);
+          if (accts && !accountOpInFlight && startupVersion === accountsRenderVersion) {
+            applyAccountsSnapshot(accts);
+          }
           autoRefreshQuota(false);
         }
         try {
@@ -3540,16 +3836,26 @@
   }
 
   function renderDashQuotaBars(quota) {
-    if (!quota || quota.reauth_required || !quota.groups || quota.groups.length === 0) return "";
+    if (!quota || quota.reauth_required) return "";
     const items = [];
-    for (const g of quota.groups) {
+    for (const g of (quota.groups || [])) {
       const shortName = g.id === "gemini" ? "Gem" : (g.id === "third_party" ? "C/G" : (g.name || g.id));
       for (const b of (g.buckets || [])) {
-        const pct = Math.max(0, Math.min(100, b.remaining_percent ?? Math.round((b.remaining_fraction || 0) * 100)));
+        if (b.synthetic) {
+          items.push(`<div class="dash-quota-bar-item">
+            <div class="dash-quota-bar-top">
+              <span class="dash-quota-bar-label">${esc(shortName)}</span>
+              <span class="acct-quota-unavailable">${esc(t("acct.quotaUnavailable"))}</span>
+            </div>
+          </div>`);
+          continue;
+        }
+        const pct = normalizeRemainingPercent(b);
         const cls = quotaLevelClass(pct);
         const win = b.window ? ` ${b.window}` : "";
         const cd = formatResetCountdown(b.reset_at);
-        items.push(`<div class="dash-quota-bar-item" ${cd ? `title="${esc(t("acct.resetIn", { time: cd }))}"` : ""}>
+        const tip = cd ? t("acct.resetIn", { time: cd }) : t("acct.unknownReset");
+        items.push(`<div class="dash-quota-bar-item" title="${esc(tip)}">
           <div class="dash-quota-bar-top">
             <span class="dash-quota-bar-label">${esc(shortName + win)}</span>
             <span class="dash-quota-bar-pct">${pct}%</span>
@@ -3557,6 +3863,15 @@
           <div class="dash-quota-track"><div class="dash-quota-fill ${cls}" style="width:${pct}%"></div></div>
         </div>`);
       }
+    }
+    for (const poolID of (quota.unavailable_pools || [])) {
+      const shortName = poolID === "gemini" ? "Gem" : (poolID === "third_party" ? "C/G" : shortPoolLabel(poolID));
+      items.push(`<div class="dash-quota-bar-item">
+        <div class="dash-quota-bar-top">
+          <span class="dash-quota-bar-label">${esc(shortName)}</span>
+          <span class="acct-quota-unavailable">${esc(t("acct.quotaUnavailable"))}</span>
+        </div>
+      </div>`);
     }
     if (items.length === 0) return "";
     return `<div class="dash-quota-grid">${items.join("")}</div>`;
@@ -3572,10 +3887,10 @@
     }
     const issue = quotaRefreshIssue(quota);
     if (issue) {
-      const text = issue.deferred ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
-      return `<div class="dash-acct-warn-box" title="${esc(issue.raw)}">
+      const text = (issue.deferred || issue.conflict) ? issue.display : t("acct.cachedRefreshFailed", { err: issue.display });
+      return `<div class="dash-acct-warn-box${issue.conflict ? " is-error" : ""}" title="${esc(issue.raw)}">
         <span class="dash-acct-warn-text">⚠ ${esc(text)}</span>
-        <button type="button" class="dash-acct-warn-btn js-dash-acct-warn-btn" data-action="refresh">${esc(t("dash.accounts.refresh"))}</button>
+        <button type="button" class="dash-acct-warn-btn js-dash-acct-warn-btn" data-action="${issue.conflict ? "accounts" : "refresh"}">${esc(t(issue.conflict ? "dash.accounts.reauthAction" : "dash.accounts.refresh"))}</button>
       </div>`;
     }
     if (needsVerificationWarning(quota)) {
@@ -3590,6 +3905,8 @@
   function collectActiveNotices() {
     const notices = [];
     const st = window.__lastStatus || {};
+    const cert = certificateNotice(st);
+    if (cert) notices.push(cert);
     const ipRes = window.__lastIPReport || null;
     const rt = st.vpn_runtime || {};
     const unlockerDiag = (st.diagnostics || []).find((d) => d.name === "unlockers" && !d.ok);
@@ -3685,7 +4002,7 @@
       warnBadge.classList.toggle("hidden", acctWarnCount === 0);
     }
     const dot = document.getElementById("notif-dot");
-    if (dot) dot.classList.toggle("hidden", notices.length === 0);
+    if (dot) dot.classList.toggle("hidden", !notices.some((n) => n.level !== "info"));
 
     const listEl = document.getElementById("notif-list");
     if (!listEl) return;
@@ -3694,7 +4011,7 @@
       return;
     }
     listEl.innerHTML = notices.map((n, i) => `
-      <div class="notif-item ${n.level === "error" ? "is-error" : ""}">
+      <div class="notif-item ${n.level === "error" ? "is-error" : (n.level === "info" ? "is-info" : "")}">
         <div class="notif-item-top">
           <span class="notif-item-title">${esc(n.title)}</span>
           <button type="button" class="notif-item-action" data-notif-idx="${i}">${esc(n.action)}</button>
@@ -3917,7 +4234,13 @@
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape") return;
     document.getElementById("notif-popover")?.classList.add("hidden");
-    if (!wizardModal?.classList.contains("hidden")) {
+    const rtlModalEl = document.getElementById("rtl-settings-modal");
+    const addAcctModalEl = document.getElementById("add-account-modal");
+    if (rtlModalEl && !rtlModalEl.classList.contains("hidden")) {
+      closeRTLModal();
+    } else if (addAcctModalEl && !addAcctModalEl.classList.contains("hidden")) {
+      addAcctModalEl.classList.add("hidden");
+    } else if (!wizardModal?.classList.contains("hidden")) {
       document.getElementById("btn-wizard-close")?.click();
     } else if (!document.getElementById("star-support-modal")?.classList.contains("hidden")) {
       document.getElementById("star-support-modal")?.classList.add("hidden");
@@ -3948,5 +4271,591 @@
     }
   });
 
+  function renderRTLBadge(el, pathEl, target) {
+    if (pathEl) {
+      pathEl.textContent = target?.path || "";
+      pathEl.title = target?.path || "";
+    }
+    if (!el) return;
+    el.classList.remove("is-primary", "is-warn", "is-error");
+    if (!target || !target.detected) {
+      el.textContent = t("rtl.statusNotFound");
+      return;
+    }
+    if (target.error) {
+      el.textContent = t("rtl.statusError");
+      el.title = target.error;
+      el.classList.add("is-error");
+      return;
+    }
+    el.title = target.patch_revision ? `${target.path || ""} (@${target.patch_revision})` : (target.path || "");
+    if (target.patch_kind === "legacy_external") {
+      el.textContent = t("rtl.statusExternal");
+      el.classList.add("is-warn");
+    } else if (target.patched && target.needs_upgrade) {
+      el.textContent = t("rtl.statusOutdated");
+      el.classList.add("is-warn");
+    } else if (target.patched) {
+      el.textContent = t("rtl.statusPatched");
+      el.classList.add("is-primary");
+    } else {
+      el.textContent = t("rtl.statusUnpatched");
+    }
+  }
+
+  let lastRTLExtraNote = "";
+  let lastRTLExtraNoteKey = "";
+  let rtlOpInFlight = false;
+  let lastRTLModalTrigger = null;
+  const rtlFormDirty = { "rtl-cfg": false, "rtl-modal": false };
+  const RTL_FIELD_SUFFIXES = ["force", "autorepatch", "fs", "lh", "fa", "en", "code"];
+
+  function getRTLTargets(data, target) {
+    const mode = target === "app" || target === "ide" ? target : "auto";
+    if (mode === "app") return data?.app ? [data.app] : [];
+    if (mode === "ide") return data?.ide ? [data.ide] : [];
+    return [data?.app, data?.ide].filter(Boolean);
+  }
+
+  function computeRTLTargetState(data, target) {
+    const targets = getRTLTargets(data, target);
+    const detected = targets.filter((item) => item && item.detected);
+    const usable = detected.filter((item) => Boolean(item.writable) && !item.error && item.patch_kind !== "legacy_external");
+    return {
+      detectedCount: detected.length,
+      usableCount: usable.length,
+      canEnable: usable.length > 0,
+      canRestore: usable.some((item) => Boolean(item.has_backup)),
+      needsUpgrade: usable.some((item) => Boolean(item.needs_upgrade)),
+      anyPatched: detected.some((item) => item.patch_kind === "agyconnect"),
+      hasLegacy: detected.some((item) => item.patch_kind === "legacy_external"),
+      hasReadOnly: detected.some((item) => !item.writable),
+    };
+  }
+
+  function isRTLFormFocused(prefix) {
+    const active = document.activeElement;
+    if (!active || !active.id) return false;
+    return RTL_FIELD_SUFFIXES.some((s) => active.id === `${prefix}-${s}`);
+  }
+
+  function fillRTLForm(prefix, cfg) {
+    if (rtlFormDirty[prefix] || isRTLFormFocused(prefix)) return;
+    const setVal = (suffix, val, isBool) => {
+      const el = document.getElementById(`${prefix}-${suffix}`);
+      if (!el) return;
+      if (isBool) el.checked = Boolean(val);
+      else el.value = val;
+    };
+    setVal("force", cfg.forceRTL, true);
+    setVal("autorepatch", cfg.autoRepatch, true);
+    setVal("fs", cfg.fs || "16", false);
+    setVal("lh", cfg.lh || "1.6", false);
+    setVal("fa", cfg.faFont || "", false);
+    setVal("en", cfg.enFont || "", false);
+    setVal("code", cfg.codeFont || "", false);
+  }
+
+  function syncRTLActionButtons(data) {
+    const pairs = [
+      { targetId: "rtl-target-select", enableId: "btn-rtl-enable", disableId: "btn-rtl-disable" },
+      { targetId: "rtl-modal-target", enableId: "btn-rtl-modal-enable", disableId: "btn-rtl-modal-disable" },
+    ];
+    for (const pair of pairs) {
+      const target = document.getElementById(pair.targetId)?.value || "auto";
+      const st = computeRTLTargetState(data, target);
+      const enableBtn = document.getElementById(pair.enableId);
+      const disableBtn = document.getElementById(pair.disableId);
+      if (enableBtn) {
+        enableBtn.disabled = rtlOpInFlight || !st.canEnable;
+        enableBtn.textContent = st.needsUpgrade ? t("rtl.upgrade") : t("rtl.enable");
+      }
+      if (disableBtn) {
+        disableBtn.disabled = rtlOpInFlight || !st.canRestore;
+      }
+    }
+
+    const autoState = computeRTLTargetState(data, "auto");
+    const dashBtn = document.getElementById("btn-dash-rtl-toggle");
+    const dashTxt = document.getElementById("btn-dash-rtl-text");
+    if (dashBtn) {
+      dashBtn.classList.toggle("dash-btn-active", autoState.anyPatched);
+      dashBtn.setAttribute("aria-checked", autoState.anyPatched ? "true" : "false");
+      dashBtn.disabled = rtlOpInFlight || !autoState.canEnable || (autoState.anyPatched && !autoState.canRestore);
+    }
+    if (dashTxt) {
+      dashTxt.textContent = autoState.anyPatched ? t("dash.proxy.toggleOn") : t("dash.proxy.toggleOff");
+    }
+    for (const id of ["btn-rtl-save-cfg", "btn-rtl-modal-save", "btn-rtl-refresh"]) {
+      const btn = document.getElementById(id);
+      if (btn) btn.disabled = rtlOpInFlight;
+    }
+  }
+
+  function renderRTLStatus(data, extraNote) {
+    window.__lastRTLStatus = data;
+    if (extraNote !== undefined) {
+      lastRTLExtraNote = extraNote;
+      if (!extraNote) lastRTLExtraNoteKey = "";
+    }
+    const effectiveNote = extraNote !== undefined ? extraNote : lastRTLExtraNote;
+
+    renderRTLBadge(document.getElementById("rtl-app-badge"), document.getElementById("rtl-app-path"), data?.app);
+    renderRTLBadge(document.getElementById("rtl-ide-badge"), document.getElementById("rtl-ide-path"), data?.ide);
+    renderRTLBadge(document.getElementById("rtl-modal-app-badge"), null, data?.app);
+    renderRTLBadge(document.getElementById("rtl-modal-ide-badge"), null, data?.ide);
+
+    const cfg = data?.config || {};
+    fillRTLForm("rtl-cfg", cfg);
+    fillRTLForm("rtl-modal", cfg);
+    syncRTLActionButtons(data);
+
+    const autoState = computeRTLTargetState(data, "auto");
+    const hasLegacy = autoState.hasLegacy;
+    const anyUpgrade = autoState.needsUpgrade;
+
+    const dashHint = document.getElementById("dash-rtl-hint");
+    if (dashHint) {
+      const isRestartNote = effectiveNote && (effectiveNote === t("rtl.restartNote") || lastRTLExtraNoteKey === "rtl.restartNote");
+      if (autoState.detectedCount === 0) dashHint.textContent = t("rtl.statusNotFound");
+      else if (hasLegacy && !autoState.canEnable) dashHint.textContent = t("rtl.statusExternal");
+      else if (isRestartNote) dashHint.textContent = effectiveNote;
+      else if (anyUpgrade) dashHint.textContent = t("rtl.statusOutdated");
+      else if (hasLegacy) dashHint.textContent = t("rtl.statusExternal");
+      else if (effectiveNote) dashHint.textContent = effectiveNote;
+      else dashHint.textContent = t("rtl.dashHint");
+    }
+
+    const notes = [];
+    if (effectiveNote) notes.push(effectiveNote);
+    if (hasLegacy) notes.push(t("rtl.externalWarning"));
+    if (autoState.hasReadOnly) notes.push(t("rtl.notWritable"));
+    const noteText = notes.join(" ");
+    for (const id of ["rtl-note", "rtl-modal-note"]) {
+      const noteEl = document.getElementById(id);
+      if (noteEl) {
+        noteEl.textContent = noteText;
+        noteEl.classList.toggle("hidden", notes.length === 0);
+      }
+    }
+  }
+
+  function applyRTLRestartNote(needsRestart, preserveOnFalse) {
+    if (needsRestart) {
+      lastRTLExtraNoteKey = "rtl.restartNote";
+      lastRTLExtraNote = t("rtl.restartNote");
+    } else if (!preserveOnFalse) {
+      lastRTLExtraNoteKey = "";
+      lastRTLExtraNote = "";
+    }
+    return lastRTLExtraNote;
+  }
+
+  async function runRTLEnable(target) {
+    if (rtlOpInFlight) return;
+    rtlOpInFlight = true;
+    syncRTLActionButtons(window.__lastRTLStatus);
+    try {
+      const res = await api("/api/rtl/enable", {
+        method: "POST",
+        body: JSON.stringify({ target: target || "auto" }),
+      });
+      renderRTLStatus(res.status, applyRTLRestartNote(res.needs_restart, false));
+      toast(t("rtl.enabledToast"), false);
+    } catch (e) {
+      toast(t("rtl.opFailed", { err: e.message }), true);
+      if (e?.data?.status) {
+        renderRTLStatus(e.data.status, applyRTLRestartNote(e.data.needs_restart, true));
+      } else {
+        await loadRTLStatus({ silent: true });
+      }
+    } finally {
+      rtlOpInFlight = false;
+      if (window.__lastRTLStatus) syncRTLActionButtons(window.__lastRTLStatus);
+    }
+  }
+
+  async function runRTLDisable(target) {
+    if (rtlOpInFlight) return;
+    rtlOpInFlight = true;
+    syncRTLActionButtons(window.__lastRTLStatus);
+    try {
+      const res = await api("/api/rtl/disable", {
+        method: "POST",
+        body: JSON.stringify({ target: target || "auto" }),
+      });
+      renderRTLStatus(res.status, applyRTLRestartNote(res.needs_restart, false));
+      toast(t("rtl.restoredToast"), false);
+    } catch (e) {
+      toast(t("rtl.opFailed", { err: e.message }), true);
+      if (e?.data?.status) {
+        renderRTLStatus(e.data.status, applyRTLRestartNote(e.data.needs_restart, true));
+      } else {
+        await loadRTLStatus({ silent: true });
+      }
+    } finally {
+      rtlOpInFlight = false;
+      if (window.__lastRTLStatus) syncRTLActionButtons(window.__lastRTLStatus);
+    }
+  }
+
+  function rtlConfigWasAdjusted(submitted, returned) {
+    if (!returned || typeof returned !== "object") return false;
+    for (const key of ["faFont", "enFont", "codeFont"]) {
+      if (String(submitted[key] || "") !== String(returned[key] || "")) return true;
+    }
+    const subFs = Number(submitted.fs);
+    const normFs = Number.isFinite(subFs) ? String(Math.round(subFs)) : "";
+    if (normFs !== String(returned.fs || "")) return true;
+    const subLh = Number(submitted.lh);
+    const normLh = Number.isFinite(subLh) ? subLh.toFixed(2).replace(/\.?0+$/, "") : "";
+    const retLh = Number(returned.lh);
+    const normRetLh = Number.isFinite(retLh) ? retLh.toFixed(2).replace(/\.?0+$/, "") : String(returned.lh || "");
+    if (normLh !== normRetLh) return true;
+    return false;
+  }
+
+  async function saveRTLConfigFromPrefix(prefix) {
+    if (rtlOpInFlight) return false;
+    rtlOpInFlight = true;
+    syncRTLActionButtons(window.__lastRTLStatus);
+    try {
+      const body = {
+        forceRTL: Boolean(document.getElementById(`${prefix}-force`)?.checked),
+        autoRepatch: Boolean(document.getElementById(`${prefix}-autorepatch`)?.checked),
+        fs: String(document.getElementById(`${prefix}-fs`)?.value || "16").trim(),
+        lh: String(document.getElementById(`${prefix}-lh`)?.value || "1.6").trim(),
+        faFont: String(document.getElementById(`${prefix}-fa`)?.value || "").trim(),
+        enFont: String(document.getElementById(`${prefix}-en`)?.value || "").trim(),
+        codeFont: String(document.getElementById(`${prefix}-code`)?.value || "").trim(),
+      };
+      const res = await api("/api/rtl/config", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      rtlFormDirty[prefix] = false;
+      const otherPrefix = prefix === "rtl-cfg" ? "rtl-modal" : "rtl-cfg";
+      rtlFormDirty[otherPrefix] = false;
+      if (window.__lastRTLStatus) {
+        renderRTLStatus({ ...window.__lastRTLStatus, config: res.config }, lastRTLExtraNote);
+      }
+      const adjusted = rtlConfigWasAdjusted(body, res.config);
+      toast(t(adjusted ? "rtl.savedAdjustedToast" : "rtl.savedToast"), false);
+      return true;
+    } catch (e) {
+      toast(t("rtl.opFailed", { err: e.message }), true);
+      return false;
+    } finally {
+      rtlOpInFlight = false;
+      if (window.__lastRTLStatus) syncRTLActionButtons(window.__lastRTLStatus);
+    }
+  }
+
+  async function loadRTLStatus(opts = {}) {
+    const userTriggered = Boolean(opts.userTriggered);
+    const silent = Boolean(opts.silent);
+    try {
+      const data = await api("/api/rtl/status");
+      renderRTLStatus(data, lastRTLExtraNote);
+    } catch (e) {
+      if (!silent && (userTriggered || !window.__lastRTLStatus)) {
+        toast(t("rtl.opFailed", { err: e.message }), true);
+      }
+    }
+  }
+
+  const rtlModal = document.getElementById("rtl-settings-modal");
+  const openRTLModal = () => {
+    if (!rtlModal) return;
+    lastRTLModalTrigger = document.activeElement;
+    rtlFormDirty["rtl-modal"] = false;
+    rtlModal.classList.remove("hidden");
+    const focusTarget = document.getElementById("btn-rtl-modal-close") || document.getElementById("rtl-modal-target");
+    if (focusTarget && typeof focusTarget.focus === "function") focusTarget.focus();
+    void loadRTLStatus();
+  };
+  const closeRTLModal = () => {
+    if (!rtlModal || rtlModal.classList.contains("hidden")) return;
+    rtlModal.classList.add("hidden");
+    const trigger = lastRTLModalTrigger;
+    lastRTLModalTrigger = null;
+    if (trigger && typeof trigger.focus === "function") trigger.focus();
+  };
+
+  document.getElementById("btn-dash-rtl-settings")?.addEventListener("click", openRTLModal);
+  document.getElementById("btn-rtl-modal-close")?.addEventListener("click", closeRTLModal);
+  document.getElementById("btn-rtl-modal-cancel")?.addEventListener("click", closeRTLModal);
+  rtlModal?.addEventListener("click", (ev) => {
+    if (ev.target === rtlModal) closeRTLModal();
+  });
+
+  for (const id of ["rtl-target-select", "rtl-modal-target"]) {
+    document.getElementById(id)?.addEventListener("change", () => {
+      if (window.__lastRTLStatus) syncRTLActionButtons(window.__lastRTLStatus);
+    });
+  }
+  for (const prefix of ["rtl-cfg", "rtl-modal"]) {
+    for (const suffix of RTL_FIELD_SUFFIXES) {
+      const el = document.getElementById(`${prefix}-${suffix}`);
+      if (!el) continue;
+      const markDirty = () => { rtlFormDirty[prefix] = true; };
+      el.addEventListener("input", markDirty);
+      el.addEventListener("change", markDirty);
+    }
+  }
+
+  document.getElementById("btn-dash-rtl-toggle")?.addEventListener("click", async () => {
+    const btn = document.getElementById("btn-dash-rtl-toggle");
+    if (!btn || btn.disabled || rtlOpInFlight) return;
+    const isOn = btn.getAttribute("aria-checked") === "true";
+    btn.disabled = true;
+    try {
+      if (isOn) await runRTLDisable("auto");
+      else await runRTLEnable("auto");
+    } finally {
+      if (window.__lastRTLStatus) renderRTLStatus(window.__lastRTLStatus, lastRTLExtraNote);
+      else btn.disabled = false;
+    }
+  });
+
+  document.getElementById("btn-rtl-refresh")?.addEventListener("click", () => {
+    void loadRTLStatus({ userTriggered: true });
+  });
+  document.getElementById("btn-rtl-enable")?.addEventListener("click", () => {
+    void runRTLEnable(document.getElementById("rtl-target-select")?.value || "auto");
+  });
+  document.getElementById("btn-rtl-disable")?.addEventListener("click", () => {
+    void runRTLDisable(document.getElementById("rtl-target-select")?.value || "auto");
+  });
+  document.getElementById("btn-rtl-modal-enable")?.addEventListener("click", () => {
+    void runRTLEnable(document.getElementById("rtl-modal-target")?.value || "auto");
+  });
+  document.getElementById("btn-rtl-modal-disable")?.addEventListener("click", () => {
+    void runRTLDisable(document.getElementById("rtl-modal-target")?.value || "auto");
+  });
+  document.getElementById("btn-rtl-save-cfg")?.addEventListener("click", () => {
+    void saveRTLConfigFromPrefix("rtl-cfg");
+  });
+  document.getElementById("btn-rtl-modal-save")?.addEventListener("click", async () => {
+    if (await saveRTLConfigFromPrefix("rtl-modal")) closeRTLModal();
+  });
+
+  let bypassPollTimer = null;
+  let bypassSawActive = false;
+  let bypassPollErrors = 0;
+  let bypassOpInFlight = false;
+  let bypassReqVersion = 0;
+  let bypassFetchController = null;
+  let lastBypassReloadError = "";
+  let lastBypassErrToastAt = 0;
+
+  function bypassRegionLabel(id) {
+    if (id === "ir") return t("dash.proxy.bypassIR");
+    if (id === "ru") return t("dash.proxy.bypassRU");
+    if (id === "cn") return t("dash.proxy.bypassCN");
+    return t("dash.proxy.bypassNone");
+  }
+
+  function bypassStageLabel(stage) {
+    if (stage === "geoip") return t("dash.proxy.bypassStageGeoip");
+    if (stage === "geosite") return t("dash.proxy.bypassStageGeosite");
+    if (stage === "validating") return t("dash.proxy.bypassStageValidating");
+    return stage || t("dash.proxy.bypassStageGeoip");
+  }
+
+  function formatGeoBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+  }
+
+  function renderBypassStatus(data) {
+    window.__lastBypassStatus = data;
+    const sel = document.getElementById("sysproxy-bypass-select");
+    const refreshBtn = document.getElementById("btn-sysproxy-bypass-refresh");
+    const hint = document.getElementById("sysproxy-hint");
+    const dl = data?.download || {};
+    const activeDL = !!dl.active;
+    const selectedRegion = activeDL && dl.region ? dl.region : (data?.region || "");
+    const vpnRunning = !!(window.__lastStatus?.vpn_runtime?.running);
+
+    if (sel) {
+      sel.disabled = activeDL || bypassOpInFlight;
+      if (!bypassOpInFlight) sel.value = selectedRegion;
+    }
+    if (refreshBtn) {
+      refreshBtn.classList.toggle("hidden", !data?.region || activeDL);
+      refreshBtn.disabled = activeDL || bypassOpInFlight;
+    }
+    if (hint) {
+      if (activeDL) {
+        const reg = bypassRegionLabel(dl.region || "");
+        const rawStage = dl.stage || "geoip";
+        if (rawStage === "validating") {
+          hint.textContent = t("dash.proxy.bypassValidating", { region: reg });
+        } else {
+          const stage = bypassStageLabel(rawStage);
+          hint.textContent = dl.total_bytes > 0
+            ? t("dash.proxy.bypassDownloading", { region: reg, stage, pct: dl.percent || 0 })
+            : t("dash.proxy.bypassDownloadingNoPct", { region: reg, stage });
+        }
+      } else if (dl.stage === "error" && dl.error) {
+        hint.textContent = t("dash.proxy.bypassFailed", { err: dl.error });
+      } else if (data?.active && data?.region) {
+        const key = vpnRunning ? "dash.proxy.bypassActive" : "dash.proxy.bypassActiveWaitingVpn";
+        hint.textContent = t(key, {
+          region: bypassRegionLabel(data.region),
+          size: formatGeoBytes(data.total_size),
+        });
+      } else {
+        hint.textContent = t("dash.proxy.sysProxyHint");
+      }
+    }
+  }
+
+  function stopBypassPolling() {
+    if (bypassPollTimer) {
+      clearTimeout(bypassPollTimer);
+      bypassPollTimer = null;
+    }
+  }
+
+  async function applyBypassRegion(region) {
+    if (bypassOpInFlight) return;
+    bypassOpInFlight = true;
+    const reqVer = ++bypassReqVersion;
+    bypassFetchController?.abort?.();
+    bypassFetchController = null;
+    stopBypassPolling();
+
+    const sel = document.getElementById("sysproxy-bypass-select");
+    const refreshBtn = document.getElementById("btn-sysproxy-bypass-refresh");
+    if (sel) sel.disabled = true;
+    if (refreshBtn) refreshBtn.disabled = true;
+    bypassPollErrors = 0;
+    let needFallbackLoad = false;
+    try {
+      const data = await api("/api/bypass/set", {
+        method: "POST",
+        body: JSON.stringify({ region }),
+      });
+      if (reqVer !== bypassReqVersion) return;
+      bypassOpInFlight = false;
+      renderBypassStatus(data);
+      const reloadErr = data?.download?.reload_error || data?.reload_error || "";
+      if (reloadErr && !data?.download?.active) {
+        lastBypassReloadError = reloadErr;
+        toast(t("dash.proxy.bypassReloadFailed", { err: reloadErr }), true);
+      }
+      if (!region) {
+        lastBypassReloadError = reloadErr || "";
+        bypassSawActive = false;
+        stopBypassPolling();
+        if (!reloadErr) toast(t("dash.proxy.bypassToastOff"), false);
+      } else {
+        if (!reloadErr) lastBypassReloadError = "";
+        bypassSawActive = !!data?.download?.active;
+        stopBypassPolling();
+        bypassPollTimer = setTimeout(() => { void loadBypassStatus(); }, 400);
+      }
+    } catch (e) {
+      if (reqVer !== bypassReqVersion) return;
+      const errKey = !region ? "dash.proxy.bypassClearFailed" : "dash.proxy.bypassFailed";
+      toast(t(errKey, { err: e.message }), true);
+      needFallbackLoad = true;
+    } finally {
+      if (reqVer === bypassReqVersion) {
+        bypassOpInFlight = false;
+        if (window.__lastBypassStatus) renderBypassStatus(window.__lastBypassStatus);
+        else {
+          if (sel) sel.disabled = false;
+          if (refreshBtn) refreshBtn.disabled = false;
+        }
+      }
+    }
+    if (needFallbackLoad && reqVer === bypassReqVersion) {
+      await loadBypassStatus({ manual: true });
+    }
+  }
+
+  async function loadBypassStatus(opts = {}) {
+    const manual = Boolean(opts.manual);
+    if (bypassOpInFlight && !manual) return;
+    const reqVer = ++bypassReqVersion;
+    bypassFetchController?.abort?.();
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    bypassFetchController = controller;
+    try {
+      const data = await api("/api/bypass/status", controller ? { signal: controller.signal } : {});
+      if (reqVer !== bypassReqVersion) return;
+      if (bypassFetchController === controller) bypassFetchController = null;
+      bypassPollErrors = 0;
+      const dl = data?.download || {};
+      const wasActive = bypassSawActive;
+      bypassSawActive = !!dl.active;
+      renderBypassStatus(data);
+
+      const reloadErr = dl.reload_error || data?.reload_error || "";
+      if (dl.active) {
+        stopBypassPolling();
+        bypassPollTimer = setTimeout(() => { void loadBypassStatus(); }, 700);
+      } else {
+        stopBypassPolling();
+        if (reloadErr && (wasActive || reloadErr !== lastBypassReloadError)) {
+          lastBypassReloadError = reloadErr;
+          toast(t("dash.proxy.bypassReloadFailed", { err: reloadErr }), true);
+        } else if (wasActive && dl.stage === "done") {
+          lastBypassReloadError = "";
+          toast(t("dash.proxy.bypassToastOn", { region: bypassRegionLabel(data.region || dl.region || "") }), false);
+        } else if (wasActive && dl.stage === "error") {
+          toast(t("dash.proxy.bypassFailed", { err: dl.error || "unknown error" }), true);
+        }
+      }
+    } catch (e) {
+      if (e?.name === "AbortError" || reqVer !== bypassReqVersion) return;
+      if (bypassFetchController === controller) bypassFetchController = null;
+      bypassPollErrors += 1;
+      if (bypassSawActive && bypassPollErrors < 5) {
+        stopBypassPolling();
+        bypassPollTimer = setTimeout(() => { void loadBypassStatus(); }, 1200);
+        return;
+      }
+      stopBypassPolling();
+      bypassSawActive = false;
+      const sel = document.getElementById("sysproxy-bypass-select");
+      const refreshBtn = document.getElementById("btn-sysproxy-bypass-refresh");
+      if (sel && !bypassOpInFlight) sel.disabled = false;
+      if (refreshBtn && !bypassOpInFlight) refreshBtn.disabled = false;
+      if (bypassPollErrors >= 5 || manual || !window.__lastBypassStatus) {
+        const now = Date.now();
+        if (manual || now - lastBypassErrToastAt > 30000) {
+          lastBypassErrToastAt = now;
+          toast(t("dash.proxy.bypassFailed", { err: e.message || "network error" }), true);
+        }
+      }
+      if (typeof console !== "undefined" && console.warn) {
+        console.warn("Failed to load bypass status:", e);
+      }
+    }
+  }
+
+  document.getElementById("sysproxy-bypass-select")?.addEventListener("change", (ev) => {
+    void applyBypassRegion(ev.currentTarget.value || "");
+  });
+
+  document.getElementById("btn-sysproxy-bypass-refresh")?.addEventListener("click", () => {
+    const region = window.__lastBypassStatus?.region || "";
+    if (region) void applyBypassRegion(region);
+  });
+
+  window.addEventListener("agy:lang-change", () => {
+    if (lastRTLExtraNoteKey) lastRTLExtraNote = t(lastRTLExtraNoteKey);
+    if (window.__lastRTLStatus) renderRTLStatus(window.__lastRTLStatus, lastRTLExtraNote);
+    if (window.__lastBypassStatus) renderBypassStatus(window.__lastBypassStatus);
+  });
+
+  loadRTLStatus();
+  loadBypassStatus();
   runStartupChecks();
 })();

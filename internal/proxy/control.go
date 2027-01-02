@@ -18,9 +18,14 @@ type ControlHandler interface {
 	VPNReload() any
 }
 
-func handleControlConn(conn net.Conn, req *http.Request, token string, handler ControlHandler, captureEnabled bool, dirTag string) {
+func handleControlConn(conn net.Conn, req *http.Request, token string, handler ControlHandler, captureEnabled bool, dirTag string, certificateStatus func() string) {
 	status, hdr, body := dispatchControl(req, token, handler)
 	if req.URL.Path == "/_agy_proxy_health" && status == http.StatusOK {
+		certStatus := "UNKNOWN"
+		if certificateStatus != nil {
+			certStatus = certificateStatus()
+		}
+		hdr.Set("X-Agy-Certificate", certStatus)
 		if captureEnabled {
 			hdr.Set("X-Agy-Proxy-Capture", "1")
 		}

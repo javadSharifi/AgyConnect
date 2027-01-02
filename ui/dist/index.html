@@ -299,6 +299,8 @@
       <!-- Main Scrollable Content -->
       <main class="workspace-main">
 
+        <div id="certificate-alert" class="dash-alert-banner" role="alert" hidden></div>
+
         <!-- Global Xray Download Progress Banner -->
         <div id="xray-download-banner" class="xray-progress-banner hidden" role="status" aria-live="polite">
           <div class="xray-progress-top">
@@ -532,13 +534,61 @@
                       </div>
                       <div class="sysproxy-copy">
                         <div class="sysproxy-label" data-i18n="dash.proxy.sysProxyLabel">System proxy</div>
-                        <div class="sysproxy-hint" data-i18n="dash.proxy.sysProxyHint">Route other apps through AgyConnect.</div>
+                        <div id="sysproxy-hint" class="sysproxy-hint" data-i18n="dash.proxy.sysProxyHint">Route other apps through AgyConnect.</div>
                       </div>
                     </div>
-                    <button id="btn-sysproxy-toggle" type="button" class="dash-switch-btn" role="switch" aria-checked="false" title="Route system &amp; browser traffic (e.g. Gemini, filtered sites) through AgyConnect" data-i18n-title="dash.proxy.sysProxyTitle">
-                      <span class="dash-switch-track" aria-hidden="true"><span class="dash-switch-thumb"></span></span>
-                      <span id="btn-sysproxy-text" class="dash-switch-text" data-i18n="dash.proxy.toggleOff">Off</span>
-                    </button>
+                    <div class="sysproxy-actions">
+                      <label class="sysproxy-bypass-wrap" title="Download and apply a regional direct bypass list" data-i18n-title="dash.proxy.bypassTitle">
+                        <span class="sysproxy-bypass-label" data-i18n="dash.proxy.bypassLabel">Bypass</span>
+                        <select id="sysproxy-bypass-select" class="sysproxy-bypass-select" aria-label="Bypass" data-i18n-aria="dash.proxy.bypassLabel">
+                          <option value="" data-i18n="dash.proxy.bypassNone">None</option>
+                          <option value="ir" data-i18n="dash.proxy.bypassIR">Iran</option>
+                          <option value="ru" data-i18n="dash.proxy.bypassRU">Russia</option>
+                          <option value="cn" data-i18n="dash.proxy.bypassCN">China</option>
+                        </select>
+                      </label>
+                      <button id="btn-sysproxy-bypass-refresh" type="button" class="icon-btn sysproxy-bypass-refresh hidden" title="Re-download fresh bypass list" aria-label="Re-download fresh bypass list" data-i18n-title="dash.proxy.bypassRefresh" data-i18n-aria="dash.proxy.bypassRefresh">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                          <path d="M3 3v5h5" />
+                          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                          <path d="M16 16h5v5" />
+                        </svg>
+                      </button>
+                      <button id="btn-sysproxy-toggle" type="button" class="dash-switch-btn" role="switch" aria-checked="false" title="Route system &amp; browser traffic (e.g. Gemini, filtered sites) through AgyConnect" data-i18n-title="dash.proxy.sysProxyTitle">
+                        <span class="dash-switch-track" aria-hidden="true"><span class="dash-switch-thumb"></span></span>
+                        <span id="btn-sysproxy-text" class="dash-switch-text" data-i18n="dash.proxy.toggleOff">Off</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div id="dash-rtl-row" class="sysproxy-row rtl-dash-row">
+                    <div class="sysproxy-left">
+                      <div class="sysproxy-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M17 6H3" />
+                          <path d="M21 12H8" />
+                          <path d="M21 18H8" />
+                          <path d="m3 12 3-3-3-3" />
+                        </svg>
+                      </div>
+                      <div class="sysproxy-copy">
+                        <div id="dash-rtl-label" class="sysproxy-label" data-i18n="rtl.dashTitle">Smart RTL</div>
+                        <div id="dash-rtl-hint" class="sysproxy-hint" data-i18n="rtl.dashHint">Persian, Arabic &amp; Hebrew layout in Antigravity.</div>
+                      </div>
+                    </div>
+                    <div class="rtl-dash-actions">
+                      <button id="btn-dash-rtl-settings" type="button" class="icon-btn rtl-gear-btn" title="RTL &amp; typography settings" aria-label="RTL and typography settings" data-i18n-title="rtl.settingsBtnTitle" data-i18n-aria="rtl.settingsBtnTitle">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <circle cx="12" cy="12" r="3" />
+                          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+                        </svg>
+                      </button>
+                      <button id="btn-dash-rtl-toggle" type="button" class="dash-switch-btn" role="switch" aria-checked="false" aria-labelledby="dash-rtl-label" title="Toggle Smart RTL patch for Antigravity" data-i18n-title="rtl.dashTitle">
+                        <span class="dash-switch-track" aria-hidden="true"><span class="dash-switch-thumb"></span></span>
+                        <span id="btn-dash-rtl-text" class="dash-switch-text" data-i18n="dash.proxy.toggleOff">Off</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </article>
@@ -1216,6 +1266,91 @@
               <div id="diag-body" class="diag-divide-list"></div>
             </section>
 
+            <!-- Row 2b: Smart RTL & Typography (Optional) -->
+            <section id="rtl-patch-section" aria-label="Smart RTL and Typography" data-i18n-aria="rtl.title" class="pro-card panel-pad">
+              <div class="panel-head panel-head-wrap">
+                <div class="card-head-left min-w-0">
+                  <div class="icon-box is-emerald" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M17 6H3" />
+                      <path d="M21 12H8" />
+                      <path d="M21 18H8" />
+                      <path d="m3 12 3-3-3-3" />
+                    </svg>
+                  </div>
+                  <div class="rtl-head-text">
+                    <h2 class="card-title-sm" data-i18n="rtl.title">Smart RTL &amp; Typography</h2>
+                    <p class="muted small rtl-subtitle" data-i18n="rtl.subtitle">Optional Persian, Arabic &amp; Hebrew direction patch (code &amp; terminals stay LTR).</p>
+                  </div>
+                </div>
+                <div class="btn-group">
+                  <select id="rtl-target-select" class="select-xs" aria-label="RTL Target" data-i18n-aria="rtl.targetSelectLabel">
+                    <option value="auto" data-i18n="rtl.targetAuto">All detected</option>
+                    <option value="app" data-i18n="rtl.targetApp">Antigravity App</option>
+                    <option value="ide" data-i18n="rtl.targetIde">Antigravity IDE</option>
+                  </select>
+                  <button id="btn-rtl-enable" type="button" class="btn btn-xs btn-emerald-solid" data-i18n="rtl.enable">Enable RTL</button>
+                  <button id="btn-rtl-disable" type="button" class="btn btn-xs btn-secondary" data-i18n="rtl.restore">Restore Original</button>
+                  <button id="btn-rtl-refresh" type="button" class="btn btn-xs btn-secondary" data-i18n="btn.refresh">Refresh</button>
+                </div>
+              </div>
+
+              <div class="rtl-targets-grid">
+                <div class="meta-row-box rtl-target-row">
+                  <div class="rtl-target-meta">
+                    <span class="meta-key" data-i18n="rtl.targetApp">Antigravity App</span>
+                    <span id="rtl-app-path" class="muted small mono rtl-target-path"></span>
+                  </div>
+                  <span id="rtl-app-badge" class="diag-update-badge rtl-badge">-</span>
+                </div>
+                <div class="meta-row-box rtl-target-row">
+                  <div class="rtl-target-meta">
+                    <span class="meta-key" data-i18n="rtl.targetIde">Antigravity IDE</span>
+                    <span id="rtl-ide-path" class="muted small mono rtl-target-path"></span>
+                  </div>
+                  <span id="rtl-ide-badge" class="diag-update-badge rtl-badge">-</span>
+                </div>
+              </div>
+              <p id="rtl-note" class="muted small rtl-note hidden"></p>
+
+              <details class="rtl-settings-details">
+                <summary class="rtl-settings-summary" data-i18n="rtl.settingsToggle">Typography &amp; Behavior Settings</summary>
+                <div class="rtl-settings-grid">
+                  <label class="rtl-check-label">
+                    <input id="rtl-cfg-force" type="checkbox" />
+                    <span data-i18n="rtl.forceLabel">Force RTL on all prose blocks</span>
+                  </label>
+                  <label class="rtl-check-label">
+                    <input id="rtl-cfg-autorepatch" type="checkbox" />
+                    <span data-i18n="rtl.autoRepatchLabel">Auto re-patch after updates (watch daemon)</span>
+                  </label>
+                  <label class="rtl-field-label">
+                    <span data-i18n="rtl.fontSizeLabel">Font Size (11–24 px)</span>
+                    <input id="rtl-cfg-fs" type="number" min="11" max="24" step="1" class="field-input field-xs" />
+                  </label>
+                  <label class="rtl-field-label">
+                    <span data-i18n="rtl.lineHeightLabel">Line Height (1.2–2.2)</span>
+                    <input id="rtl-cfg-lh" type="number" min="1.2" max="2.2" step="0.05" class="field-input field-xs" />
+                  </label>
+                  <label class="rtl-field-label">
+                    <span data-i18n="rtl.faFontLabel">RTL Font (optional)</span>
+                    <input id="rtl-cfg-fa" type="text" class="field-input field-xs" placeholder="Vazirmatn (embedded)" data-i18n-placeholder="rtl.faFontPlaceholder" />
+                  </label>
+                  <label class="rtl-field-label">
+                    <span data-i18n="rtl.enFontLabel">English UI Font (optional)</span>
+                    <input id="rtl-cfg-en" type="text" class="field-input field-xs" placeholder="System default" data-i18n-placeholder="rtl.enFontPlaceholder" />
+                  </label>
+                  <label class="rtl-field-label">
+                    <span data-i18n="rtl.codeFontLabel">Code Font (optional)</span>
+                    <input id="rtl-cfg-code" type="text" class="field-input field-xs" placeholder="Editor default" data-i18n-placeholder="rtl.codeFontPlaceholder" />
+                  </label>
+                  <div class="rtl-save-wrap">
+                    <button id="btn-rtl-save-cfg" type="button" class="btn btn-xs btn-secondary" data-i18n="rtl.saveSettings">Save Settings</button>
+                  </div>
+                </div>
+              </details>
+            </section>
+
             <!-- Row 3: Application Logs -->
             <section aria-label="Application Logs" class="pro-card panel-pad">
               <div class="panel-head panel-head-wrap">
@@ -1313,6 +1448,84 @@
 
   <!-- Toast Container -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- ==================== SMART RTL SETTINGS MODAL ==================== -->
+  <div id="rtl-settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rtl-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-head">
+        <div>
+          <h3 id="rtl-modal-title" class="modal-title" data-i18n="rtl.modalTitle">Smart RTL &amp; Typography Settings</h3>
+          <p class="modal-desc" data-i18n="rtl.modalDesc">Configure direction behavior, fonts, and patch target for Antigravity.</p>
+        </div>
+        <button id="btn-rtl-modal-close" type="button" class="icon-btn" aria-label="Close" data-i18n-aria="btn.close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 6 6 18M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body rtl-modal-body">
+        <div class="rtl-targets-grid">
+          <div class="meta-row-box rtl-target-row">
+            <span class="meta-key" data-i18n="rtl.targetApp">Antigravity App</span>
+            <span id="rtl-modal-app-badge" class="diag-update-badge rtl-badge">-</span>
+          </div>
+          <div class="meta-row-box rtl-target-row">
+            <span class="meta-key" data-i18n="rtl.targetIde">Antigravity IDE</span>
+            <span id="rtl-modal-ide-badge" class="diag-update-badge rtl-badge">-</span>
+          </div>
+        </div>
+        <div class="rtl-modal-target-row">
+          <label class="rtl-field-label rtl-modal-target-label">
+            <span data-i18n="rtl.targetSelectLabel">Patch Target</span>
+            <select id="rtl-modal-target" class="select-xs">
+              <option value="auto" data-i18n="rtl.targetAuto">All detected</option>
+              <option value="app" data-i18n="rtl.targetApp">Antigravity App</option>
+              <option value="ide" data-i18n="rtl.targetIde">Antigravity IDE</option>
+            </select>
+          </label>
+          <div class="btn-group">
+            <button id="btn-rtl-modal-enable" type="button" class="btn btn-xs btn-emerald-solid" data-i18n="rtl.enable">Enable RTL</button>
+            <button id="btn-rtl-modal-disable" type="button" class="btn btn-xs btn-secondary" data-i18n="rtl.restore">Restore Original</button>
+          </div>
+        </div>
+        <p id="rtl-modal-note" class="muted small rtl-note hidden"></p>
+        <div class="rtl-settings-grid">
+          <label class="rtl-check-label">
+            <input id="rtl-modal-force" type="checkbox" />
+            <span data-i18n="rtl.forceLabel">Force RTL on all prose blocks</span>
+          </label>
+          <label class="rtl-check-label">
+            <input id="rtl-modal-autorepatch" type="checkbox" />
+            <span data-i18n="rtl.autoRepatchLabel">Auto re-patch after updates (watch daemon)</span>
+          </label>
+          <label class="rtl-field-label">
+            <span data-i18n="rtl.fontSizeLabel">Font Size (11–24 px)</span>
+            <input id="rtl-modal-fs" type="number" min="11" max="24" step="1" class="field-input field-xs" />
+          </label>
+          <label class="rtl-field-label">
+            <span data-i18n="rtl.lineHeightLabel">Line Height (1.2–2.2)</span>
+            <input id="rtl-modal-lh" type="number" min="1.2" max="2.2" step="0.05" class="field-input field-xs" />
+          </label>
+          <label class="rtl-field-label">
+            <span data-i18n="rtl.faFontLabel">RTL Font (optional)</span>
+            <input id="rtl-modal-fa" type="text" class="field-input field-xs" placeholder="Vazirmatn (embedded)" data-i18n-placeholder="rtl.faFontPlaceholder" />
+          </label>
+          <label class="rtl-field-label">
+            <span data-i18n="rtl.enFontLabel">English UI Font (optional)</span>
+            <input id="rtl-modal-en" type="text" class="field-input field-xs" placeholder="System default" data-i18n-placeholder="rtl.enFontPlaceholder" />
+          </label>
+          <label class="rtl-field-label rtl-modal-span-2">
+            <span data-i18n="rtl.codeFontLabel">Code Font (optional)</span>
+            <input id="rtl-modal-code" type="text" class="field-input field-xs" placeholder="Editor default" data-i18n-placeholder="rtl.codeFontPlaceholder" />
+          </label>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-rtl-modal-cancel" type="button" class="btn btn-sm btn-secondary" data-i18n="btn.close">Close</button>
+        <button id="btn-rtl-modal-save" type="button" class="btn btn-sm btn-emerald-solid" data-i18n="rtl.saveSettings">Save Settings</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ==================== ADD ACCOUNT MODAL ==================== -->
   <div id="add-account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="add-account-modal-title">

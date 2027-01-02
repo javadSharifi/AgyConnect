@@ -24,11 +24,12 @@ func (s *Server) handleAccountsList(w http.ResponseWriter, r *http.Request) {
 	doc, _ := s.accounts.DoctorAccounts()
 	access := s.accounts.CheckStoreAccess()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active":      active,
-		"accounts":    list,
-		"doctor":      doc,
-		"access":      access,
-		"pending_add": s.accounts.HasPendingAdd(),
+		"active":         active,
+		"accounts":       list,
+		"doctor":         doc,
+		"access":         access,
+		"pending_add":    s.accounts.HasPendingAdd(),
+		"state_revision": active.StateRevision,
 	})
 }
 
@@ -39,6 +40,7 @@ func profileToSummary(p *accounts.Profile, active bool) accounts.AccountSummary 
 		Fingerprint:    p.Fingerprint,
 		SavedAt:        p.SavedAt,
 		LastSwitchedAt: p.LastSwitchedAt,
+		StateRevision:  p.StateRevision,
 		Active:         active,
 		Quota:          p.Quota,
 	}
@@ -126,7 +128,7 @@ func (s *Server) handleAccountsDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.invalidateAccountsCache()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state_revision": s.accounts.ReadStateRevision()})
 }
 
 func (s *Server) handleAccountsAddBegin(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +147,7 @@ func (s *Server) handleAccountsAddBegin(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.invalidateAccountsCache()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state_revision": s.accounts.ReadStateRevision()})
 }
 
 func (s *Server) handleAccountsAddFinish(w http.ResponseWriter, r *http.Request) {
@@ -189,7 +191,7 @@ func (s *Server) handleAccountsAddCancel(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	s.invalidateAccountsCache()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "state_revision": s.accounts.ReadStateRevision()})
 }
 
 var defaultAPIDoH = netutil.NewDoHResolver()
@@ -212,6 +214,13 @@ func (s *Server) handleAccountsQuota(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
+	release, err := s.opCoord.BeginOp(opKindQuota)
+	if err != nil {
+		writeJSONError(w, http.StatusConflict, err.Error())
+		return
+	}
+	defer release()
+
 	var req struct {
 		Name    string `json:"name"`
 		IfStale bool   `json:"if_stale"`
@@ -231,17 +240,24 @@ func (s *Server) handleAccountsQuota(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.invalidateAccountsCache()
-		writeJSON(w, http.StatusOK, map[string]any{
+		resp := map[string]any{
 			"name":  name,
 			"quota": snap,
-		})
+		}
+		if active, list, lErr := s.accounts.ListAccounts(); lErr == nil {
+			resp["state_revision"] = active.StateRevision
+			resp["active"] = active
+			resp["accounts"] = list
+		} else {
+			resp["state_revision"] = s.accounts.ReadStateRevision()
+		}
+		writeJSON(w, http.StatusOK, resp)
 		return
 	}
 
 	var (
 		active accounts.ActiveStatus
 		list   []accounts.AccountSummary
-		err    error
 	)
 	if req.IfStale {
 		active, list, err = s.accounts.RefreshStaleQuotas(r.Context(), client, 60*time.Second)
@@ -254,7 +270,8 @@ func (s *Server) handleAccountsQuota(w http.ResponseWriter, r *http.Request) {
 	}
 	s.invalidateAccountsCache()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"active":   active,
-		"accounts": list,
+		"active":         active,
+		"accounts":       list,
+		"state_revision": active.StateRevision,
 	})
 }

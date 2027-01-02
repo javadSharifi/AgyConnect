@@ -53,11 +53,6 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	port := launcher.FindHealthyPort(s.opts.PreferredPort, s.opts.Paths, true)
-	caReady := false
-	if s.opts.Paths != nil {
-		_, err := os.Stat(filepath.Join(s.opts.Paths.CADir(), "ca.pem"))
-		caReady = err == nil
-	}
 	vpnState, _ := vpn.LoadVPNState(s.opts.Paths)
 	vpnRT, _ := vpn.LoadVPNRuntime(s.opts.Paths)
 	activeAcct, savedCount := s.getCachedAccountsSummary()
@@ -78,6 +73,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		xrayExeBinDir = filepath.Join(filepath.Dir(exePath), "bin")
 	}
 	diags := launcher.RunDiagnosticsWithPort(s.opts.Paths, s.opts.PreferredPort, port)
+	caReady := false
+	for _, check := range diags {
+		if check.Name == "ca" {
+			caReady = check.OK
+			break
+		}
+	}
 	diags = append(diags, launcher.DiagnosticCheck{
 		Name:    "xray",
 		OK:      xrayPath != "",
